@@ -22,11 +22,13 @@
     "@getpaseo/protocol": "^0.18.2",
     "fastify": "^5.12.8",
     "mysql2": "^3.26.1",
+    "oracledb": "^26.1.0",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/oracledb": "^26.0.1",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

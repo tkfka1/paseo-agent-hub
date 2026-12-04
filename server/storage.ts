@@ -127,8 +127,124 @@ class PostgresStorage implements Storage {
   }
 }
 
-export async function openStorage(options: { databaseUrl: string | null; dataDir: string; encryptionKey: string | null }): Promise<Storage> {
+export interface OracleOptions {
+  user: string;
+  password: string;
+  connectString: string;
+  walletDir?: string;
+  walletPassword?: string;
+  /** How often to touch the database. Always Free Autonomous Databases stop after 7 idle days. */
+  keepAliveMs: number;
+}
+
+class OracleStorage implements Storage {
+  readonly kind = "oracle";
+  private timer: NodeJS.Timeout | null = null;
+  lastKeepAlive: string | null = null;
+  private constructor(
+    private readonly pool: any,
+    private readonly sealer: Sealer,
+  ) {}
+
+  static async open(options: OracleOptions, sealer: Sealer, log: (msg: string, extra?: object) => void): Promise<OracleStorage> {
+    const oracledb = (await import("oracledb")).default;
+    oracledb.fetchAsString = [oracledb.CLOB];
+    // The database may be starting up (or was stopped); keep trying instead of crashing the pod.
+    let pool: any;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        pool = await oracledb.createPool({
+          user: options.user,
+          password: options.password,
+          connectString: options.connectString,
+          ...(options.walletDir ? { configDir: options.walletDir, walletLocation: options.walletDir } : {}),
+          ...(options.walletPassword ? { walletPassword: options.walletPassword } : {}),
+          poolMin: 0,
+          poolMax: 3,
+          poolTimeout: 300,
+        });
+        const conn = await pool.getConnection();
+        await conn.close();
+        break;
+      } catch (error) {
+        await pool?.close(0).catch(() => undefined);
+        pool = undefined;
+        const delay = Math.min(60_000, 2000 * attempt);
+        log("oracle not reachable, retrying", { attempt, delayMs: delay, error: (error as Error).message.split("\n")[0] });
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+    const storage = new OracleStorage(pool, sealer);
+    await storage.run(async (c) => {
+      try {
+        await c.execute(`CREATE TABLE ${TABLE} (k VARCHAR2(64) PRIMARY KEY, v CLOB NOT NULL, updated_at TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL)`);
+      } catch (error) {
+        if (!String((error as Error).message).includes("ORA-00955")) throw error; // already exists
+      }
+    });
+    storage.startKeepAlive(options.keepAliveMs, log);
+    return storage;
+  }
+
+  private async run<T>(fn: (conn: any) => Promise<T>): Promise<T> {
+    const conn = await this.pool.getConnection();
+    try {
+      return await fn(conn);
+    } finally {
+      await conn.close();
+    }
+  }
+
+  /** A real query plus a small write, so the database always sees activity. */
+  private startKeepAlive(everyMs: number, log: (msg: string, extra?: object) => void): void {
+    const beat = async () => {
+      try {
+        await this.set("keepalive", { at: new Date().toISOString() });
+        this.lastKeepAlive = new Date().toISOString();
+      } catch (error) {
+        log("oracle keepalive failed", { error: (error as Error).message.split("\n")[0] });
+      }
+    };
+    void beat();
+    this.timer = setInterval(() => void beat(), everyMs);
+    this.timer.unref();
+  }
+
+  async get<T>(key: string): Promise<T | undefined> {
+    return this.run(async (c) => {
+      const r = await c.execute(`SELECT v FROM ${TABLE} WHERE k = :k`, { k: key });
+      return r.rows?.length ? (JSON.parse(this.sealer.open(String(r.rows[0][0]))) as T) : undefined;
+    });
+  }
+
+  async set(key: string, value: unknown): Promise<void> {
+    const v = this.sealer.seal(JSON.stringify(value));
+    await this.run(async (c) => {
+      await c.execute(
+        `MERGE INTO ${TABLE} t USING (SELECT :k AS k FROM dual) s ON (t.k = s.k)
+         WHEN MATCHED THEN UPDATE SET t.v = :v, t.updated_at = SYSTIMESTAMP
+         WHEN NOT MATCHED THEN INSERT (k, v) VALUES (:k, :v)`,
+        { k: key, v },
+        { autoCommit: true },
+      );
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    await this.pool.close(5);
+  }
+}
+
+export async function openStorage(options: {
+  databaseUrl: string | null;
+  oracle: OracleOptions | null;
+  dataDir: string;
+  encryptionKey: string | null;
+  log: (msg: string, extra?: object) => void;
+}): Promise<Storage> {
   const sealer = new Sealer(options.encryptionKey);
+  if (options.oracle) return OracleStorage.open(options.oracle, sealer, options.log);
   const url = options.databaseUrl;
   if (!url) return new FileStorage(options.dataDir, sealer);
   if (/^mysql:\/\//i.test(url)) return MySqlStorage.open(url, sealer);

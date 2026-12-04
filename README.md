@@ -39,6 +39,8 @@ All settings are environment variables.
 | `HUB_PORT` | `8787` | Listen port |
 | `HUB_DATA_DIR` | `./data` | Saved hosts, groups, and the generated token (file storage) |
 | `HUB_DATABASE_URL` | unset | Store state in MySQL (`mysql://user:pass@host:3306/db?ssl=true`) or PostgreSQL (`postgres://…`) instead of files. One table, `agent_hub_kv`, is created automatically. |
+| `HUB_ORACLE_CONNECT_STRING` | unset | Store state in Oracle (for example an Autonomous Database TNS alias such as `mydb_low`). Also set `HUB_ORACLE_USER`, `HUB_ORACLE_PASSWORD`, and for mTLS `HUB_ORACLE_WALLET_DIR` (directory with `ewallet.pem` and `tnsnames.ora`) and `HUB_ORACLE_WALLET_PASSWORD`. |
+| `HUB_ORACLE_KEEPALIVE_HOURS` | `6` | The hub writes a small keepalive row this often, so an Always Free Autonomous Database never reaches its 7-day idle stop. |
 | `HUB_ENCRYPTION_KEY` | unset | Encrypts stored state (AES-256-GCM), including daemon passwords. Recommended with a database. Changing it makes existing data unreadable. |
 | `HUB_WEB_DIR` | `./dist-web` | Built frontend |
 | `HUB_TOKEN` | generated | Access token (at least 16 characters) |

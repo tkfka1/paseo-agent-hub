@@ -24,6 +24,17 @@ export const config = {
   token: process.env.HUB_TOKEN?.trim() || null,
   /** mysql://user:pass@host:3306/db?ssl=true or postgres://…  Unset: JSON files in dataDir. */
   databaseUrl: process.env.HUB_DATABASE_URL?.trim() || null,
+  /** Oracle (e.g. Autonomous Database). Set HUB_ORACLE_CONNECT_STRING to use it instead of files. */
+  oracle: process.env.HUB_ORACLE_CONNECT_STRING
+    ? {
+        connectString: process.env.HUB_ORACLE_CONNECT_STRING,
+        user: process.env.HUB_ORACLE_USER ?? "",
+        password: process.env.HUB_ORACLE_PASSWORD ?? "",
+        walletDir: process.env.HUB_ORACLE_WALLET_DIR || undefined,
+        walletPassword: process.env.HUB_ORACLE_WALLET_PASSWORD || undefined,
+        keepAliveMs: Number(process.env.HUB_ORACLE_KEEPALIVE_HOURS ?? 6) * 3_600_000,
+      }
+    : null,
   /** Encrypts stored data (daemon passwords) at rest. Strongly recommended with a database. */
   encryptionKey: process.env.HUB_ENCRYPTION_KEY?.trim() || null,
   /** Login session lifetime in days. */

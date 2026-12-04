@@ -14,7 +14,13 @@ import { HostStore } from "./store.js";
 type Any = Record<string, any>;
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: config.trustProxy as any, bodyLimit: 8 * 1024 * 1024 });
-const storage = await openStorage({ databaseUrl: config.databaseUrl, dataDir: config.dataDir, encryptionKey: config.encryptionKey });
+const storage = await openStorage({
+  databaseUrl: config.databaseUrl,
+  oracle: config.oracle,
+  dataDir: config.dataDir,
+  encryptionKey: config.encryptionKey,
+  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
+});
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
 const manager = new HostManager(new HostStore(storage));
 const boards = new BoardStore(storage);
@@ -61,7 +67,7 @@ app.setErrorHandler((error: Any, request, reply) => {
 
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
-app.get("/healthz", async () => ({ ok: true }));
+app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null }));
 app.get("/api/session", async (request) => ({ authenticated: auth.isAuthorized(request.headers) }));
 app.post("/api/login", async (request, reply) => {
   if (!loginLimiter.allow(request.ip)) {
