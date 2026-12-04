@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { parseHostTarget } from "@getpaseo/client/node";
+import type { Storage } from "./storage.js";
 
 export interface SavedHost {
   id: string;
@@ -19,20 +18,10 @@ export function describeConnection(connection: string): string {
 
 export class HostStore {
   private hosts: SavedHost[] = [];
-  private readonly file: string;
-
-  constructor(dataDir: string) {
-    this.file = path.join(dataDir, "hosts.json");
-  }
+  constructor(private readonly storage: Storage) {}
 
   async load(): Promise<SavedHost[]> {
-    await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    try {
-      this.hosts = JSON.parse(await fs.readFile(this.file, "utf8")) as SavedHost[];
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      this.hosts = [];
-    }
+    this.hosts = (await this.storage.get<SavedHost[]>("hosts")) ?? [];
     return this.list();
   }
 
@@ -77,8 +66,6 @@ export class HostStore {
   }
 
   private async save(): Promise<void> {
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, `${JSON.stringify(this.hosts, null, 2)}\n`, { mode: 0o600 });
-    await fs.rename(tmp, this.file);
+    await this.storage.set("hosts", this.hosts);
   }
 }

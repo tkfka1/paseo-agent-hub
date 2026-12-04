@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
-import path from "node:path";
+import type { Storage } from "./storage.js";
 
 /** A user-made group ("board") that agents and workspaces can be mapped into. */
 export interface BoardGroup {
@@ -29,19 +28,11 @@ export function targetKey(target: MapTarget): string {
 
 export class BoardStore {
   private boards: Boards = { groups: [], assign: {} };
-  private readonly file: string;
-
-  constructor(dataDir: string) {
-    this.file = path.join(dataDir, "boards.json");
-  }
+  constructor(private readonly storage: Storage) {}
 
   async load(): Promise<Boards> {
-    try {
-      const parsed = JSON.parse(await fs.readFile(this.file, "utf8")) as Partial<Boards>;
-      this.boards = { groups: parsed.groups ?? [], assign: parsed.assign ?? {} };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+    const parsed = (await this.storage.get<Partial<Boards>>("boards")) ?? {};
+    this.boards = { groups: parsed.groups ?? [], assign: parsed.assign ?? {} };
     return this.get();
   }
 
@@ -105,9 +96,6 @@ export class BoardStore {
   }
 
   private async save(): Promise<void> {
-    await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, `${JSON.stringify(this.boards, null, 2)}\n`, { mode: 0o600 });
-    await fs.rename(tmp, this.file);
+    await this.storage.set("boards", this.boards);
   }
 }

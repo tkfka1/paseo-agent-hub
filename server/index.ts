@@ -8,19 +8,23 @@ import { config } from "./config.js";
 import { HostManager, toAgentView } from "./hosts.js";
 import { BoardStore, COLORS } from "./boards.js";
 import { buildDirectConnection, withPassword } from "./probe.js";
+import { openStorage } from "./storage.js";
 import { HostStore } from "./store.js";
 
 type Any = Record<string, any>;
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: config.trustProxy as any, bodyLimit: 8 * 1024 * 1024 });
-const manager = new HostManager(new HostStore(config.dataDir));
-const boards = new BoardStore(config.dataDir);
+const storage = await openStorage({ databaseUrl: config.databaseUrl, dataDir: config.dataDir, encryptionKey: config.encryptionKey });
+app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
+const manager = new HostManager(new HostStore(storage));
+const boards = new BoardStore(storage);
 /** Boards changes go to every browser through the same event bus as host updates. */
 const publishBoards = () => manager.emit("boards", boards.get());
 
 const { auth, generated, file: tokenFile } = await TokenAuth.create({
   token: config.token,
   dataDir: config.dataDir,
+  storage,
   sessionDays: config.sessionDays,
 });
 if (generated) {
@@ -370,6 +374,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     await app.close();
     await manager.stop();
+    await storage.close();
     process.exit(0);
   });
 }

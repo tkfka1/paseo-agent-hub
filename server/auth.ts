@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import type { Storage } from "./storage.js";
 
 export const SESSION_COOKIE = "agent_hub_session";
 
@@ -15,8 +16,8 @@ export class TokenAuth {
     private readonly sessionMs: number,
   ) {}
 
-  /** Uses `HUB_TOKEN`, or reads/creates `<dataDir>/token`. */
-  static async create(options: { token: string | null; dataDir: string; sessionDays: number }): Promise<{
+  /** Uses `HUB_TOKEN`, or reads/creates a stored token (the `token` file, or the database). */
+  static async create(options: { token: string | null; dataDir: string; sessionDays: number; storage: Storage }): Promise<{
     auth: TokenAuth;
     generated: string | null;
     file: string | null;
@@ -24,7 +25,7 @@ export class TokenAuth {
     let token = options.token;
     let generated: string | null = null;
     let file: string | null = null;
-    if (!token) {
+    if (!token && options.storage.kind === "file") {
       file = path.join(options.dataDir, "token");
       await fs.mkdir(options.dataDir, { recursive: true, mode: 0o700 });
       try {
@@ -37,8 +38,16 @@ export class TokenAuth {
         await fs.writeFile(file, `${token}\n`, { mode: 0o600 });
         generated = token;
       }
+    } else if (!token) {
+      file = `${options.storage.kind} (agent_hub_kv.token)`;
+      token = (await options.storage.get<string>("token")) ?? null;
+      if (!token) {
+        token = randomBytes(24).toString("base64url");
+        await options.storage.set("token", token);
+        generated = token;
+      }
     }
-    if (token.length < 16) throw new Error("HUB_TOKEN must be at least 16 characters");
+    if (!token || token.length < 16) throw new Error("HUB_TOKEN must be at least 16 characters");
     const key = createHmac("sha256", "agent-hub-session").update(token).digest();
     return { auth: new TokenAuth(token, key, Math.max(1, options.sessionDays) * 86_400_000), generated, file };
   }

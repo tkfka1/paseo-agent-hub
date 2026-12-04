@@ -22,6 +22,10 @@ export const config = {
   webDir: path.resolve(process.env.HUB_WEB_DIR ?? path.join(process.cwd(), "dist-web")),
   /** Access token. When unset, one is generated on first start and stored in `<dataDir>/token`. */
   token: process.env.HUB_TOKEN?.trim() || null,
+  /** mysql://user:pass@host:3306/db?ssl=true or postgres://…  Unset: JSON files in dataDir. */
+  databaseUrl: process.env.HUB_DATABASE_URL?.trim() || null,
+  /** Encrypts stored data (daemon passwords) at rest. Strongly recommended with a database. */
+  encryptionKey: process.env.HUB_ENCRYPTION_KEY?.trim() || null,
   /** Login session lifetime in days. */
   sessionDays: Number(process.env.HUB_SESSION_DAYS ?? 30),
   /** Reverse proxies to trust for the client address and protocol. Off by default. */
