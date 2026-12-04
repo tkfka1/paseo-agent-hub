@@ -47,7 +47,7 @@ export const api = {
   session: () => request<{ authenticated: boolean }>("GET", "/api/session"),
   login: (token: string) => request<{ authenticated: boolean }>("POST", "/api/login", { token }),
   logout: () => request<{ authenticated: boolean }>("POST", "/api/logout"),
-  addHost: (input: { label?: string; connection?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),
+  addHost: (input: { label?: string; connection?: string; password?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),
   updateHost: (id: string, patch: { label?: string; connection?: string; password?: string; enabled?: boolean }) =>
     request<Host>("PATCH", `/api/hosts/${encodeURIComponent(id)}`, patch),
   addGroup: (name: string, color?: string) => request<BoardGroup>("POST", "/api/boards/groups", { name, color }),

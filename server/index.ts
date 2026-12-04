@@ -7,7 +7,7 @@ import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
 import { config } from "./config.js";
 import { HostManager, toAgentView } from "./hosts.js";
 import { BoardStore, COLORS } from "./boards.js";
-import { buildDirectConnection } from "./probe.js";
+import { buildDirectConnection, withPassword } from "./probe.js";
 import { HostStore } from "./store.js";
 
 type Any = Record<string, any>;
@@ -88,13 +88,16 @@ const hostInput = z
   .object({
     label: z.string().max(80).default(""),
     connection: z.string().min(1).max(4096).optional(),
+    /** Password for a pairing link or connection string that does not carry one. */
+    password: z.string().max(1024).optional(),
     direct: directInput.optional(),
   })
   .refine((v) => Boolean(v.connection) !== Boolean(v.direct), "connection 또는 direct 중 하나만 보내세요.");
 app.get("/api/hosts", async () => manager.hosts());
 app.post("/api/hosts", async (request) => {
   const body = hostInput.parse(request.body);
-  const connection = body.direct ? buildDirectConnection(body.direct) : body.connection!;
+  let connection = body.direct ? buildDirectConnection(body.direct) : body.connection!.trim();
+  if (!body.direct && body.password) connection = withPassword(connection, body.password);
   return manager.add({ label: body.label, connection });
 });
 app.patch("/api/hosts/:hostId", async (request) => {

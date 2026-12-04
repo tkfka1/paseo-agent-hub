@@ -1,4 +1,6 @@
 import { createHostClient } from "@getpaseo/client/node";
+import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer-wire";
+import { serializeRelayConnectionUri } from "@getpaseo/protocol/daemon-endpoints";
 import { describeConnection } from "./store.js";
 
 export type AuthFailure = "password_required" | "incorrect_password";
@@ -98,6 +100,9 @@ export function buildDirectConnection(input: { host: string; port: number; useTl
 
 /** Replaces (or removes) the password in a stored URL-style connection string. */
 export function withPassword(connection: string, password: string): string {
+  // A pairing link (…/#offer=…) becomes a relay:// URI, which can carry the password.
+  const offer = connection.includes("#offer=") ? (parseConnectionOfferFromUrl(connection) as any) : null;
+  if (offer) return serializeRelayConnectionUri({ offer, ...(password ? { password } : {}) } as any);
   let url: URL;
   try {
     url = new URL(connection);

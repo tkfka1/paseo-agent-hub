@@ -313,8 +313,9 @@ function LinkForm({ onDone, onBack }: { onDone: () => void; onBack: () => void }
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [prompt, setPrompt] = useState<null | { incorrect: boolean }>(null);
 
-  const pair = async () => {
+  const pair = async (password?: string) => {
     const value = link.trim();
     if (!value.includes("#offer=") && !value.includes("#connect=") && !value.startsWith("relay://")) {
       setError("페어링 링크를 붙여넣으세요 (.../#offer=...)");
@@ -323,17 +324,22 @@ function LinkForm({ onDone, onBack }: { onDone: () => void; onBack: () => void }
     setBusy(true);
     setError(null);
     try {
-      await api.addHost({ connection: value });
+      await api.addHost({ connection: value, ...(password ? { password } : {}) });
       onDone();
     } catch (e) {
-      setError(isAuth(e) ? "이 링크는 비밀번호가 필요합니다. 직접 연결로 추가하세요." : (e as Error).message);
+      if (isAuth(e)) setPrompt({ incorrect: e.code === "incorrect_password" });
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <FormShell title="페어링 링크 붙여넣기" helper="서버의 페어링 링크를 붙여넣으세요. 링크는 비밀번호처럼 다루세요." onBack={onBack}>
+    <FormShell
+      title="페어링 링크 붙여넣기"
+      helper="Paseo 앱이나 paseo pair 명령의 페어링 링크를 붙여넣으세요. Paseo 릴레이를 거쳐 연결하므로 허브가 다른 네트워크에 있어도 됩니다."
+      onBack={onBack}
+    >
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -362,6 +368,15 @@ function LinkForm({ onDone, onBack }: { onDone: () => void; onBack: () => void }
           </button>
         </div>
       </form>
+      {prompt ? (
+        <PasswordPrompt
+          host="이 서버"
+          incorrect={prompt.incorrect}
+          busy={busy}
+          onSubmit={(pw) => void pair(pw)}
+          onCancel={() => setPrompt(null)}
+        />
+      ) : null}
     </FormShell>
   );
 }
