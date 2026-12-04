@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { Icon } from "./components/Icon";
+import { useStored } from "./hooks";
 import { live, useLive } from "./live";
 import { AgentPage } from "./pages/AgentPage";
 import { Dashboard } from "./pages/Dashboard";
 import { Hosts } from "./pages/Hosts";
 import { Login } from "./pages/Login";
 import { NewAgent } from "./pages/NewAgent";
-import { href, useRoute } from "./router";
+import { COMPACT_QUERY, href, useRoute, type Route } from "./router";
 import { bucketOf } from "./types";
 
 type AuthState = "checking" | "in" | "out";
@@ -34,41 +36,156 @@ export function App() {
   return <Shell onLogout={() => void api.logout().finally(() => setAuth("out"))} />;
 }
 
+const WIDE_QUERY = "(min-width: 1200px)";
+
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const onChange = () => setMatches(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [query]);
+  return matches;
+}
+
+function titleOf(route: Route): string {
+  switch (route.page) {
+    case "hosts":
+      return "호스트";
+    case "new":
+      return "새 에이전트";
+    case "agent":
+      return "에이전트";
+    default:
+      return route.view === "workspaces" ? "워크스페이스" : "내 그룹";
+  }
+}
+
+/** hkaiservice app shell: navigation on the left, the list in the middle, the open agent on the right. */
 function Shell({ onLogout }: { onLogout: () => void }) {
   const route = useRoute();
   const { connected, agents, hosts } = useLive();
+  const wide = useMedia(WIDE_QUERY);
+  const compact = useMedia(COMPACT_QUERY);
+  const [sidebar, setSidebar] = useStored("shell-sidebar", { collapsed: false });
+  const [drawer, setDrawer] = useState(false);
 
   const attention = agents.filter((a) => bucketOf(a) === "attention").length;
+  const offline = hosts.filter((h) => h.enabled && h.status !== "online").length;
   useEffect(() => {
     document.title = attention ? `(${attention}) 에이전트 허브` : "에이전트 허브";
   }, [attention]);
 
-  const offline = hosts.filter((h) => h.enabled && h.status !== "online").length;
+  // Following a nav link closes the drawer; Esc closes it too.
+  const hash = location.hash;
+  useEffect(() => setDrawer(false), [hash, wide]);
+  useEffect(() => {
+    if (!drawer) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [drawer]);
+
+  // Phones have no right pane: an agent opened there goes to its own page.
+  const open = route.page === "dashboard" ? route.open : null;
+  useEffect(() => {
+    if (compact && open) location.replace(href({ page: "agent", ...open }));
+  }, [compact, open]);
+  const paneOpen = Boolean(open) && !compact;
+
+  const view = route.page === "dashboard" ? route.view : null;
+  const toggleNav = () => (wide ? setSidebar({ collapsed: !sidebar.collapsed }) : setDrawer(!drawer));
+  const navLink = (to: string, label: string, icon: string, current: boolean, badge?: number, warn?: boolean) => (
+    <li>
+      <a className="hk-nav__item" href={to} aria-current={current ? "page" : undefined}>
+        <Icon name={icon} />
+        <span className="hk-nav__text">{label}</span>
+        {badge ? <span className={`hk-badge ${warn ? "hk-badge--danger" : "hk-badge--warning"}`}>{badge}</span> : null}
+      </a>
+    </li>
+  );
 
   return (
-    <div className="app">
-      <nav className="topbar">
-        <a className="brand" href={href({ page: "dashboard" })}>
-          에이전트 허브
-        </a>
-        <a className={route.page === "dashboard" || route.page === "agent" ? "active" : ""} href={href({ page: "dashboard" })}>
-          에이전트{attention ? <span className="badge">{attention}</span> : null}
-        </a>
-        <a className={route.page === "hosts" ? "active" : ""} href={href({ page: "hosts" })}>
-          호스트{offline ? <span className="badge warn">{offline}</span> : null}
-        </a>
-        <span className="spacer" />
-        <span className={`conn ${connected ? "on" : "off"}`}>{connected ? "실시간" : "재연결 중"}</span>
-        <button className="link logout" onClick={onLogout}>
-          로그아웃
-        </button>
-      </nav>
-      <main>
-        {route.page === "dashboard" ? <Dashboard /> : null}
-        {route.page === "hosts" ? <Hosts /> : null}
-        {route.page === "new" ? <NewAgent /> : null}
-        {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
+    <div
+      className="hk-shell app-shell"
+      data-sidebar={!wide || sidebar.collapsed ? "collapsed" : undefined}
+      data-drawer={drawer && !wide ? "open" : undefined}
+      data-chat={paneOpen ? undefined : "closed"}
+    >
+      <div className="hk-sidebar" id="hk-sidebar" role={drawer && !wide ? "dialog" : undefined} aria-modal={drawer && !wide ? true : undefined}>
+        <div className="hk-sidebar__header">
+          <a className="hk-sidebar__brand" href={href({ page: "dashboard" })}>
+            <span className="hk-sidebar__mark" aria-hidden="true">
+              AH
+            </span>
+            에이전트 허브
+          </a>
+          <button className="hk-btn hk-btn--icon" type="button" data-hk-action="nav-close" aria-label="메뉴 닫기" onClick={() => setDrawer(false)}>
+            <Icon name="x" />
+          </button>
+        </div>
+        <nav className="hk-sidebar__body" aria-label="주 메뉴">
+          <ul className="hk-nav">
+            {navLink(href({ page: "dashboard", view: "groups" }), "내 그룹", "users", view === "groups", attention)}
+            {navLink(href({ page: "dashboard", view: "workspaces" }), "워크스페이스", "folder", view === "workspaces")}
+            {navLink(href({ page: "new" }), "새 에이전트", "plus", route.page === "new")}
+            {navLink(href({ page: "hosts" }), "호스트", "server", route.page === "hosts", offline, true)}
+          </ul>
+        </nav>
+        <div className="hk-sidebar__footer">
+          <div className="shell-status">
+            <span className={`conn ${connected ? "on" : "off"}`}>{connected ? "실시간 연결됨" : "다시 연결하는 중"}</span>
+          </div>
+          <button className="hk-nav__item" type="button" onClick={onLogout}>
+            <Icon name="logout" />
+            <span className="hk-nav__text">로그아웃</span>
+          </button>
+        </div>
+      </div>
+      <div className="hk-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
+
+      <main className="hk-main" id="main" inert={drawer && !wide ? true : undefined}>
+        <header className="hk-main__header">
+          <button
+            className="hk-btn hk-btn--icon"
+            type="button"
+            data-hk-action="nav-toggle"
+            aria-controls="hk-sidebar"
+            aria-expanded={wide ? !sidebar.collapsed : drawer}
+            aria-label={wide ? (sidebar.collapsed ? "메뉴 열기" : "메뉴 접기") : "메뉴 열기"}
+            onClick={toggleNav}
+          >
+            <Icon name="menu" />
+          </button>
+          <span className="hk-main__title">{titleOf(route)}</span>
+          <div className="hk-main__actions">
+            {route.page === "dashboard" || route.page === "hosts" ? (
+              <a className="hk-btn hk-btn--primary hk-btn--sm" href={href({ page: "new" })}>
+                새 에이전트
+              </a>
+            ) : null}
+          </div>
+        </header>
+        <div className="hk-main__body">
+          {route.page === "dashboard" ? <Dashboard view={route.view} /> : null}
+          {route.page === "hosts" ? <Hosts /> : null}
+          {route.page === "new" ? <NewAgent /> : null}
+          {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
+        </div>
       </main>
+
+      {paneOpen && open && route.page === "dashboard" ? (
+        <aside className="hk-chat agent-pane" id="hk-chat" aria-label="에이전트">
+          <AgentPage
+            key={`${open.hostId}:${open.agentId}`}
+            hostId={open.hostId}
+            agentId={open.agentId}
+            variant="pane"
+            closeHref={href({ page: "dashboard", view: route.view })}
+          />
+        </aside>
+      ) : null}
     </div>
   );
 }

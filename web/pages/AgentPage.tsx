@@ -34,7 +34,20 @@ function appendItem(rows: Row[], item: TimelineItem, timestamp: string, key: str
   return [...rows, { key, item, timestamp }];
 }
 
-export function AgentPage({ hostId, agentId }: { hostId: string; agentId: string }) {
+/**
+ * One agent. `pane` is the right-side panel next to the list; `page` is the full-page view.
+ */
+export function AgentPage({
+  hostId,
+  agentId,
+  variant = "page",
+  closeHref,
+}: {
+  hostId: string;
+  agentId: string;
+  variant?: "page" | "pane";
+  closeHref?: string;
+}) {
   const { agents, hosts, workspaces } = useLive();
   const now = useNow();
   const live = agents.find((a) => a.hostId === hostId && a.id === agentId);
@@ -115,11 +128,13 @@ export function AgentPage({ hostId, agentId }: { hostId: string; agentId: string
   const bucket = agent ? bucketOf(agent) : "idle";
 
   return (
-    <div className="agent-page">
+    <div className={`agent-page ${variant}`}>
       <header className="agent-head">
-        <a className="back" href={href({ page: "dashboard" })}>
-          ←
-        </a>
+        {variant === "page" ? (
+          <a className="back" href={href({ page: "dashboard", open: { hostId, agentId } })} aria-label="목록으로">
+            ←
+          </a>
+        ) : null}
         <div className="agent-head-main">
           <h2>{agent?.title || "(제목 없음)"}</h2>
           <div className="muted small">
@@ -130,12 +145,22 @@ export function AgentPage({ hostId, agentId }: { hostId: string; agentId: string
             {agent ? ` · ${formatAgo(agent.updatedAt, now)}` : ""}
           </div>
         </div>
-        {agent?.workspaceId ? (
+        {variant === "pane" ? (
+          <div className="pane-actions">
+            <a className="button small" href={href({ page: "agent", hostId, agentId })}>
+              한 페이지에서 보기
+            </a>
+            <a className="icon close" href={closeHref ?? href({ page: "dashboard" })} aria-label="닫기">
+              ✕
+            </a>
+          </div>
+        ) : null}
+        {variant === "page" && agent?.workspaceId ? (
           <button className="button" onClick={() => setShowTerminal(!showTerminal)}>
             {showTerminal ? "터미널 닫기" : "터미널"}
           </button>
         ) : null}
-        {agent && !agent.archivedAt ? <ArchiveButton hostId={hostId} agentId={agentId} /> : null}
+        {variant === "page" && agent && !agent.archivedAt ? <ArchiveButton hostId={hostId} agentId={agentId} /> : null}
       </header>
 
       <div className={`agent-body ${showTerminal ? "split" : ""}`}>

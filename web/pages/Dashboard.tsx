@@ -4,7 +4,7 @@ import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "..
 import { AgentCard, DRAG_TYPE, WorkspaceGroupPicker } from "../components/AgentCard";
 import { useNow, useStored } from "../hooks";
 import { useLive } from "../live";
-import { href } from "../router";
+import { href, type View } from "../router";
 import {
   BUCKETS,
   BUCKET_LABEL,
@@ -23,16 +23,14 @@ import {
 
 const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 
-type View = "groups" | "workspaces";
 
 interface Filters {
-  view: View;
   status: Bucket | "all";
   host: string | null;
   provider: string | null;
 }
 
-const DEFAULT_FILTERS: Filters = { view: "groups", status: "all", host: null, provider: null };
+const DEFAULT_FILTERS: Filters = { status: "all", host: null, provider: null };
 
 function matches(agent: Agent, search: string): boolean {
   const needle = search.trim().toLowerCase();
@@ -61,7 +59,7 @@ function readDrop(e: React.DragEvent): { hostId: string; id: string } | null {
   }
 }
 
-export function Dashboard() {
+export function Dashboard({ view }: { view: View }) {
   const { hosts, agents, workspaces, boards, connected } = useLive();
   const now = useNow();
   const [filters, setFilters] = useStored("dashboard2", DEFAULT_FILTERS);
@@ -99,14 +97,11 @@ export function Dashboard() {
     <div className="page wide">
       <div className="page-header">
         <div>
-          <h1>에이전트</h1>
+          <h1>{view === "groups" ? "내 그룹" : "워크스페이스"}</h1>
           <p className="muted">
             호스트 {hosts.length}개 · 에이전트 {scoped.length}개
           </p>
         </div>
-        <a className="button primary" href={href({ page: "new" })}>
-          + 새 에이전트
-        </a>
       </div>
 
       <div className="cards">
@@ -126,14 +121,6 @@ export function Dashboard() {
       </div>
 
       <div className="toolbar">
-        <div className="segmented big">
-          <button className={filters.view === "groups" ? "active" : ""} onClick={() => set({ view: "groups" })}>
-            내 그룹
-          </button>
-          <button className={filters.view === "workspaces" ? "active" : ""} onClick={() => set({ view: "workspaces" })}>
-            워크스페이스
-          </button>
-        </div>
         <input className="search" placeholder="제목, 프로바이더, 모델, 경로로 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
         {multiHost ? (
           <select value={filters.host ?? ""} onChange={(e) => set({ host: e.target.value || null, provider: null })}>
@@ -157,7 +144,7 @@ export function Dashboard() {
 
       {!connected ? <p className="muted">서버에 연결하는 중…</p> : null}
 
-      {filters.view === "groups" ? (
+      {view === "groups" ? (
         <GroupsView nodes={nodes} boards={boards} byKey={byKey} wsById={wsById} hostById={hostById} cardProps={cardProps} />
       ) : (
         <WorkspacesView nodes={nodes} boards={boards} workspaces={workspaces} hosts={hosts} hostFilter={filters.host} cardProps={cardProps} />

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { workspaceMapKey } from "../boards";
-import { href } from "../router";
+import { agentHref, currentOpen } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
@@ -123,15 +123,18 @@ export function AgentCard({
   const own = boards.assign[`${agent.hostId}:a:${agent.id}`] ?? null;
   const subAttention = children.filter((c) => bucketOf(c) === "attention").length;
   const subRunning = children.filter((c) => bucketOf(c) === "running").length;
-  const link = href({ page: "agent", hostId: agent.hostId, agentId: agent.id });
+  const ref = { hostId: agent.hostId, agentId: agent.id };
+  const open = currentOpen();
+  const selected = open?.hostId === agent.hostId && open.agentId === agent.id;
+  const go = () => (location.hash = agentHref(ref));
   return (
     <div
-      className={`agent-card b-${bucketOf(agent)} ${compact ? "compact" : ""}`}
+      className={`agent-card b-${bucketOf(agent)} ${compact ? "compact" : ""} ${selected ? "selected" : ""}`}
       role="link"
       tabIndex={0}
-      onClick={() => (location.hash = link)}
+      onClick={go}
       onKeyDown={(e) => {
-        if (e.key === "Enter") location.hash = link;
+        if (e.key === "Enter") go();
       }}
       draggable
       onDragStart={(e) => {
@@ -144,7 +147,7 @@ export function AgentCard({
         <span className="spacer" />
         <span className="muted small">{formatAgo(lastActivity(agent), now)}</span>
       </div>
-      <a className="agent-card-title" href={link} onClick={(e) => e.stopPropagation()}>
+      <a className="agent-card-title" href={agentHref(ref)} onClick={(e) => e.stopPropagation()}>
         {agent.title || "(제목 없음)"}
       </a>
       <div className="agent-card-meta muted small">
@@ -163,7 +166,7 @@ export function AgentCard({
             <a
               key={child.id}
               className="sub-chip"
-              href={href({ page: "agent", hostId: child.hostId, agentId: child.id })}
+              href={agentHref({ hostId: child.hostId, agentId: child.id })}
               onClick={(e) => e.stopPropagation()}
             >
               <i className={`dot ${bucketOf(child)}`} />
