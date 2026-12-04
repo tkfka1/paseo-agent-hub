@@ -1,0 +1,173 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import { useLive } from "../live";
+import { href, navigate } from "../router";
+import type { ProviderInfo } from "../types";
+
+export function NewAgent() {
+  const { hosts, workspaces } = useLive();
+  const online = hosts.filter((h) => h.status === "online");
+  const [hostId, setHostId] = useState<string>("");
+  const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
+  const [provider, setProvider] = useState("");
+  const [model, setModel] = useState("");
+  const [modeId, setModeId] = useState("");
+  const [thinking, setThinking] = useState("");
+  const [target, setTarget] = useState<string>("");
+  const [cwd, setCwd] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hostId && online[0]) setHostId(online[0].id);
+  }, [hostId, online]);
+
+  useEffect(() => {
+    if (!hostId) return;
+    setProviders(null);
+    setError(null);
+    api
+      .providers(hostId)
+      .then((list) => {
+        setProviders(list);
+        const first = list[0];
+        setProvider(first?.provider ?? "");
+      })
+      .catch((e) => setError((e as Error).message));
+  }, [hostId]);
+
+  const current = providers?.find((p) => p.provider === provider);
+  useEffect(() => {
+    if (!current) return;
+    const preferred = current.models.find((m) => m.isDefault) ?? current.models[0];
+    setModel(preferred?.id ?? "");
+    setModeId(current.defaultModeId ?? current.modes[0]?.id ?? "");
+  }, [current]);
+  const currentModel = current?.models.find((m) => m.id === model);
+  useEffect(() => setThinking(""), [model]);
+
+  const hostWorkspaces = useMemo(() => workspaces.filter((w) => w.hostId === hostId), [workspaces, hostId]);
+  useEffect(() => setTarget(hostWorkspaces[0]?.id ?? "__cwd"), [hostId, hostWorkspaces.length]);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await api.createAgent(hostId, {
+        provider,
+        model,
+        ...(modeId ? { modeId } : {}),
+        ...(thinking ? { thinkingOptionId: thinking } : {}),
+        ...(target === "__cwd" ? { cwd } : { workspaceId: target }),
+        prompt,
+      });
+      navigate({ page: "agent", hostId: created.hostId, agentId: created.agentId });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const ready = hostId && provider && model && prompt.trim() && (target !== "__cwd" || cwd.trim().startsWith("/"));
+
+  return (
+    <div className="page narrow">
+      <div className="page-header">
+        <div>
+          <a href={href({ page: "dashboard" })}>← 목록</a>
+          <h1>새 에이전트</h1>
+        </div>
+      </div>
+      {online.length === 0 ? <p className="muted">연결된 호스트가 없습니다.</p> : null}
+      <form
+        className="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label>
+          호스트
+          <select value={hostId} onChange={(e) => setHostId(e.target.value)}>
+            {online.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          위치
+          <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            {hostWorkspaces.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.title ?? w.name} — {w.directory}
+              </option>
+            ))}
+            <option value="__cwd">새 폴더 경로 직접 입력…</option>
+          </select>
+        </label>
+        {target === "__cwd" ? (
+          <label>
+            경로 (절대 경로)
+            <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/home/me/project" />
+          </label>
+        ) : null}
+        <div className="grid2">
+          <label>
+            프로바이더
+            <select value={provider} onChange={(e) => setProvider(e.target.value)} disabled={!providers}>
+              {(providers ?? []).map((p) => (
+                <option key={p.provider} value={p.provider}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            모델
+            <select value={model} onChange={(e) => setModel(e.target.value)} disabled={!current}>
+              {(current?.models ?? []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            모드
+            <select value={modeId} onChange={(e) => setModeId(e.target.value)} disabled={!current?.modes.length}>
+              {(current?.modes ?? []).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            생각 수준
+            <select value={thinking} onChange={(e) => setThinking(e.target.value)} disabled={!currentModel?.thinkingOptions.length}>
+              <option value="">기본</option>
+              {(currentModel?.thinkingOptions ?? []).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label>
+          첫 메시지
+          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={6} placeholder="무엇을 할까요?" />
+        </label>
+        <div className="actions">
+          <button className="button primary" disabled={!ready || busy}>
+            {busy ? "만드는 중…" : "만들기"}
+          </button>
+          {error ? <span className="error">{error}</span> : null}
+        </div>
+      </form>
+    </div>
+  );
+}

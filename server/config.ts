@@ -1,0 +1,29 @@
+import path from "node:path";
+
+function list(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/** `true`, `false`, a hop count, or a comma-separated list of proxy addresses/CIDRs (Fastify `trustProxy`). */
+function trustProxy(value: string | undefined): boolean | number | string[] {
+  if (!value || value === "false") return false;
+  if (value === "true") return true;
+  if (/^\d+$/.test(value)) return Number(value);
+  return list(value);
+}
+
+export const config = {
+  host: process.env.HUB_HOST ?? "0.0.0.0",
+  port: Number(process.env.HUB_PORT ?? 8787),
+  dataDir: path.resolve(process.env.HUB_DATA_DIR ?? "./data"),
+  webDir: path.resolve(process.env.HUB_WEB_DIR ?? path.join(process.cwd(), "dist-web")),
+  /** Access token. When unset, one is generated on first start and stored in `<dataDir>/token`. */
+  token: process.env.HUB_TOKEN?.trim() || null,
+  /** Login session lifetime in days. */
+  sessionDays: Number(process.env.HUB_SESSION_DAYS ?? 30),
+  /** Reverse proxies to trust for the client address and protocol. Off by default. */
+  trustProxy: trustProxy(process.env.HUB_TRUST_PROXY),
+};

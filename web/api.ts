@@ -1,0 +1,89 @@
+import type { Agent, BoardGroup, Boards, Host, ProviderInfo, Terminal, TimelinePage } from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null,
+    readonly detail: string | null,
+  ) {
+    super(message);
+  }
+}
+
+export type DirectConnection = { host: string; port: number; useTls: boolean; password?: string };
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    let message = text;
+    let code: string | null = null;
+    let detail: string | null = null;
+    try {
+      const parsed = JSON.parse(text);
+      message = parsed.error ?? text;
+      code = parsed.code ?? null;
+      detail = parsed.detail ?? null;
+    } catch {
+      /* plain text */
+    }
+    // An expired session anywhere sends the app back to the login screen.
+    if (response.status === 401 && code === "unauthorized") window.dispatchEvent(new Event("agent-hub:logged-out"));
+    throw new ApiError(message || `${response.status} ${response.statusText}`, response.status, code, detail);
+  }
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+const agentPath = (hostId: string, agentId: string) =>
+  `/api/hosts/${encodeURIComponent(hostId)}/agents/${encodeURIComponent(agentId)}`;
+
+export const api = {
+  session: () => request<{ authenticated: boolean }>("GET", "/api/session"),
+  login: (token: string) => request<{ authenticated: boolean }>("POST", "/api/login", { token }),
+  logout: () => request<{ authenticated: boolean }>("POST", "/api/logout"),
+  addHost: (input: { label?: string; connection?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),
+  updateHost: (id: string, patch: { label?: string; connection?: string; password?: string; enabled?: boolean }) =>
+    request<Host>("PATCH", `/api/hosts/${encodeURIComponent(id)}`, patch),
+  addGroup: (name: string, color?: string) => request<BoardGroup>("POST", "/api/boards/groups", { name, color }),
+  updateGroup: (id: string, patch: { name?: string; color?: string }) =>
+    request<Boards>("PATCH", `/api/boards/groups/${encodeURIComponent(id)}`, patch),
+  removeGroup: (id: string) => request<Boards>("DELETE", `/api/boards/groups/${encodeURIComponent(id)}`),
+  orderGroups: (ids: string[]) => request<Boards>("POST", "/api/boards/order", { ids }),
+  assign: (target: { kind: "agent" | "workspace"; hostId: string; id: string }, groupId: string | null) =>
+    request<Boards>("POST", "/api/boards/assign", { ...target, groupId }),
+  removeHost: (id: string) => request<void>("DELETE", `/api/hosts/${encodeURIComponent(id)}`),
+  archived: (hostId: string) => request<Agent[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/archived`),
+  timeline: (hostId: string, agentId: string, cursor?: unknown) =>
+    request<TimelinePage>(
+      "GET",
+      `${agentPath(hostId, agentId)}/timeline?limit=150${cursor ? `&cursor=${encodeURIComponent(JSON.stringify(cursor))}` : ""}`,
+    ),
+  send: (hostId: string, agentId: string, text: string) => request<void>("POST", `${agentPath(hostId, agentId)}/send`, { text }),
+  permission: (
+    hostId: string,
+    agentId: string,
+    body: { requestId: string; behavior: "allow" | "deny"; selectedActionId?: string; message?: string },
+  ) => request<void>("POST", `${agentPath(hostId, agentId)}/permission`, body),
+  archive: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/archive`),
+  providers: (hostId: string) => request<ProviderInfo[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/providers`),
+  createAgent: (
+    hostId: string,
+    body: { provider: string; model: string; modeId?: string; thinkingOptionId?: string; workspaceId?: string; cwd?: string; prompt: string },
+  ) => request<{ hostId: string; agentId: string }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/agents`, body),
+  terminals: (hostId: string, workspaceId: string) =>
+    request<Terminal[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/workspaces/${encodeURIComponent(workspaceId)}/terminals`),
+  createTerminal: (hostId: string, workspaceId: string) =>
+    request<Terminal>("POST", `/api/hosts/${encodeURIComponent(hostId)}/workspaces/${encodeURIComponent(workspaceId)}/terminals`),
+  capture: (hostId: string, terminalId: string) =>
+    request<{ lines: string[] }>("GET", `/api/hosts/${encodeURIComponent(hostId)}/terminals/${encodeURIComponent(terminalId)}/capture`),
+  terminalInput: (hostId: string, terminalId: string, body: { text?: string; keys?: string }) =>
+    request<void>("POST", `/api/hosts/${encodeURIComponent(hostId)}/terminals/${encodeURIComponent(terminalId)}/input`, body),
+  killTerminal: (hostId: string, terminalId: string) =>
+    request<void>("DELETE", `/api/hosts/${encodeURIComponent(hostId)}/terminals/${encodeURIComponent(terminalId)}`),
+};

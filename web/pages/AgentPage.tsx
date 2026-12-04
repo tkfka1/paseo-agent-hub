@@ -1,0 +1,388 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api";
+import { useNow } from "../hooks";
+import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
+import { href, navigate } from "../router";
+import { BUCKET_LABEL, bucketOf, formatAgo, type Cursor, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
+import { Markdown } from "../components/Markdown";
+import { TerminalPanel } from "../components/TerminalPanel";
+
+interface Row {
+  key: string;
+  item: TimelineItem;
+  timestamp: string;
+}
+
+/** Merges streamed chunks the same way the Paseo app does: consecutive text of one kind joins. */
+function appendItem(rows: Row[], item: TimelineItem, timestamp: string, key: string): Row[] {
+  const last = rows[rows.length - 1];
+  if (last && (item.type === "assistant_message" || item.type === "reasoning") && last.item.type === item.type) {
+    const sameMessage = item.type !== "assistant_message" || !("messageId" in item) || (last.item as any).messageId === (item as any).messageId;
+    if (sameMessage) {
+      const merged = { ...last, item: { ...last.item, text: (last.item as any).text + (item as any).text } as TimelineItem };
+      return [...rows.slice(0, -1), merged];
+    }
+  }
+  if (item.type === "tool_call") {
+    const index = rows.findIndex((row) => row.item.type === "tool_call" && (row.item as any).callId === item.callId);
+    if (index >= 0) {
+      const next = rows.slice();
+      next[index] = { ...rows[index], item: { ...rows[index].item, ...item } as TimelineItem };
+      return next;
+    }
+  }
+  return [...rows, { key, item, timestamp }];
+}
+
+export function AgentPage({ hostId, agentId }: { hostId: string; agentId: string }) {
+  const { agents, hosts, workspaces } = useLive();
+  const now = useNow();
+  const live = agents.find((a) => a.hostId === hostId && a.id === agentId);
+  const [fetched, setFetched] = useState<typeof live | null>(null);
+  const agent = live ?? fetched ?? null;
+  const host = hosts.find((h) => h.id === hostId);
+  const workspace = agent?.workspaceId ? workspaces.find((w) => w.hostId === hostId && w.id === agent.workspaceId) : undefined;
+
+  const [rows, setRows] = useState<Row[]>([]);
+  const [older, setOlder] = useState<{ cursor: Cursor | null; hasOlder: boolean }>({ cursor: null, hasOlder: false });
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [showTerminal, setShowTerminal] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const seq = useRef(0);
+
+  const toRows = (entries: TimelineEntry[]) =>
+    entries.reduce<Row[]>((acc, entry) => appendItem(acc, entry.item, entry.timestamp, `h${entry.seqStart}`), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setRows([]);
+    setLoading(true);
+    setLoadError(null);
+    api
+      .timeline(hostId, agentId)
+      .then((page) => {
+        if (cancelled) return;
+        setRows(toRows(page.entries));
+        setOlder({ cursor: page.startCursor, hasOlder: page.hasOlder });
+        if (page.agent) setFetched(page.agent);
+        stick.current = true;
+      })
+      .catch((e) => !cancelled && setLoadError((e as Error).message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [hostId, agentId]);
+
+  const onEvent = useCallback((message: TimelineMessage) => {
+    const event = message.event;
+    if (!event) return;
+    if (event.type === "timeline" && event.item) {
+      seq.current += 1;
+      setRows((current) => appendItem(current, event.item, message.timestamp ?? new Date().toISOString(), `l${message.seq ?? seq.current}`));
+    } else if (event.type === "replacement" || event.type === "subscription_restored") {
+      void api.timeline(hostId, agentId).then((page) => {
+        setRows(toRows(page.entries));
+        setOlder({ cursor: page.startCursor, hasOlder: page.hasOlder });
+      });
+    }
+  }, [hostId, agentId]);
+  useTimelineEvents(hostId, agentId, onEvent);
+
+  useEffect(() => {
+    if (stick.current) bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [rows]);
+
+  const loadOlder = async () => {
+    if (!older.cursor) return;
+    stick.current = false;
+    const page = await api.timeline(hostId, agentId, older.cursor);
+    setRows((current) => [...toRows(page.entries), ...current]);
+    setOlder({ cursor: page.startCursor, hasOlder: page.hasOlder });
+  };
+
+  if (!agent && !loading && loadError) {
+    return (
+      <div className="page">
+        <a href={href({ page: "dashboard" })}>← 목록</a>
+        <p className="error">{loadError}</p>
+      </div>
+    );
+  }
+
+  const bucket = agent ? bucketOf(agent) : "idle";
+
+  return (
+    <div className="agent-page">
+      <header className="agent-head">
+        <a className="back" href={href({ page: "dashboard" })}>
+          ←
+        </a>
+        <div className="agent-head-main">
+          <h2>{agent?.title || "(제목 없음)"}</h2>
+          <div className="muted small">
+            <i className={`dot ${bucket}`} /> {BUCKET_LABEL[bucket]}
+            {agent ? ` · ${agent.provider}${agent.model ? ` · ${agent.model}` : ""}` : ""}
+            {host ? ` · ${host.label}` : ""}
+            {workspace ? ` · ${workspace.title ?? workspace.name}` : agent ? ` · ${agent.cwd}` : ""}
+            {agent ? ` · ${formatAgo(agent.updatedAt, now)}` : ""}
+          </div>
+        </div>
+        {agent?.workspaceId ? (
+          <button className="button" onClick={() => setShowTerminal(!showTerminal)}>
+            {showTerminal ? "터미널 닫기" : "터미널"}
+          </button>
+        ) : null}
+        {agent && !agent.archivedAt ? <ArchiveButton hostId={hostId} agentId={agentId} /> : null}
+      </header>
+
+      <div className={`agent-body ${showTerminal ? "split" : ""}`}>
+        <div
+          className="timeline"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          }}
+        >
+          {older.hasOlder ? (
+            <button className="link center-block" onClick={() => void loadOlder()}>
+              이전 기록 더 보기
+            </button>
+          ) : null}
+          {loading ? <p className="muted center">불러오는 중…</p> : null}
+          {loadError ? <p className="error">{loadError}</p> : null}
+          {rows.map((row) => (
+            <TimelineRow key={row.key} item={row.item} />
+          ))}
+          {agent?.status === "running" ? <div className="typing muted small">작업 중…</div> : null}
+          {agent?.lastError && agent.status === "error" ? <div className="tl-error">{agent.lastError}</div> : null}
+          <div ref={bottomRef} />
+        </div>
+        {showTerminal && agent?.workspaceId ? <TerminalPanel hostId={hostId} workspaceId={agent.workspaceId} /> : null}
+      </div>
+
+      {agent?.pendingPermissions.map((request) => (
+        <PermissionPrompt key={request.id} hostId={hostId} agentId={agentId} request={request} />
+      ))}
+      {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} /> : null}
+      {agent?.archivedAt ? <div className="composer muted">보관된 에이전트입니다. 메시지를 보낼 수 없습니다.</div> : null}
+    </div>
+  );
+}
+
+function ArchiveButton({ hostId, agentId }: { hostId: string; agentId: string }) {
+  const [confirm, setConfirm] = useState(false);
+  if (!confirm)
+    return (
+      <button className="button" onClick={() => setConfirm(true)}>
+        보관
+      </button>
+    );
+  return (
+    <span className="inline-confirm">
+      <button
+        className="button danger"
+        onClick={() => void api.archive(hostId, agentId).then(() => navigate({ page: "dashboard" }))}
+      >
+        보관하기
+      </button>
+      <button className="button" onClick={() => setConfirm(false)}>
+        취소
+      </button>
+    </span>
+  );
+}
+
+function TimelineRow({ item }: { item: TimelineItem }) {
+  switch (item.type) {
+    case "user_message":
+      return (
+        <div className="msg user">
+          <div className="bubble">{item.text}</div>
+        </div>
+      );
+    case "assistant_message":
+      return (
+        <div className="msg assistant">
+          <Markdown text={item.text} />
+        </div>
+      );
+    case "reasoning":
+      return (
+        <details className="reasoning">
+          <summary>생각</summary>
+          <div className="pre">{item.text}</div>
+        </details>
+      );
+    case "tool_call":
+      return <ToolCall item={item} />;
+    case "todo":
+      return (
+        <div className="todo">
+          {item.items.map((task, i) => (
+            <div key={i} className={task.completed ? "done" : ""}>
+              {task.completed ? "☑" : task.status === "in_progress" ? "◐" : "☐"} {task.text}
+            </div>
+          ))}
+        </div>
+      );
+    case "error":
+      return <div className="tl-error">{item.message}</div>;
+    case "notification":
+      return <div className={`tl-note ${item.level}`}>{item.message}</div>;
+    case "compaction":
+      return <div className="tl-note info">컨텍스트 압축 {item.status === "loading" ? "중" : "완료"}</div>;
+    default:
+      return null;
+  }
+}
+
+function toolSummary(item: Extract<TimelineItem, { type: "tool_call" }>): string {
+  const d = item.detail ?? {};
+  switch (d.type) {
+    case "shell":
+      return d.command ?? "";
+    case "read":
+    case "edit":
+    case "write":
+      return d.filePath ?? d.path ?? "";
+    case "search":
+      return d.query ?? d.pattern ?? "";
+    case "fetch":
+      return d.url ?? "";
+    case "sub_agent":
+      return d.description ?? d.subAgentType ?? "";
+    case "plain_text":
+      return d.label ?? "";
+    default:
+      return "";
+  }
+}
+
+function ToolCall({ item }: { item: Extract<TimelineItem, { type: "tool_call" }> }) {
+  const summary = toolSummary(item);
+  const d = item.detail ?? {};
+  const body: string =
+    d.type === "shell"
+      ? [`$ ${d.command}`, d.output].filter(Boolean).join("\n")
+      : d.type === "edit"
+        ? (d.unifiedDiff ?? [d.oldString && `- ${d.oldString}`, d.newString && `+ ${d.newString}`].filter(Boolean).join("\n"))
+        : d.type === "read" || d.type === "write" || d.type === "search"
+          ? (d.content ?? "")
+          : d.type === "fetch"
+            ? (d.result ?? "")
+            : d.type === "sub_agent"
+              ? (d.log ?? "")
+              : d.type === "plain_text"
+                ? (d.text ?? "")
+                : JSON.stringify(d.input ?? d, null, 2);
+  return (
+    <details className={`tool ${item.status}`}>
+      <summary>
+        <span className={`tool-status ${item.status}`} />
+        <span className="tool-name">{item.name}</span>
+        <span className="tool-summary">{summary}</span>
+      </summary>
+      {body ? <pre>{body.slice(0, 20000)}</pre> : null}
+      {item.status === "failed" && item.error ? <pre className="error">{String(typeof item.error === "string" ? item.error : JSON.stringify(item.error))}</pre> : null}
+    </details>
+  );
+}
+
+function PermissionPrompt({ hostId, agentId, request }: { hostId: string; agentId: string; request: PermissionRequest }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const respond = async (behavior: "allow" | "deny", selectedActionId?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.permission(hostId, agentId, { requestId: request.id, behavior, selectedActionId });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  const actions = request.actions?.length
+    ? request.actions
+    : [
+        { id: "", label: "허용", behavior: "allow" as const, variant: "primary" as const },
+        { id: "", label: "거절", behavior: "deny" as const, variant: "danger" as const },
+      ];
+  const input = request.input ? JSON.stringify(request.input, null, 2) : "";
+  return (
+    <div className="permission">
+      <div className="permission-head">
+        <strong>권한 요청</strong> <span className="muted">{request.title ?? request.name}</span>
+      </div>
+      {request.description ? <div className="small">{request.description}</div> : null}
+      {input ? <pre className="small">{input.slice(0, 4000)}</pre> : null}
+      <div className="actions">
+        {actions.map((action, i) => (
+          <button
+            key={`${action.id}-${i}`}
+            className={`button ${action.variant === "danger" ? "danger" : action.variant === "primary" || action.behavior === "allow" ? "primary" : ""}`}
+            disabled={busy}
+            onClick={() => void respond(action.behavior, action.id || undefined)}
+          >
+            {action.label}
+          </button>
+        ))}
+        {error ? <span className="error small">{error}</span> : null}
+      </div>
+    </div>
+  );
+}
+
+function Composer({ hostId, agentId, running }: { hostId: string; agentId: string; running: boolean }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const draftKey = useMemo(() => `agent-hub:draft:${hostId}:${agentId}`, [hostId, agentId]);
+  useEffect(() => setText(sessionStorage.getItem(draftKey) ?? ""), [draftKey]);
+
+  const send = async () => {
+    const value = text.trim();
+    if (!value) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.send(hostId, agentId, value);
+      setText("");
+      sessionStorage.removeItem(draftKey);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="composer">
+      <textarea
+        value={text}
+        placeholder={running ? "작업 중입니다. 보내면 다음 차례에 전달됩니다." : (matchMedia("(pointer: coarse)").matches ? "메시지 입력" : "메시지 입력 (Enter 전송, Shift+Enter 줄바꿈)")}
+        onChange={(e) => {
+          setText(e.target.value);
+          sessionStorage.setItem(draftKey, e.target.value);
+        }}
+        onKeyDown={(e) => {
+          // On touch keyboards Enter inserts a newline; the send button sends.
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+        rows={3}
+        enterKeyHint="enter"
+      />
+      <div className="composer-actions">
+        {error ? <span className="error small">{error}</span> : null}
+        <button className="button primary" disabled={busy || !text.trim()} onClick={() => void send()}>
+          {busy ? "보내는 중…" : "보내기"}
+        </button>
+      </div>
+    </div>
+  );
+}

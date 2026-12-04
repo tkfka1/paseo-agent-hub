@@ -1,0 +1,27 @@
+[Unit]
+Description=Agent Hub web service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agenthub
+Group=agenthub
+WorkingDirectory=/opt/agent-hub-web
+EnvironmentFile=/etc/agent-hub-web/env
+Environment=NODE_ENV=production
+Environment=HUB_WEB_DIR=/opt/agent-hub-web/dist-web
+Environment=HUB_DATA_DIR=/var/lib/agent-hub
+ExecStart=/usr/bin/node /opt/agent-hub-web/dist-server/server/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+StateDirectory=agent-hub
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/agent-hub
+
+[Install]
+WantedBy=multi-user.target

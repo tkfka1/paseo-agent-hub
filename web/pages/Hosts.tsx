@@ -1,0 +1,504 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ApiError, api, type DirectConnection } from "../api";
+import { useLive } from "../live";
+import type { Host } from "../types";
+
+const STATUS_LABEL: Record<string, string> = {
+  online: "온라인",
+  connecting: "연결 중",
+  offline: "오프라인",
+  error: "오류",
+  disabled: "꺼짐",
+};
+
+const isAuth = (e: unknown): e is ApiError =>
+  e instanceof ApiError && (e.code === "password_required" || e.code === "incorrect_password");
+
+export function Hosts() {
+  const { hosts } = useLive();
+  const [adding, setAdding] = useState<null | "menu" | "direct" | "link">(hosts.length === 0 ? "menu" : null);
+  const close = () => setAdding(null);
+
+  return (
+    <div className="page narrow">
+      <div className="page-header">
+        <div>
+          <h1>호스트</h1>
+          <p className="muted">에이전트를 모아 볼 Paseo 서버입니다. 비밀번호는 허브 서버에만 저장되고 화면에는 다시 표시되지 않습니다.</p>
+        </div>
+        {adding === null ? (
+          <button className="button primary" onClick={() => setAdding("menu")}>
+            호스트 추가
+          </button>
+        ) : null}
+      </div>
+
+      {adding === "menu" ? (
+        <div className="panel">
+          <h3>연결 추가</h3>
+          <div className="methods">
+            <button className="method" onClick={() => setAdding("direct")}>
+              <strong>직접 연결</strong>
+              <span className="muted small">로컬 네트워크 또는 VPN.</span>
+            </button>
+            <button className="method" onClick={() => setAdding("link")}>
+              <strong>페어링 링크 붙여넣기</strong>
+              <span className="muted small">암호화된 릴레이 연결.</span>
+            </button>
+          </div>
+          {hosts.length > 0 ? (
+            <div className="actions">
+              <button className="button" onClick={close}>
+                취소
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {adding === "direct" ? <DirectForm onDone={close} onBack={() => setAdding("menu")} /> : null}
+      {adding === "link" ? <LinkForm onDone={close} onBack={() => setAdding("menu")} /> : null}
+
+      <div className="host-list">
+        {hosts.length === 0 && adding === null ? <p className="muted">아직 추가한 호스트가 없습니다.</p> : null}
+        {hosts.map((host) => (
+          <HostCard key={host.id} host={host} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Password prompt shown after the daemon answers "password required" or "incorrect password". */
+function PasswordPrompt({
+  host,
+  incorrect,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  host: string;
+  incorrect: boolean;
+  busy: boolean;
+  onSubmit: (password: string) => void;
+  onCancel?: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => ref.current?.focus(), [incorrect]);
+  return (
+    <form
+      className="password-prompt"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (password) onSubmit(password);
+      }}
+    >
+      <label>
+        {host} 비밀번호
+        <PasswordInput inputRef={ref} value={password} onChange={setPassword} placeholder="호스트 비밀번호" />
+      </label>
+      {incorrect ? <div className="error small">비밀번호가 틀립니다.</div> : null}
+      <div className="actions">
+        {onCancel ? (
+          <button type="button" className="button" onClick={onCancel} disabled={busy}>
+            취소
+          </button>
+        ) : null}
+        <button className="button primary" disabled={busy || !password}>
+          {busy ? "연결 중…" : "연결"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PasswordInput({
+  value,
+  onChange,
+  placeholder,
+  inputRef,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  inputRef?: React.Ref<HTMLInputElement>;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <span className="password-row">
+      <input
+        ref={inputRef}
+        type={show ? "text" : "password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <button
+        type="button"
+        className="button"
+        onClick={() => setShow((v) => !v)}
+        aria-label={show ? "비밀번호 숨기기" : "비밀번호 보기"}
+      >
+        {show ? "숨기기" : "보기"}
+      </button>
+    </span>
+  );
+}
+
+function Failure({ endpoint, error }: { endpoint: string; error: ApiError | Error }) {
+  const detail = error instanceof ApiError ? error.detail : null;
+  return (
+    <div className="failure">
+      <strong>{endpoint}에 연결하지 못했습니다.</strong>
+      <div>{error.message}</div>
+      {detail && detail !== error.message ? <div className="muted small">상세: {detail}</div> : null}
+    </div>
+  );
+}
+
+function FormShell({ title, helper, onBack, children }: { title: string; helper: string; onBack: () => void; children: ReactNode }) {
+  return (
+    <div className="panel">
+      <div className="panel-title">
+        <button className="link-button" onClick={onBack} aria-label="뒤로">
+          ←
+        </button>
+        <h3>{title}</h3>
+      </div>
+      <p className="muted small">{helper}</p>
+      {children}
+    </div>
+  );
+}
+
+function DirectForm({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState("6767");
+  const [useTls, setUseTls] = useState(false);
+  const [password, setPassword] = useState("");
+  const [advanced, setAdvanced] = useState(false);
+  const [uri, setUri] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | Error | null>(null);
+  const [prompt, setPrompt] = useState<null | { incorrect: boolean }>(null);
+
+  const endpoint = advanced && uri.trim() ? uri.trim().replace(/[?#].*$/, "") : `${host.trim() || "localhost"}:${port.trim() || "6767"}`;
+
+  const connect = async (pw: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (advanced && uri.trim()) {
+        let connection = uri.trim();
+        if (pw) {
+          const url = new URL(connection);
+          url.searchParams.set("password", pw);
+          connection = url.toString();
+        }
+        await api.addHost({ connection });
+      } else {
+        const direct: DirectConnection = { host: host.trim(), port: Number(port.trim() || "6767"), useTls };
+        if (pw) direct.password = pw;
+        await api.addHost({ direct });
+      }
+      onDone();
+    } catch (e) {
+      if (isAuth(e)) {
+        setPrompt({ incorrect: e.code === "incorrect_password" });
+      } else {
+        setPrompt(null);
+        setError(e as Error);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <FormShell title="직접 연결" helper="Paseo 서버 주소를 입력하세요. 허브 서버에서 접속할 수 있는 주소여야 합니다." onBack={onBack}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPrompt(null);
+          void connect(password);
+        }}
+      >
+        {!advanced ? (
+          <>
+            <div className="port-row">
+              <label className="grow">
+                호스트
+                <input
+                  value={host}
+                  onChange={(e) => setHost(e.target.value)}
+                  placeholder="localhost"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus
+                  disabled={busy}
+                />
+              </label>
+              <label className="port">
+                포트
+                <input value={port} onChange={(e) => setPort(e.target.value)} placeholder="6767" inputMode="numeric" disabled={busy} />
+              </label>
+            </div>
+            <label className="checkbox">
+              <input type="checkbox" checked={useTls} onChange={(e) => setUseTls(e.target.checked)} disabled={busy} />
+              SSL 사용
+            </label>
+          </>
+        ) : (
+          <label>
+            연결 URI
+            <input
+              value={uri}
+              onChange={(e) => setUri(e.target.value)}
+              placeholder="tcp://10.0.0.5:6767"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+            />
+          </label>
+        )}
+        <label>
+          비밀번호
+          <PasswordInput value={password} onChange={setPassword} placeholder="선택" />
+        </label>
+        <button
+          type="button"
+          className="link-button small"
+          onClick={() => {
+            if (!advanced && host.trim()) {
+              const url = new URL(`tcp://${host.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")}:${port.trim() || "6767"}`);
+              if (useTls) url.searchParams.set("ssl", "true");
+              setUri(url.toString());
+            }
+            setAdvanced((v) => !v);
+          }}
+        >
+          {advanced ? "고급 숨기기" : "고급 보기"}
+        </button>
+        {!prompt ? (
+          <div className="actions">
+            <button type="button" className="button" onClick={onBack} disabled={busy}>
+              취소
+            </button>
+            <button className="button primary" disabled={busy || (advanced ? !uri.trim() : !host.trim())}>
+              {busy ? "연결 중…" : "연결"}
+            </button>
+          </div>
+        ) : null}
+      </form>
+      {prompt ? (
+        <PasswordPrompt
+          host={endpoint}
+          incorrect={prompt.incorrect}
+          busy={busy}
+          onSubmit={(pw) => {
+            setPassword(pw);
+            void connect(pw);
+          }}
+          onCancel={() => setPrompt(null)}
+        />
+      ) : null}
+      {error ? <Failure endpoint={endpoint} error={error} /> : null}
+    </FormShell>
+  );
+}
+
+function LinkForm({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const pair = async () => {
+    const value = link.trim();
+    if (!value.includes("#offer=") && !value.includes("#connect=") && !value.startsWith("relay://")) {
+      setError("페어링 링크를 붙여넣으세요 (.../#offer=...)");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.addHost({ connection: value });
+      onDone();
+    } catch (e) {
+      setError(isAuth(e) ? "이 링크는 비밀번호가 필요합니다. 직접 연결로 추가하세요." : (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <FormShell title="페어링 링크 붙여넣기" helper="서버의 페어링 링크를 붙여넣으세요. 링크는 비밀번호처럼 다루세요." onBack={onBack}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void pair();
+        }}
+      >
+        <label>
+          페어링 링크
+          <input
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder="https://app.paseo.sh/#offer=..."
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+            disabled={busy}
+          />
+        </label>
+        {error ? <div className="error small">{error}</div> : null}
+        <div className="actions">
+          <button type="button" className="button" onClick={onBack} disabled={busy}>
+            취소
+          </button>
+          <button className="button primary" disabled={busy || !link.trim()}>
+            {busy ? "페어링 중…" : "페어링"}
+          </button>
+        </div>
+      </form>
+    </FormShell>
+  );
+}
+
+function HostCard({ host }: { host: Host }) {
+  const [editing, setEditing] = useState(false);
+  const [label, setLabel] = useState(host.label);
+  const [password, setPassword] = useState("");
+  const [connection, setConnection] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [incorrect, setIncorrect] = useState(false);
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    setIncorrect(false);
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      if (isAuth(e)) setIncorrect(e.code === "incorrect_password");
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const needsPassword = host.enabled && host.authFailure !== null && !editing;
+
+  return (
+    <div className="panel host-card">
+      <div className="host-head">
+        <i className={`dot host-${host.status}`} />
+        <strong>{host.label}</strong>
+        <span className="muted">{needsPassword ? "비밀번호 필요" : (STATUS_LABEL[host.status] ?? host.status)}</span>
+        <span className="spacer" />
+        <span className="muted small">에이전트 {host.agentCount}</span>
+      </div>
+      <div className="muted small">
+        {host.target}
+        {host.hostname && host.hostname !== host.label ? ` · ${host.hostname}` : ""}
+        {host.version ? ` · v${host.version}` : ""}
+      </div>
+      {host.error && !needsPassword ? <div className="error small">{host.error}</div> : null}
+
+      {needsPassword ? (
+        <PasswordPrompt
+          host={host.target}
+          incorrect={incorrect || host.authFailure === "incorrect_password"}
+          busy={busy}
+          onSubmit={(pw) => void run(() => api.updateHost(host.id, { password: pw }))}
+        />
+      ) : null}
+
+      {editing ? (
+        <div className="edit">
+          <label>
+            이름
+            <input value={label} onChange={(e) => setLabel(e.target.value)} />
+          </label>
+          <label>
+            비밀번호 변경
+            <PasswordInput value={password} onChange={setPassword} placeholder="바꿀 때만 입력" />
+          </label>
+          <label>
+            연결 URI 변경
+            <input
+              value={connection}
+              onChange={(e) => setConnection(e.target.value)}
+              placeholder="바꿀 때만 입력 (예: tcp://host:6767)"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </label>
+          <div className="actions">
+            <button className="button" onClick={() => setEditing(false)} disabled={busy}>
+              취소
+            </button>
+            <button
+              className="button primary"
+              disabled={busy}
+              onClick={() =>
+                void run(() =>
+                  api.updateHost(host.id, {
+                    label,
+                    ...(connection.trim() ? { connection: connection.trim() } : {}),
+                    ...(password ? { password } : {}),
+                  }),
+                ).then((ok) => {
+                  if (ok) {
+                    setEditing(false);
+                    setPassword("");
+                    setConnection("");
+                  }
+                })
+              }
+            >
+              {busy ? "연결 중…" : "저장"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="actions">
+          <button
+            className="button"
+            onClick={() => {
+              setLabel(host.label);
+              setError(null);
+              setEditing(true);
+            }}
+          >
+            수정
+          </button>
+          <button className="button" disabled={busy} onClick={() => void run(() => api.updateHost(host.id, { enabled: !host.enabled }))}>
+            {host.enabled ? "끄기" : "켜기"}
+          </button>
+          {confirm ? (
+            <>
+              <span className="error small">허브에서만 지웁니다. 그 서버의 에이전트는 계속 실행됩니다.</span>
+              <button className="button danger" onClick={() => void run(() => api.removeHost(host.id))}>
+                삭제
+              </button>
+              <button className="button" onClick={() => setConfirm(false)}>
+                취소
+              </button>
+            </>
+          ) : (
+            <button className="button" onClick={() => setConfirm(true)}>
+              삭제
+            </button>
+          )}
+        </div>
+      )}
+      {error && !(needsPassword && incorrect) ? <div className="error small">{error}</div> : null}
+    </div>
+  );
+}

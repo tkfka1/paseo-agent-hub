@@ -1,0 +1,568 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "../boards";
+import { AgentCard, DRAG_TYPE, WorkspaceGroupPicker } from "../components/AgentCard";
+import { useNow, useStored } from "../hooks";
+import { useLive } from "../live";
+import { href } from "../router";
+import {
+  BUCKETS,
+  BUCKET_LABEL,
+  GROUP_COLORS,
+  agentKey,
+  bucketOf,
+  formatAgo,
+  lastActivity,
+  type Agent,
+  type BoardGroup,
+  type Boards,
+  type Bucket,
+  type Host,
+  type Workspace,
+} from "../types";
+
+const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+
+type View = "groups" | "workspaces";
+
+interface Filters {
+  view: View;
+  status: Bucket | "all";
+  host: string | null;
+  provider: string | null;
+}
+
+const DEFAULT_FILTERS: Filters = { view: "groups", status: "all", host: null, provider: null };
+
+function matches(agent: Agent, search: string): boolean {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return true;
+  return [agent.title, agent.provider, agent.model, agent.cwd].some((v) => v?.toLowerCase().includes(needle));
+}
+
+function byPriority(a: AgentNode, b: AgentNode): number {
+  return (
+    BUCKETS.indexOf(bucketOf(a.agent)) - BUCKETS.indexOf(bucketOf(b.agent)) ||
+    lastActivity(b.agent).localeCompare(lastActivity(a.agent))
+  );
+}
+
+/** A card passes the filters if the agent itself or one of its sub-agents does. */
+function nodeMatches(node: AgentNode, status: Bucket | "all", search: string): boolean {
+  const all = [node.agent, ...node.children];
+  return (status === "all" || all.some((a) => bucketOf(a) === status)) && all.some((a) => matches(a, search));
+}
+
+function readDrop(e: React.DragEvent): { hostId: string; id: string } | null {
+  try {
+    return JSON.parse(e.dataTransfer.getData(DRAG_TYPE));
+  } catch {
+    return null;
+  }
+}
+
+export function Dashboard() {
+  const { hosts, agents, workspaces, boards, connected } = useLive();
+  const now = useNow();
+  const [filters, setFilters] = useStored("dashboard2", DEFAULT_FILTERS);
+  const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const set = (patch: Partial<Filters>) => setFilters({ ...filters, ...patch });
+
+  const hostById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
+  const wsById = useMemo(() => new Map(workspaces.map((w) => [`${w.hostId}:${w.id}`, w])), [workspaces]);
+  const byKey = useMemo(() => new Map(agents.map((a) => [agentKey(a), a])), [agents]);
+  const multiHost = hosts.length > 1;
+
+  const scoped = agents.filter((a) => (!filters.host || a.hostId === filters.host) && (!filters.provider || a.provider === filters.provider));
+  const counts = Object.fromEntries(BUCKETS.map((b) => [b, scoped.filter((a) => bucketOf(a) === b).length])) as Record<Bucket, number>;
+  const nodes = nest(scoped)
+    .filter((n) => nodeMatches(n, filters.status, search))
+    .sort(byPriority);
+  const providers = [...new Set(agents.filter((a) => !filters.host || a.hostId === filters.host).map((a) => a.provider))].sort();
+
+  if (connected && hosts.length === 0) {
+    return (
+      <div className="empty-state">
+        <h2>연결된 Paseo가 없습니다</h2>
+        <p>Paseo 서버를 추가하면 그 서버의 에이전트가 여기에 모입니다.</p>
+        <a className="button primary" href={href({ page: "hosts" })}>
+          호스트 추가
+        </a>
+      </div>
+    );
+  }
+
+  const cardProps = { now, boards, showHost: multiHost };
+
+  return (
+    <div className="page wide">
+      <div className="page-header">
+        <div>
+          <h1>에이전트</h1>
+          <p className="muted">
+            호스트 {hosts.length}개 · 에이전트 {scoped.length}개
+          </p>
+        </div>
+        <a className="button primary" href={href({ page: "new" })}>
+          + 새 에이전트
+        </a>
+      </div>
+
+      <div className="cards">
+        {BUCKETS.map((bucket) => (
+          <button
+            key={bucket}
+            className={`card bucket-${bucket} ${filters.status === bucket ? "active" : ""}`}
+            onClick={() => set({ status: filters.status === bucket ? "all" : bucket })}
+          >
+            <span className="card-label">
+              <i className={`dot ${bucket}`} />
+              {BUCKET_LABEL[bucket]}
+            </span>
+            <span className="card-count">{counts[bucket]}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="toolbar">
+        <div className="segmented big">
+          <button className={filters.view === "groups" ? "active" : ""} onClick={() => set({ view: "groups" })}>
+            내 그룹
+          </button>
+          <button className={filters.view === "workspaces" ? "active" : ""} onClick={() => set({ view: "workspaces" })}>
+            워크스페이스
+          </button>
+        </div>
+        <input className="search" placeholder="제목, 프로바이더, 모델, 경로로 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {multiHost ? (
+          <select value={filters.host ?? ""} onChange={(e) => set({ host: e.target.value || null, provider: null })}>
+            <option value="">모든 호스트</option>
+            {hosts.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        <select value={filters.provider ?? ""} onChange={(e) => set({ provider: e.target.value || null })}>
+          <option value="">모든 프로바이더</option>
+          {providers.map((p) => (
+            <option key={p} value={p}>
+              {p}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {!connected ? <p className="muted">서버에 연결하는 중…</p> : null}
+
+      {filters.view === "groups" ? (
+        <GroupsView nodes={nodes} boards={boards} byKey={byKey} wsById={wsById} hostById={hostById} cardProps={cardProps} />
+      ) : (
+        <WorkspacesView nodes={nodes} boards={boards} workspaces={workspaces} hosts={hosts} hostFilter={filters.host} cardProps={cardProps} />
+      )}
+
+      <section className="archived-section">
+        <button className="link" onClick={() => setShowArchived(!showArchived)}>
+          {showArchived ? "▾" : "▸"} 보관된 에이전트
+        </button>
+        {showArchived ? <Archived hosts={hosts} filterHost={filters.host} search={search} now={now} /> : null}
+      </section>
+    </div>
+  );
+}
+
+type CardProps = { now: number; boards: Boards; showHost: boolean };
+
+// ---- 내 그룹 ----------------------------------------------------------------
+
+function GroupsView({
+  nodes,
+  boards,
+  byKey,
+  wsById,
+  hostById,
+  cardProps,
+}: {
+  nodes: AgentNode[];
+  boards: Boards;
+  byKey: Map<string, Agent>;
+  wsById: Map<string, Workspace>;
+  hostById: Map<string, Host>;
+  cardProps: CardProps;
+}) {
+  const buckets = new Map<string | null, Array<{ node: AgentNode; inherited: string | null }>>();
+  for (const node of nodes) {
+    const placement = placementOf(node.agent, boards, byKey);
+    const key = placement?.groupId ?? null;
+    const list = buckets.get(key) ?? [];
+    list.push({ node, inherited: placement && placement.via !== "agent" ? groupName(boards.groups, placement.groupId) : null });
+    buckets.set(key, list);
+  }
+  const unmapped = buckets.get(null) ?? [];
+
+  const renderCards = (items: Array<{ node: AgentNode; inherited: string | null }>) =>
+    items.map(({ node, inherited }) => {
+      const ws = node.agent.workspaceId ? wsById.get(`${node.agent.hostId}:${node.agent.workspaceId}`) : undefined;
+      return (
+        <AgentCard
+          key={agentKey(node.agent)}
+          agent={node.agent}
+          children={node.children}
+          host={hostById.get(node.agent.hostId)}
+          context={workspaceLabel(ws, node.agent.cwd)}
+          inheritedGroup={inherited}
+          {...cardProps}
+        />
+      );
+    });
+
+  return (
+    <>
+      {boards.groups.length === 0 ? (
+        <div className="hint-card">
+          <strong>에이전트를 내 방식대로 묶어 보세요.</strong>
+          <span className="muted">
+            아래에서 그룹을 만든 뒤, 카드를 그룹으로 끌어다 놓거나 카드의 "그룹 ▾"에서 고르면 됩니다. 워크스페이스 탭에서 워크스페이스 전체를 그룹에 넣을
+            수도 있습니다.
+          </span>
+        </div>
+      ) : null}
+
+      {boards.groups.map((group, index) => (
+        <GroupBoard key={group.id} group={group} index={index} groups={boards.groups} count={(buckets.get(group.id) ?? []).length}>
+          {renderCards(buckets.get(group.id) ?? [])}
+        </GroupBoard>
+      ))}
+
+      <NewGroupCard />
+
+      <DropZone groupId={null} className="board unmapped">
+        <div className="board-head">
+          <strong>미분류</strong>
+          <span className="muted">{unmapped.length}</span>
+          <span className="spacer" />
+          {TOUCH ? null : <span className="muted small">그룹에서 빼려면 여기로 끌어다 놓으세요</span>}
+        </div>
+        {unmapped.length ? <div className="card-grid">{renderCards(unmapped)}</div> : <p className="muted small">모든 에이전트가 그룹에 들어가 있습니다.</p>}
+      </DropZone>
+    </>
+  );
+}
+
+function DropZone({ groupId, className, children }: { groupId: string | null; className: string; children: React.ReactNode }) {
+  const [over, setOver] = useState(false);
+  return (
+    <section
+      className={`${className} ${over ? "drop-over" : ""}`}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        const target = readDrop(e);
+        if (target) void api.assign({ kind: "agent", ...target }, groupId);
+      }}
+    >
+      {children}
+    </section>
+  );
+}
+
+function GroupBoard({
+  group,
+  index,
+  groups,
+  count,
+  children,
+}: {
+  group: BoardGroup;
+  index: number;
+  groups: BoardGroup[];
+  count: number;
+  children: React.ReactNode[];
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(group.name);
+  const [confirm, setConfirm] = useState(false);
+  const move = (delta: number) => {
+    const ids = groups.map((g) => g.id);
+    const [id] = ids.splice(index, 1);
+    ids.splice(index + delta, 0, id);
+    void api.orderGroups(ids);
+  };
+  const nextColor = GROUP_COLORS[(GROUP_COLORS.indexOf(group.color) + 1) % GROUP_COLORS.length];
+  return (
+    <DropZone groupId={group.id} className={`board c-${group.color}`}>
+      <div className="board-head">
+        <button className={`swatch big c-${group.color}`} title="색 바꾸기" onClick={() => void api.updateGroup(group.id, { color: nextColor })} />
+        {editing ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void api.updateGroup(group.id, { name }).then(() => setEditing(false));
+            }}
+          >
+            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onBlur={() => setEditing(false)} />
+          </form>
+        ) : (
+          <strong className="board-name" onDoubleClick={() => setEditing(true)} title="더블클릭해서 이름 바꾸기">
+            {group.name}
+          </strong>
+        )}
+        <span className="muted">{count}</span>
+        <span className="spacer" />
+        <div className="board-actions">
+          <button className="icon" disabled={index === 0} onClick={() => move(-1)} title="위로">
+            ↑
+          </button>
+          <button className="icon" disabled={index === groups.length - 1} onClick={() => move(1)} title="아래로">
+            ↓
+          </button>
+          <button
+            className="icon"
+            onClick={() => {
+              setName(group.name);
+              setEditing(true);
+            }}
+            title="이름 바꾸기"
+          >
+            ✎
+          </button>
+          {confirm ? (
+            <>
+              <button className="button danger small" onClick={() => void api.removeGroup(group.id)}>
+                그룹 삭제
+              </button>
+              <button className="button small" onClick={() => setConfirm(false)}>
+                취소
+              </button>
+            </>
+          ) : (
+            <button className="icon" onClick={() => setConfirm(true)} title="그룹 삭제 (에이전트는 미분류로 돌아갑니다)">
+              ✕
+            </button>
+          )}
+        </div>
+      </div>
+      {children.length ? <div className="card-grid">{children}</div> : <p className="muted small drop-hint">{TOUCH ? "카드의 \"그룹 ▾\"에서 이 그룹을 고르세요." : "카드를 여기로 끌어다 놓으세요."}</p>}
+    </DropZone>
+  );
+}
+
+function NewGroupCard() {
+  const [name, setName] = useState("");
+  return (
+    <form
+      className="new-group"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name.trim()) return;
+        void api.addGroup(name.trim());
+        setName("");
+      }}
+    >
+      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="새 그룹 이름 (예: 운영, 사이드 프로젝트)" />
+      <button className="button" disabled={!name.trim()}>
+        + 그룹 추가
+      </button>
+    </form>
+  );
+}
+
+// ---- 워크스페이스 -----------------------------------------------------------
+
+interface WorkspaceBox {
+  key: string;
+  hostId: string;
+  ws: Workspace | null;
+  title: string;
+  directory: string;
+  nodes: AgentNode[];
+  depth: number;
+}
+
+function WorkspacesView({
+  nodes,
+  boards,
+  workspaces,
+  hosts,
+  hostFilter,
+  cardProps,
+}: {
+  nodes: AgentNode[];
+  boards: Boards;
+  workspaces: Workspace[];
+  hosts: Host[];
+  hostFilter: string | null;
+  cardProps: CardProps;
+}) {
+  const [showEmpty, setShowEmpty] = useStored("show-empty-ws", { on: false });
+  const sections = useMemo(() => {
+    const out: Array<{ host: Host; projects: Array<{ key: string; name: string; boxes: WorkspaceBox[] }> }> = [];
+    for (const host of hosts) {
+      if (hostFilter && host.id !== hostFilter) continue;
+      const hostWs = workspaces.filter((w) => w.hostId === host.id);
+      const boxes = new Map<string, WorkspaceBox>();
+      for (const ws of hostWs) {
+        boxes.set(ws.id, { key: `${host.id}:${ws.id}`, hostId: host.id, ws, title: workspaceLabel(ws, ws.directory), directory: ws.directory, nodes: [], depth: 0 });
+      }
+      for (const node of nodes) {
+        if (node.agent.hostId !== host.id) continue;
+        let box = node.agent.workspaceId ? boxes.get(node.agent.workspaceId) : undefined;
+        if (!box) {
+          const id = `cwd:${node.agent.cwd}`;
+          box = boxes.get(id) ?? { key: `${host.id}:${id}`, hostId: host.id, ws: null, title: workspaceLabel(undefined, node.agent.cwd), directory: node.agent.cwd, nodes: [], depth: 0 };
+          boxes.set(id, box);
+        }
+        box.nodes.push(node);
+      }
+      // Projects, with worktrees placed right after the workspace they branch from.
+      const projects = new Map<string, { key: string; name: string; boxes: WorkspaceBox[] }>();
+      const visible = [...boxes.values()].filter((b) => b.nodes.length > 0 || (showEmpty.on && b.ws));
+      const ordered: WorkspaceBox[] = [];
+      const children = new Map<string, WorkspaceBox[]>();
+      for (const box of visible) {
+        const parent = box.ws?.parentWorkspaceId;
+        if (parent && visible.some((b) => b.ws?.id === parent)) children.set(parent, [...(children.get(parent) ?? []), box]);
+        else ordered.push(box);
+      }
+      const latest = (b: WorkspaceBox) => b.nodes.reduce((m, n) => (lastActivity(n.agent) > m ? lastActivity(n.agent) : m), "");
+      ordered.sort((a, b) => latest(b).localeCompare(latest(a)));
+      for (const box of ordered) {
+        const projectKey = box.ws?.projectId ?? box.ws?.project ?? `dir:${box.directory}`;
+        const projectName = box.ws?.project || box.title;
+        const project = projects.get(projectKey) ?? { key: `${host.id}:${projectKey}`, name: projectName, boxes: [] };
+        project.boxes.push(box);
+        for (const child of children.get(box.ws?.id ?? "") ?? []) project.boxes.push({ ...child, depth: 1 });
+        projects.set(projectKey, project);
+      }
+      if (projects.size) out.push({ host, projects: [...projects.values()] });
+    }
+    return out;
+  }, [nodes, workspaces, hosts, hostFilter, showEmpty.on]);
+
+  return (
+    <>
+      <label className="check right">
+        <input type="checkbox" checked={showEmpty.on} onChange={(e) => setShowEmpty({ on: e.target.checked })} />
+        에이전트 없는 워크스페이스도 보기
+      </label>
+      {sections.length === 0 ? <p className="muted center">조건에 맞는 에이전트가 없습니다.</p> : null}
+      {sections.map(({ host, projects }) => (
+        <div key={host.id} className="host-section">
+          {hosts.length > 1 ? (
+            <h2 className="host-title">
+              <i className={`dot host-${host.status}`} /> {host.label}
+            </h2>
+          ) : null}
+          {projects.map((project) => (
+            <section key={project.key} className="project">
+              <h3 className="project-title">
+                {project.name} <span className="muted small">워크스페이스 {project.boxes.length}</span>
+              </h3>
+              <div className="ws-grid">
+                {project.boxes.map((box) => (
+                  <WorkspaceCard key={box.key} box={box} boards={boards} cardProps={cardProps} />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function WorkspaceCard({ box, boards, cardProps }: { box: WorkspaceBox; boards: Boards; cardProps: CardProps }) {
+  const running = box.nodes.filter((n) => bucketOf(n.agent) === "running").length;
+  const attention = box.nodes.filter((n) => bucketOf(n.agent) === "attention").length;
+  return (
+    <div className={`ws-card ${box.depth ? "worktree" : ""}`}>
+      <div className="ws-card-head">
+        <div className="ws-card-title">
+          <strong>{box.title}</strong>
+          {box.ws?.kind === "worktree" ? <span className="tag">worktree{box.ws.branch ? ` · ${box.ws.branch}` : ""}</span> : null}
+          {!box.ws ? <span className="tag">워크스페이스 없음</span> : null}
+        </div>
+        <div className="muted small ws-dir">{box.directory}</div>
+        <div className="ws-card-stats">
+          <span className="muted small">에이전트 {box.nodes.length}</span>
+          {running ? <span className="pill running small">실행 중 {running}</span> : null}
+          {attention ? <span className="pill attention small">확인 필요 {attention}</span> : null}
+          <span className="spacer" />
+          {box.ws ? <WorkspaceGroupPicker boards={boards} hostId={box.hostId} workspaceId={box.ws.id} /> : null}
+        </div>
+      </div>
+      {box.nodes.length ? (
+        <div className="ws-card-agents">
+          {box.nodes.map((node) => (
+            <AgentCard key={agentKey(node.agent)} agent={node.agent} children={node.children} compact {...cardProps} showHost={false} />
+          ))}
+        </div>
+      ) : (
+        <p className="muted small">에이전트 없음</p>
+      )}
+    </div>
+  );
+}
+
+// ---- 보관 -------------------------------------------------------------------
+
+function Archived({ hosts, filterHost, search, now }: { hosts: Host[]; filterHost: string | null; search: string; now: number }) {
+  const [state, setState] = useState<{ loading: boolean; agents: Agent[]; errors: string[] } | null>(null);
+  const targets = hosts.filter((h) => h.status === "online" && (!filterHost || h.id === filterHost));
+  const key = targets.map((h) => h.id).join(",");
+  useEffect(() => {
+    let cancelled = false;
+    setState({ loading: true, agents: [], errors: [] });
+    void Promise.allSettled(targets.map((h) => api.archived(h.id))).then((results) => {
+      if (cancelled) return;
+      const agentsOut: Agent[] = [];
+      const errors: string[] = [];
+      results.forEach((r, i) => (r.status === "fulfilled" ? agentsOut.push(...r.value) : errors.push(`${targets[i].label}: ${r.reason}`)));
+      agentsOut.sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+      setState({ loading: false, agents: agentsOut, errors });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const hostById = new Map(hosts.map((h) => [h.id, h]));
+  const list = (state?.agents ?? []).filter((a) => matches(a, search));
+  return (
+    <div>
+      {state?.loading ? <p className="muted">불러오는 중…</p> : null}
+      {state?.errors.map((e) => (
+        <p key={e} className="error">
+          {e}
+        </p>
+      ))}
+      {!state?.loading && list.length === 0 ? <p className="muted">보관된 에이전트가 없습니다.</p> : null}
+      <div className="card-grid">
+        {list.map((agent) => (
+          <a key={agentKey(agent)} className="agent-card archived" href={href({ page: "agent", hostId: agent.hostId, agentId: agent.id })}>
+            <div className="agent-card-top">
+              <span className="pill idle">보관됨</span>
+              <span className="spacer" />
+              <span className="muted small">{formatAgo(agent.archivedAt, now)}</span>
+            </div>
+            <div className="agent-card-title">{agent.title || "(제목 없음)"}</div>
+            <div className="agent-card-meta muted small">
+              {agent.provider} · {agent.cwd}
+              {hosts.length > 1 ? ` · ${hostById.get(agent.hostId)?.label ?? ""}` : ""}
+            </div>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,366 @@
+import { existsSync } from "node:fs";
+import fastifyStatic from "@fastify/static";
+import fastifyWebsocket from "@fastify/websocket";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import { z } from "zod";
+import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
+import { config } from "./config.js";
+import { HostManager, toAgentView } from "./hosts.js";
+import { BoardStore, COLORS } from "./boards.js";
+import { buildDirectConnection } from "./probe.js";
+import { HostStore } from "./store.js";
+
+type Any = Record<string, any>;
+
+const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: config.trustProxy as any, bodyLimit: 8 * 1024 * 1024 });
+const manager = new HostManager(new HostStore(config.dataDir));
+const boards = new BoardStore(config.dataDir);
+/** Boards changes go to every browser through the same event bus as host updates. */
+const publishBoards = () => manager.emit("boards", boards.get());
+
+const { auth, generated, file: tokenFile } = await TokenAuth.create({
+  token: config.token,
+  dataDir: config.dataDir,
+  sessionDays: config.sessionDays,
+});
+if (generated) {
+  // Printed once, on the start that created it. Afterwards read it from the file.
+  console.log(`\n  Agent Hub access token (saved to ${tokenFile}):\n\n    ${generated}\n`);
+} else if (tokenFile) {
+  app.log.info({ tokenFile }, "access token loaded from file");
+}
+const loginLimiter = new AttemptLimiter(10, 60_000);
+
+/** Static files and the login endpoint are public; everything else under /api needs a session. */
+const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout"]);
+app.addHook("onRequest", async (request, reply) => {
+  const url = request.url.split("?")[0];
+  if (!url.startsWith("/api/") || PUBLIC_API.has(url)) return;
+  if (auth.isAuthorized(request.headers)) return;
+  return reply.code(401).send({ error: "로그인이 필요합니다.", code: "unauthorized", detail: null });
+});
+
+function sessionCookie(request: { protocol: string }, value: string, maxAge: number): string {
+  const secure = request.protocol === "https" ? "; Secure" : "";
+  return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+app.setErrorHandler((error: Any, request, reply) => {
+  if (error instanceof z.ZodError) {
+    void reply.code(400).send({ error: error.issues[0]?.message ?? "잘못된 요청입니다.", code: "invalid_request", detail: null });
+    return;
+  }
+  const status = error.statusCode ?? (error.code === "invalid_connection" ? 400 : 500);
+  if (status >= 500) request.log.error(error);
+  void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
+});
+
+await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
+
+app.get("/healthz", async () => ({ ok: true }));
+app.get("/api/session", async (request) => ({ authenticated: auth.isAuthorized(request.headers) }));
+app.post("/api/login", async (request, reply) => {
+  if (!loginLimiter.allow(request.ip)) {
+    return reply.code(429).send({ error: "시도가 너무 많습니다. 잠시 후 다시 해보세요.", code: "rate_limited", detail: null });
+  }
+  const body = z.object({ token: z.string().max(512) }).parse(request.body);
+  if (!auth.checkToken(body.token)) {
+    request.log.warn({ ip: request.ip }, "login failed");
+    return reply.code(401).send({ error: "토큰이 맞지 않습니다.", code: "invalid_token", detail: null });
+  }
+  const session = auth.issueSession();
+  void reply.header("set-cookie", sessionCookie(request, session.value, session.maxAgeSeconds));
+  return { authenticated: true };
+});
+app.post("/api/logout", async (request, reply) => {
+  void reply.header("set-cookie", sessionCookie(request, "", 0));
+  return { authenticated: false };
+});
+
+// ---- hosts -----------------------------------------------------------------
+const directInput = z.object({
+  host: z.string().trim().min(1, "호스트를 입력하세요.").max(255),
+  port: z.coerce.number().int(),
+  useTls: z.boolean().default(false),
+  password: z.string().max(1024).optional(),
+});
+const hostInput = z
+  .object({
+    label: z.string().max(80).default(""),
+    connection: z.string().min(1).max(4096).optional(),
+    direct: directInput.optional(),
+  })
+  .refine((v) => Boolean(v.connection) !== Boolean(v.direct), "connection 또는 direct 중 하나만 보내세요.");
+app.get("/api/hosts", async () => manager.hosts());
+app.post("/api/hosts", async (request) => {
+  const body = hostInput.parse(request.body);
+  const connection = body.direct ? buildDirectConnection(body.direct) : body.connection!;
+  return manager.add({ label: body.label, connection });
+});
+app.patch("/api/hosts/:hostId", async (request) => {
+  const { hostId } = request.params as Any;
+  const patch = z
+    .object({
+      label: z.string().max(80).optional(),
+      connection: z.string().min(1).max(4096).optional(),
+      password: z.string().max(1024).optional(),
+      enabled: z.boolean().optional(),
+    })
+    .parse(request.body);
+  return manager.update(hostId, patch);
+});
+app.delete("/api/hosts/:hostId", async (request) => {
+  const { hostId } = request.params as Any;
+  await manager.remove(hostId);
+  await boards.forgetHost(hostId);
+  publishBoards();
+  return { ok: true };
+});
+
+// ---- boards (user mapping) ------------------------------------------------
+app.get("/api/boards", async () => boards.get());
+const colorInput = z.enum(COLORS as [string, ...string[]]);
+app.post("/api/boards/groups", async (request) => {
+  const body = z.object({ name: z.string().max(60), color: colorInput.optional() }).parse(request.body);
+  const group = await boards.addGroup(body.name, body.color);
+  publishBoards();
+  return group;
+});
+app.patch("/api/boards/groups/:groupId", async (request) => {
+  const body = z.object({ name: z.string().max(60).optional(), color: colorInput.optional() }).parse(request.body);
+  await boards.updateGroup((request.params as Any).groupId, body);
+  publishBoards();
+  return boards.get();
+});
+app.delete("/api/boards/groups/:groupId", async (request) => {
+  await boards.removeGroup((request.params as Any).groupId);
+  publishBoards();
+  return boards.get();
+});
+app.post("/api/boards/order", async (request) => {
+  const body = z.object({ ids: z.array(z.string()).max(500) }).parse(request.body);
+  await boards.reorder(body.ids);
+  publishBoards();
+  return boards.get();
+});
+app.post("/api/boards/assign", async (request) => {
+  const body = z
+    .object({
+      kind: z.enum(["agent", "workspace"]),
+      hostId: z.string().min(1),
+      id: z.string().min(1),
+      groupId: z.string().nullable(),
+    })
+    .parse(request.body);
+  await boards.assign({ kind: body.kind, hostId: body.hostId, id: body.id }, body.groupId);
+  publishBoards();
+  return boards.get();
+});
+
+// ---- directory -------------------------------------------------------------
+app.get("/api/state", async () => ({ hosts: manager.hosts(), agents: manager.agents(), workspaces: manager.workspaces() }));
+
+app.get("/api/hosts/:hostId/archived", async (request) => {
+  const { hostId } = request.params as Any;
+  const result = await manager.api(hostId).agents.list({
+    filter: { includeArchived: true },
+    sort: [{ key: "updated_at", direction: "desc" }],
+    page: { limit: 200 },
+  } as any);
+  return result.entries.map((entry: Any) => toAgentView(hostId, entry.agent)).filter((agent) => agent.archivedAt);
+});
+
+// ---- agents ----------------------------------------------------------------
+app.get("/api/hosts/:hostId/agents/:agentId/timeline", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const query = request.query as Any;
+  const options: Any = { direction: "before", limit: Math.min(Number(query.limit ?? 200), 500), projection: "projected" };
+  if (query.cursor) options.cursor = JSON.parse(String(query.cursor));
+  const page: Any = await manager.api(hostId).agents.ref(agentId).timeline.refetch(options);
+  return {
+    entries: page.entries,
+    startCursor: page.startCursor ?? null,
+    endCursor: page.endCursor ?? null,
+    hasOlder: page.hasOlder ?? false,
+    hasNewer: page.hasNewer ?? false,
+    agent: page.agent ? toAgentView(hostId, page.agent) : null,
+  };
+});
+
+app.post("/api/hosts/:hostId/agents/:agentId/send", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const { text } = z.object({ text: z.string().min(1).max(200_000) }).parse(request.body);
+  await manager.api(hostId).agents.ref(agentId).send(text);
+  return { ok: true };
+});
+
+app.post("/api/hosts/:hostId/agents/:agentId/permission", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const body = z
+    .object({
+      requestId: z.string().min(1),
+      behavior: z.enum(["allow", "deny"]),
+      selectedActionId: z.string().optional(),
+      message: z.string().max(4000).optional(),
+    })
+    .parse(request.body);
+  const response: Any = { behavior: body.behavior };
+  if (body.selectedActionId) response.selectedActionId = body.selectedActionId;
+  if (body.behavior === "deny" && body.message) response.message = body.message;
+  await manager.api(hostId).agents.ref(agentId).respondToPermission({ requestId: body.requestId, response } as any);
+  return { ok: true };
+});
+
+app.post("/api/hosts/:hostId/agents/:agentId/archive", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  return manager.api(hostId).agents.ref(agentId).archive();
+});
+
+app.get("/api/hosts/:hostId/providers", async (request) => {
+  const { hostId } = request.params as Any;
+  const snapshot: Any = await manager.api(hostId).providers.snapshot();
+  return snapshot.entries
+    .filter((entry: Any) => entry.enabled !== false && entry.status === "ready")
+    .map((entry: Any) => ({
+      provider: entry.provider,
+      label: entry.label,
+      defaultModeId: entry.defaultModeId ?? null,
+      modes: (entry.modes ?? []).map((mode: Any) => ({ id: mode.id, label: mode.label ?? mode.id })),
+      models: (entry.models ?? []).map((model: Any) => ({
+        id: model.id,
+        label: model.label ?? model.id,
+        isDefault: !!model.isDefault,
+        thinkingOptions: (model.thinkingOptions ?? []).map((option: Any) => ({ id: option.id, label: option.label ?? option.id })),
+      })),
+    }));
+});
+
+app.post("/api/hosts/:hostId/agents", async (request) => {
+  const { hostId } = request.params as Any;
+  const body = z
+    .object({
+      provider: z.string().min(1),
+      model: z.string().min(1),
+      modeId: z.string().optional(),
+      thinkingOptionId: z.string().optional(),
+      workspaceId: z.string().optional(),
+      cwd: z.string().optional(),
+      prompt: z.string().min(1).max(200_000),
+      title: z.string().max(200).optional(),
+    })
+    .refine((value) => value.workspaceId || value.cwd, "workspaceId or cwd is required")
+    .parse(request.body);
+  const api = manager.api(hostId);
+  const agentConfig: Any = { provider: `${body.provider}/${body.model}` };
+  if (body.modeId) agentConfig.modeId = body.modeId;
+  if (body.thinkingOptionId) agentConfig.thinkingOptionId = body.thinkingOptionId;
+  const options: Any = { config: agentConfig, prompt: body.prompt, ...(body.title ? { title: body.title } : {}) };
+  const handle: Any = body.workspaceId
+    ? await api.workspaces.ref(body.workspaceId).agents.create(options as any)
+    : await api.agents.create({ ...options, cwd: body.cwd } as any);
+  return { hostId, agentId: handle.id };
+});
+
+// ---- terminals -------------------------------------------------------------
+app.get("/api/hosts/:hostId/workspaces/:workspaceId/terminals", async (request) => {
+  const { hostId, workspaceId } = request.params as Any;
+  const result: Any = await manager.api(hostId).terminals.list({ workspaceId });
+  return result.entries;
+});
+app.post("/api/hosts/:hostId/workspaces/:workspaceId/terminals", async (request) => {
+  const { hostId, workspaceId } = request.params as Any;
+  const handle: Any = await manager.api(hostId).terminals.create({ workspaceId, size: { rows: 40, cols: 120 } } as any);
+  return handle.current();
+});
+app.get("/api/hosts/:hostId/terminals/:terminalId/capture", async (request) => {
+  const { hostId, terminalId } = request.params as Any;
+  return manager.api(hostId).terminals.ref(terminalId).capture({ start: -400, stripAnsi: true } as any);
+});
+app.post("/api/hosts/:hostId/terminals/:terminalId/input", async (request) => {
+  const { hostId, terminalId } = request.params as Any;
+  const body = z.object({ text: z.string().max(100_000).optional(), keys: z.string().max(200).optional() }).parse(request.body);
+  const terminal = manager.api(hostId).terminals.ref(terminalId);
+  if (body.text) terminal.write(body.text);
+  if (body.keys) terminal.sendKeys([body.keys] as any);
+  return { ok: true };
+});
+app.delete("/api/hosts/:hostId/terminals/:terminalId", async (request) => {
+  const { hostId, terminalId } = request.params as Any;
+  await manager.api(hostId).terminals.ref(terminalId).kill();
+  return { ok: true };
+});
+
+// ---- live updates ------------------------------------------------------------
+app.get("/api/ws", { websocket: true }, (socket) => {
+  const send = (message: unknown) => {
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+  };
+  send({ t: "state", hosts: manager.hosts(), agents: manager.agents(), workspaces: manager.workspaces(), boards: boards.get() });
+
+  const forward: Array<[string, (payload: unknown) => void]> = [
+    ["host", (host) => send({ t: "host", host })],
+    ["boards", (value) => send({ t: "boards", boards: value })],
+    ["host_rm", (payload) => send({ t: "host_rm", ...(payload as Any) })],
+    ["agents", (payload) => send({ t: "agents", ...(payload as Any) })],
+    ["agent", (agent) => send({ t: "agent", agent })],
+    ["agent_rm", (payload) => send({ t: "agent_rm", ...(payload as Any) })],
+    ["workspaces", (payload) => send({ t: "workspaces", ...(payload as Any) })],
+  ];
+  for (const [event, handler] of forward) manager.on(event, handler);
+
+  const watches = new Map<string, () => void>();
+  socket.on("message", (raw: Buffer) => {
+    let message: Any;
+    try {
+      message = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    const key = `${message.hostId}:${message.agentId}`;
+    if (message.t === "watch" && !watches.has(key)) {
+      try {
+        watches.set(
+          key,
+          manager.watchTimeline(message.hostId, message.agentId, (raw: unknown) => {
+            const update = raw as Any;
+            
+            send({ t: "tl", hostId: message.hostId, agentId: message.agentId, event: update.event, seq: update.seq, epoch: update.epoch, timestamp: update.timestamp });
+          }),
+        );
+      } catch (error) {
+        send({ t: "tl_error", hostId: message.hostId, agentId: message.agentId, error: (error as Error).message });
+      }
+    } else if (message.t === "unwatch") {
+      watches.get(key)?.();
+      watches.delete(key);
+    } else if (message.t === "ping") {
+      send({ t: "pong" });
+    }
+  });
+  socket.on("close", () => {
+    for (const [event, handler] of forward) manager.off(event, handler);
+    for (const release of watches.values()) release();
+    watches.clear();
+  });
+});
+
+// ---- web app -----------------------------------------------------------------
+if (existsSync(config.webDir)) {
+  await app.register(fastifyStatic, { root: config.webDir, wildcard: false });
+  app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
+    if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "Not found" });
+    return reply.sendFile("index.html");
+  });
+}
+
+await boards.load();
+await manager.start();
+await app.listen({ host: config.host, port: config.port });
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, async () => {
+    await app.close();
+    await manager.stop();
+    process.exit(0);
+  });
+}

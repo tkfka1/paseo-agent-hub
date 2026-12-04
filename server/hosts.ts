@@ -1,0 +1,444 @@
+import { EventEmitter } from "node:events";
+import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
+import { createHostClient } from "@getpaseo/client/node";
+import { authFailureOf, connectionFailureMessage, probeConnection, withPassword, type AuthFailure } from "./probe.js";
+import { describeConnection, type HostStore, type SavedHost } from "./store.js";
+
+export type HostStatus = "connecting" | "online" | "offline" | "error" | "disabled";
+
+export interface HostView {
+  id: string;
+  label: string;
+  target: string;
+  enabled: boolean;
+  status: HostStatus;
+  error: string | null;
+  /** Set when the daemon rejected our password; we stop retrying until it changes. */
+  authFailure: AuthFailure | null;
+  serverId: string | null;
+  hostname: string | null;
+  version: string | null;
+  agentCount: number;
+}
+
+/** The parts of a Paseo agent snapshot the browser needs. */
+export interface AgentView {
+  hostId: string;
+  id: string;
+  title: string | null;
+  provider: string;
+  model: string | null;
+  status: string;
+  cwd: string;
+  workspaceId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastUserMessageAt: string | null;
+  requiresAttention: boolean;
+  attentionReason: string | null;
+  attentionTimestamp: string | null;
+  pendingPermissions: unknown[];
+  currentModeId: string | null;
+  availableModes: unknown[];
+  thinkingOptionId: string | null;
+  parentAgentId: string | null;
+  archivedAt: string | null;
+  activeTurn: unknown;
+  lastError: string | null;
+}
+
+export interface WorkspaceView {
+  hostId: string;
+  id: string;
+  name: string;
+  title: string | null;
+  directory: string;
+  project: string;
+  projectId: string | null;
+  parentWorkspaceId: string | null;
+  kind: string;
+  branch: string | null;
+  status: string;
+}
+
+type Any = Record<string, any>;
+
+export function toAgentView(hostId: string, agent: Any): AgentView {
+  return {
+    hostId,
+    id: agent.id,
+    title: agent.title ?? null,
+    provider: agent.provider,
+    model: agent.model ?? null,
+    status: agent.status,
+    cwd: agent.cwd,
+    workspaceId: agent.workspaceId ?? null,
+    createdAt: agent.createdAt,
+    updatedAt: agent.updatedAt,
+    lastUserMessageAt: agent.lastUserMessageAt ?? null,
+    requiresAttention: !!agent.requiresAttention,
+    attentionReason: agent.attentionReason ?? null,
+    attentionTimestamp: agent.attentionTimestamp ?? null,
+    pendingPermissions: agent.pendingPermissions ?? [],
+    currentModeId: agent.currentModeId ?? null,
+    availableModes: agent.availableModes ?? [],
+    thinkingOptionId: agent.thinkingOptionId ?? null,
+    parentAgentId: agent.labels?.["paseo.parent-agent-id"] ?? null,
+    archivedAt: agent.archivedAt ?? null,
+    activeTurn: agent.activeTurn ?? null,
+    lastError: agent.lastError ?? null,
+  };
+}
+
+function toWorkspaceView(hostId: string, ws: Any): WorkspaceView {
+  return {
+    hostId,
+    id: ws.id,
+    name: ws.name,
+    title: ws.title ?? null,
+    directory: ws.workspaceDirectory ?? ws.projectRootPath ?? "",
+    project: ws.projectCustomName ?? ws.projectDisplayName ?? "",
+    projectId: ws.projectId ?? null,
+    parentWorkspaceId: ws.parentWorkspaceId ?? null,
+    kind: ws.workspaceKind ?? "directory",
+    branch: ws.worktreeSlug ?? ws.gitBranch ?? null,
+    status: ws.status ?? "",
+  };
+}
+
+const ALL_STATUSES = ["initializing", "idle", "running", "error", "closed"];
+
+class HostConnection {
+  status: HostStatus = "connecting";
+  error: string | null = null;
+  authFailure: AuthFailure | null = null;
+  serverId: string | null = null;
+  hostname: string | null = null;
+  version: string | null = null;
+  api: PaseoApi | null = null;
+  readonly agents = new Map<string, AgentView>();
+  readonly workspaces = new Map<string, WorkspaceView>();
+  private client: ReturnType<typeof createHostClient> | null = null;
+  private releases: Array<() => unknown> = [];
+  private stopped = false;
+  private retryTimer: NodeJS.Timeout | null = null;
+  private attempt = 0;
+
+  constructor(
+    public saved: SavedHost,
+    private readonly emit: (event: string, payload: unknown) => void,
+  ) {}
+
+  view(): HostView {
+    return {
+      id: this.saved.id,
+      label: this.saved.label,
+      target: describeConnection(this.saved.connection),
+      enabled: this.saved.enabled,
+      status: this.saved.enabled ? this.status : "disabled",
+      error: this.error,
+      authFailure: this.authFailure,
+      serverId: this.serverId,
+      hostname: this.hostname,
+      version: this.version,
+      agentCount: this.agents.size,
+    };
+  }
+
+  private setStatus(status: HostStatus, error: string | null = null): void {
+    this.status = status;
+    this.error = error;
+    this.emit("host", this.view());
+  }
+
+  start(): void {
+    if (!this.saved.enabled) {
+      this.setStatus("disabled");
+      return;
+    }
+    this.stopped = false;
+    void this.connect();
+  }
+
+  private scheduleRetry(): void {
+    if (this.stopped) return;
+    const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.attempt, 5));
+    this.attempt += 1;
+    this.retryTimer = setTimeout(() => void this.connect(), delay);
+  }
+
+  private async connect(): Promise<void> {
+    if (this.stopped) return;
+    await this.teardown();
+    this.setStatus("connecting");
+    const client = createHostClient(this.saved.connection, {
+      clientId: `agent-hub-web-${this.saved.id}`,
+      clientType: "hub",
+      connectTimeoutMs: 15_000,
+      reconnect: { enabled: true, baseDelayMs: 1000, maxDelayMs: 30_000 },
+    } as any);
+    this.client = client;
+    try {
+      await client.connect();
+    } catch (error) {
+      await this.teardown();
+      const auth = authFailureOf(error);
+      this.authFailure = auth;
+      this.setStatus(auth ? "error" : "offline", connectionFailureMessage(error));
+      if (!auth) this.scheduleRetry();
+      return;
+    }
+    if (this.stopped || this.client !== client) return;
+    this.attempt = 0;
+    this.authFailure = null;
+    const info: Any | null = client.getLastServerInfoMessage();
+    this.serverId = info?.serverId ?? null;
+    this.hostname = info?.hostname ?? null;
+    this.version = info?.version ?? info?.daemonVersion ?? null;
+    this.api = createPaseoApi(client as any);
+    this.releases.push(
+      client.subscribeConnectionStatus((state: Any) => {
+        if (this.client !== client) return;
+        if (state.status === "connected") {
+          this.authFailure = null;
+          this.setStatus("online");
+        }
+        else if (state.status === "connecting") this.setStatus("connecting");
+        else if (state.status === "disconnected") {
+          const auth: AuthFailure | null =
+            state.reason === "Password required" ? "password_required" : state.reason === "Incorrect password" ? "incorrect_password" : null;
+          if (auth) {
+            // The password changed on the daemon. Stop retrying and ask for the new one.
+            this.authFailure = auth;
+            this.setStatus("error", connectionFailureMessage({ reason: auth }));
+            void this.teardown();
+          } else {
+            this.setStatus("offline", state.reason ? connectionFailureMessage(new Error(state.reason)) : null);
+          }
+        }
+      }),
+    );
+    try {
+      await this.observeDirectory(this.api);
+      this.setStatus("online");
+    } catch (error) {
+      this.setStatus("error", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async observeDirectory(api: PaseoApi): Promise<void> {
+    const hostId = this.saved.id;
+    const agents = await api.agents.list({
+      subscribe: {},
+      filter: { statuses: ALL_STATUSES } as any,
+      page: { limit: 200 },
+    } as any);
+    const applyAgents = (entries: Any[]) => {
+      this.agents.clear();
+      for (const entry of entries) this.agents.set(entry.agent.id, toAgentView(hostId, entry.agent));
+      this.emit("agents", { hostId, agents: [...this.agents.values()] });
+      this.emit("host", this.view());
+    };
+    applyAgents(agents.entries);
+    agents.subscription.subscribe({
+      snapshot: ({ entries }: Any) => applyAgents(entries),
+      update: (message: Any) => {
+        if (message.type !== "agent_update") return;
+        const payload = message.payload;
+        if (payload.kind === "upsert") {
+          const view = toAgentView(hostId, payload.agent);
+          if (view.archivedAt) {
+            this.agents.delete(view.id);
+            this.emit("agent_rm", { hostId, agentId: view.id });
+          } else {
+            this.agents.set(view.id, view);
+            this.emit("agent", view);
+          }
+        } else if (payload.kind === "remove") {
+          this.agents.delete(payload.agentId);
+          this.emit("agent_rm", { hostId, agentId: payload.agentId });
+        }
+        this.emit("host", this.view());
+      },
+    } as any);
+    this.releases.push(() => agents.subscription.release());
+
+    const workspaces = await api.workspaces.list({ subscribe: {} } as any);
+    const applyWorkspaces = (entries: Any[]) => {
+      this.workspaces.clear();
+      for (const ws of entries) this.workspaces.set(ws.id, toWorkspaceView(hostId, ws));
+      this.emit("workspaces", { hostId, workspaces: [...this.workspaces.values()] });
+    };
+    applyWorkspaces(workspaces.entries);
+    workspaces.subscription.subscribe({
+      snapshot: ({ entries }: Any) => applyWorkspaces(entries),
+      update: (message: Any) => {
+        if (message.type !== "workspace_update") return;
+        const payload = message.payload;
+        if (payload.kind === "upsert") this.workspaces.set(payload.workspace.id, toWorkspaceView(hostId, payload.workspace));
+        else if (payload.kind === "remove") this.workspaces.delete(payload.id);
+        this.emit("workspaces", { hostId, workspaces: [...this.workspaces.values()] });
+      },
+    } as any);
+    this.releases.push(() => workspaces.subscription.release());
+  }
+
+  private async teardown(): Promise<void> {
+    for (const release of this.releases.splice(0)) {
+      try {
+        await release();
+      } catch {
+        /* already gone */
+      }
+    }
+    const client = this.client;
+    this.client = null;
+    this.api = null;
+    if (client) await client.close().catch(() => undefined);
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    await this.teardown();
+    const hadAgents = this.agents.size > 0;
+    this.agents.clear();
+    this.workspaces.clear();
+    if (hadAgents) this.emit("agents", { hostId: this.saved.id, agents: [] });
+  }
+}
+
+interface TimelineWatch {
+  listeners: Set<(event: unknown) => void>;
+  release: () => unknown;
+}
+
+export class HostManager extends EventEmitter {
+  private readonly connections = new Map<string, HostConnection>();
+  private readonly timelines = new Map<string, TimelineWatch>();
+
+  constructor(private readonly store: HostStore) {
+    super();
+    this.setMaxListeners(0);
+  }
+
+  async start(): Promise<void> {
+    for (const saved of await this.store.load()) this.spawn(saved);
+  }
+
+  private spawn(saved: SavedHost): void {
+    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload));
+    this.connections.set(saved.id, connection);
+    connection.start();
+  }
+
+  hosts(): HostView[] {
+    return [...this.connections.values()].map((connection) => connection.view());
+  }
+
+  agents(): AgentView[] {
+    return [...this.connections.values()].flatMap((connection) => [...connection.agents.values()]);
+  }
+
+  workspaces(): WorkspaceView[] {
+    return [...this.connections.values()].flatMap((connection) => [...connection.workspaces.values()]);
+  }
+
+  /** Returns a connected API for a host or throws a 503-style error. */
+  api(hostId: string): PaseoApi {
+    const connection = this.connections.get(hostId);
+    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+    if (!connection.api) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    return connection.api;
+  }
+
+  /** Connects once first, so password problems surface before anything is saved. */
+  private async verify(connection: string, ignoreId?: string): Promise<{ hostname: string | null }> {
+    const result = await probeConnection(connection);
+    if (!result.ok) {
+      throw Object.assign(new Error(result.message), {
+        statusCode: result.code === "invalid_connection" ? 400 : 422,
+        code: result.code,
+        detail: result.detail,
+      });
+    }
+    const duplicate = result.serverId
+      ? [...this.connections.values()].find((c) => c.saved.id !== ignoreId && c.serverId === result.serverId)
+      : undefined;
+    if (duplicate) {
+      throw Object.assign(new Error(`이미 "${duplicate.saved.label}"(으)로 추가된 서버입니다.`), { statusCode: 409, code: "duplicate" });
+    }
+    return { hostname: result.hostname };
+  }
+
+  async add(input: { label: string; connection: string }): Promise<HostView> {
+    const { hostname } = await this.verify(input.connection);
+    const saved = await this.store.add({ connection: input.connection, label: input.label.trim() || hostname || "" });
+    this.spawn(saved);
+    return this.connections.get(saved.id)!.view();
+  }
+
+  async update(
+    id: string,
+    input: { label?: string; connection?: string; password?: string; enabled?: boolean },
+  ): Promise<HostView> {
+    const current = this.store.get(id);
+    if (!current) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+    const { password, ...patch } = input;
+    if (password !== undefined && patch.connection === undefined) patch.connection = withPassword(current.connection, password);
+    if (patch.connection !== undefined) await this.verify(patch.connection, id);
+    const saved = await this.store.update(id, patch);
+    const existing = this.connections.get(id);
+    const reconnect = patch.connection !== undefined || patch.enabled !== undefined;
+    if (existing && reconnect) {
+      await existing.stop();
+      this.connections.delete(id);
+      this.spawn(saved);
+    } else if (existing) {
+      existing.saved = saved;
+      this.emit("host", existing.view());
+    }
+    return this.connections.get(id)!.view();
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.connections.get(id)?.stop();
+    this.connections.delete(id);
+    await this.store.remove(id);
+    this.emit("host_rm", { hostId: id });
+  }
+
+  /** Shares one daemon timeline subscription per agent across browsers. */
+  watchTimeline(hostId: string, agentId: string, listener: (event: unknown) => void): () => void {
+    const key = `${hostId}:${agentId}`;
+    let watch = this.timelines.get(key);
+    if (!watch) {
+      const listeners = new Set<(event: unknown) => void>();
+      const unsubscribe = this.api(hostId).agents.ref(agentId).timeline.subscribe((update: Any) => {
+        for (const fn of listeners) fn(update);
+      });
+      watch = { listeners, release: unsubscribe };
+      this.timelines.set(key, watch);
+    }
+    watch.listeners.add(listener);
+    return () => {
+      const current = this.timelines.get(key);
+      if (!current) return;
+      current.listeners.delete(listener);
+      if (current.listeners.size === 0) {
+        this.timelines.delete(key);
+        try {
+          current.release();
+        } catch {
+          /* connection already closed */
+        }
+      }
+    };
+  }
+
+  async stop(): Promise<void> {
+    for (const watch of this.timelines.values()) watch.release();
+    this.timelines.clear();
+    await Promise.all([...this.connections.values()].map((connection) => connection.stop()));
+  }
+}
