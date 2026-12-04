@@ -71,6 +71,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const compact = useMedia(COMPACT_QUERY);
   const [sidebar, setSidebar] = useStored("shell-sidebar", { collapsed: false });
   const [drawer, setDrawer] = useState(false);
+  const [theme, setTheme] = useStored<{ mode: "auto" | "light" | "dark" }>("theme", { mode: "auto" });
 
   const attention = agents.filter((a) => bucketOf(a) === "attention").length;
   const offline = hosts.filter((h) => h.enabled && h.status !== "online").length;
@@ -153,6 +154,19 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           <div className="shell-status">
             <span className={`conn ${connected ? "on" : "off"}`}>{connected ? "실시간 연결됨" : "다시 연결하는 중"}</span>
           </div>
+          <button
+            className="hk-nav__item"
+            type="button"
+            onClick={() => {
+              const next = theme.mode === "auto" ? "dark" : theme.mode === "dark" ? "light" : "auto";
+              setTheme({ mode: next });
+              if (next === "auto") delete document.documentElement.dataset.theme;
+              else document.documentElement.dataset.theme = next;
+            }}
+          >
+            <Icon name={theme.mode === "light" ? "sun" : "moon"} />
+            <span className="hk-nav__text">{theme.mode === "auto" ? "테마: 자동" : theme.mode === "dark" ? "테마: 다크" : "테마: 라이트"}</span>
+          </button>
           <button className="hk-nav__item" type="button" onClick={onLogout}>
             <Icon name="logout" />
             <span className="hk-nav__text">로그아웃</span>

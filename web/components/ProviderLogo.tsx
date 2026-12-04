@@ -5,7 +5,7 @@ const BADGES: Record<string, { text: string; color: string }> = {
   codex: { text: "Cx", color: "#10a37f" },
   mcodex: { text: "mC", color: "#10a37f" },
   kiro: { text: "K", color: "#7b3fe4" },
-  opencode: { text: "OC", color: "#211e1e" },
+  opencode: { text: "OC", color: "#52525b" },
   pi: { text: "Pi", color: "#475569" },
   omp: { text: "Pi", color: "#475569" },
   muse: { text: "M", color: "#db2777" },

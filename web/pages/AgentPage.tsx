@@ -139,6 +139,11 @@ export function AgentPage({
             ←
           </a>
         ) : null}
+        {agent ? (
+          <span className={`agent-avatar b-${bucket}`} aria-hidden="true">
+            <ProviderLogo provider={agent.provider} size={18} />
+          </span>
+        ) : null}
         <div className="agent-head-main">
           <AgentTitle hostId={hostId} agentId={agentId} title={agent?.title ?? null} />
           <div className="muted small">
