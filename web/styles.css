@@ -619,3 +619,5 @@ h1 { font-weight: 800; letter-spacing: -0.02em; }
 .toolbar select { flex: 0 1 auto; max-width: 45%; }
 @container hk-main (max-width: 640px) { .toolbar .search { flex: 1 1 120px; } .toolbar select { flex: 0 1 auto; } }
 .hint-card { padding: 10px 12px; gap: 2px; font-size: 12.5px; }
+.brand-mark { flex: none; width: 26px; height: 26px; border-radius: 7px; box-shadow: 0 4px 12px -4px color-mix(in srgb, #4f5cf3 70%, transparent); }
+.login-brand img { border-radius: 11px; box-shadow: 0 8px 20px -8px color-mix(in srgb, #4f5cf3 70%, transparent); }

@@ -122,9 +122,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <div className="hk-sidebar" id="hk-sidebar" role={drawer && !wide ? "dialog" : undefined} aria-modal={drawer && !wide ? true : undefined}>
         <div className="hk-sidebar__header">
           <a className="hk-sidebar__brand" href={href({ page: "dashboard" })}>
-            <span className="hk-sidebar__mark" aria-hidden="true">
-              AH
-            </span>
+            <img className="brand-mark" src="./icon.svg" alt="" width={26} height={26} />
             에이전트 허브
           </a>
           <button className="hk-btn hk-btn--icon" type="button" data-hk-action="nav-close" aria-label="메뉴 닫기" onClick={() => setDrawer(false)}>
