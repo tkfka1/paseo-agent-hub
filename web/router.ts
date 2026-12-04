@@ -7,12 +7,12 @@ export type AgentRef = { hostId: string; agentId: string };
  * Minimal hash router.
  *   #/                       my groups
  *   #/workspaces             workspaces
- *   #/...?open=<host>/<agent> the same list with that agent open in the right pane
+ *   #/...?open=<host>/<agent>,<host>/<agent>  the list with those agents open on the right
  *   #/agent/<host>/<agent>   one agent on its own page
  *   #/hosts, #/new
  */
 export type Route =
-  | { page: "dashboard"; view: View; open: AgentRef | null }
+  | { page: "dashboard"; view: View; open: AgentRef[] }
   | { page: "hosts" }
   | { page: "new" }
   | { page: "agent"; hostId: string; agentId: string };
@@ -23,16 +23,15 @@ function parse(hash: string): Route {
   if (parts[0] === "hosts") return { page: "hosts" };
   if (parts[0] === "new") return { page: "new" };
   if (parts[0] === "agent" && parts[1] && parts[2]) return { page: "agent", hostId: parts[1], agentId: parts[2] };
-  const openParam = new URLSearchParams(query).get("open");
-  const [hostId, agentId] = openParam ? openParam.split("/") : [];
-  return {
-    page: "dashboard",
-    view: parts[0] === "workspaces" ? "workspaces" : "groups",
-    open: hostId && agentId ? { hostId, agentId } : null,
-  };
+  const open = (new URLSearchParams(query).get("open") ?? "")
+    .split(",")
+    .map((pair) => pair.split("/").map(decodeURIComponent))
+    .filter(([hostId, agentId]) => hostId && agentId)
+    .map(([hostId, agentId]) => ({ hostId, agentId }));
+  return { page: "dashboard", view: parts[0] === "workspaces" ? "workspaces" : "groups", open };
 }
 
-export function href(route: Route | { page: "dashboard"; view?: View; open?: AgentRef | null }): string {
+export function href(route: Route | { page: "dashboard"; view?: View; open?: AgentRef[] }): string {
   switch (route.page) {
     case "hosts":
       return "#/hosts";
@@ -42,7 +41,9 @@ export function href(route: Route | { page: "dashboard"; view?: View; open?: Age
       return `#/agent/${encodeURIComponent(route.hostId)}/${encodeURIComponent(route.agentId)}`;
     default: {
       const base = route.view === "workspaces" ? "#/workspaces" : "#/";
-      return route.open ? `${base}?open=${encodeURIComponent(route.open.hostId)}/${encodeURIComponent(route.open.agentId)}` : base;
+      const open = route.open ?? [];
+      if (!open.length) return base;
+      return `${base}?open=${open.map((r) => `${encodeURIComponent(r.hostId)}/${encodeURIComponent(r.agentId)}`).join(",")}`;
     }
   }
 }
@@ -64,14 +65,40 @@ export function useRoute(): Route {
 /** Below 900px there is no right pane; agents open on their own page. */
 export const COMPACT_QUERY = "(max-width: 899.98px)";
 
-/** Opens an agent: in the right pane on wide screens, on its own page on phones. */
-export function agentHref(ref: AgentRef): string {
+export const MAX_PANES = 6;
+const same = (a: AgentRef, b: AgentRef) => a.hostId === b.hostId && a.agentId === b.agentId;
+
+/** Adds an agent pane on the right (phones: its own page). Already-open agents stay where they are. */
+export function agentHref(ref: AgentRef, after?: AgentRef): string {
   const current = parse(location.hash);
   if (typeof matchMedia !== "undefined" && matchMedia(COMPACT_QUERY).matches) return href({ page: "agent", ...ref });
-  return href({ page: "dashboard", view: current.page === "dashboard" ? current.view : "groups", open: ref });
+  const view = current.page === "dashboard" ? current.view : "groups";
+  const open = current.page === "dashboard" ? [...current.open] : [];
+  if (!open.some((r) => same(r, ref))) {
+    const at = after ? open.findIndex((r) => same(r, after)) : -1;
+    if (at >= 0) open.splice(at + 1, 0, ref);
+    else open.push(ref);
+    while (open.length > MAX_PANES) open.shift();
+  }
+  return href({ page: "dashboard", view, open });
 }
 
-export function currentOpen(): AgentRef | null {
+export function closePaneHref(ref: AgentRef): string {
   const current = parse(location.hash);
-  return current.page === "dashboard" ? current.open : null;
+  if (current.page !== "dashboard") return href({ page: "dashboard" });
+  return href({ page: "dashboard", view: current.view, open: current.open.filter((r) => !same(r, ref)) });
+}
+
+export function isOpen(ref: AgentRef): boolean {
+  const current = parse(location.hash);
+  return current.page === "dashboard" && current.open.some((r) => same(r, ref));
+}
+
+/** Moves an open pane to position `to` (0 = leftmost). */
+export function movePaneHref(ref: AgentRef, to: number): string {
+  const current = parse(location.hash);
+  if (current.page !== "dashboard") return location.hash;
+  const open = current.open.filter((r) => !same(r, ref));
+  open.splice(Math.max(0, Math.min(to, open.length)), 0, ref);
+  return href({ page: "dashboard", view: current.view, open });
 }

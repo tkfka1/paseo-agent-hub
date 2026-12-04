@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
@@ -42,11 +42,14 @@ export function AgentPage({
   agentId,
   variant = "page",
   closeHref,
+  paneControls,
 }: {
   hostId: string;
   agentId: string;
   variant?: "page" | "pane";
   closeHref?: string;
+  /** Extra controls for the pane header (move handle, reorder buttons). */
+  paneControls?: ReactNode;
 }) {
   const { agents, hosts, workspaces } = useLive();
   const now = useNow();
@@ -131,7 +134,7 @@ export function AgentPage({
     <div className={`agent-page ${variant}`}>
       <header className="agent-head">
         {variant === "page" ? (
-          <a className="back" href={href({ page: "dashboard", open: { hostId, agentId } })} aria-label="목록으로">
+          <a className="back" href={href({ page: "dashboard", open: [{ hostId, agentId }] })} aria-label="목록으로">
             ←
           </a>
         ) : null}
@@ -147,6 +150,7 @@ export function AgentPage({
         </div>
         {variant === "pane" ? (
           <div className="pane-actions">
+            {paneControls}
             <a className="button small" href={href({ page: "agent", hostId, agentId })}>
               한 페이지에서 보기
             </a>

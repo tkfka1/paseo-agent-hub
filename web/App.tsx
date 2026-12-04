@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./components/Icon";
+import { Panes } from "./components/Panes";
 import { useStored } from "./hooks";
 import { live, useLive } from "./live";
 import { AgentPage } from "./pages/AgentPage";
@@ -88,11 +89,13 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   }, [drawer]);
 
   // Phones have no right pane: an agent opened there goes to its own page.
-  const open = route.page === "dashboard" ? route.open : null;
+  const open = route.page === "dashboard" ? route.open : [];
+  const last = open[open.length - 1];
   useEffect(() => {
-    if (compact && open) location.replace(href({ page: "agent", ...open }));
-  }, [compact, open]);
-  const paneOpen = Boolean(open) && !compact;
+    if (compact && last) location.replace(href({ page: "agent", ...last }));
+  }, [compact, last]);
+  const paneOpen = open.length > 0 && !compact;
+  const [list, setList] = useStored("shell-list", { width: 420, hidden: false });
 
   const view = route.page === "dashboard" ? route.view : null;
   const toggleNav = () => (wide ? setSidebar({ collapsed: !sidebar.collapsed }) : setDrawer(!drawer));
@@ -111,7 +114,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       className="hk-shell app-shell"
       data-sidebar={!wide || sidebar.collapsed ? "collapsed" : undefined}
       data-drawer={drawer && !wide ? "open" : undefined}
-      data-chat={paneOpen ? undefined : "closed"}
+      data-chat="closed"
+      data-panes={paneOpen ? (list.hidden ? "full" : "split") : undefined}
+      style={paneOpen && !list.hidden ? ({ "--list-w": `${list.width}px` } as React.CSSProperties) : undefined}
     >
       <div className="hk-sidebar" id="hk-sidebar" role={drawer && !wide ? "dialog" : undefined} aria-modal={drawer && !wide ? true : undefined}>
         <div className="hk-sidebar__header">
@@ -175,16 +180,13 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </div>
       </main>
 
-      {paneOpen && open && route.page === "dashboard" ? (
-        <aside className="hk-chat agent-pane" id="hk-chat" aria-label="에이전트">
-          <AgentPage
-            key={`${open.hostId}:${open.agentId}`}
-            hostId={open.hostId}
-            agentId={open.agentId}
-            variant="pane"
-            closeHref={href({ page: "dashboard", view: route.view })}
-          />
-        </aside>
+      {paneOpen ? (
+        <Panes
+          open={open}
+          listHidden={list.hidden}
+          onToggleList={() => setList({ ...list, hidden: !list.hidden })}
+          onResizeList={(width) => setList({ hidden: false, width: Math.max(300, Math.min(width, window.innerWidth - 420)) })}
+        />
       ) : null}
     </div>
   );

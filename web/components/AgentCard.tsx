@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { workspaceMapKey } from "../boards";
-import { agentHref, currentOpen } from "../router";
+import { agentHref, isOpen } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
@@ -124,8 +124,7 @@ export function AgentCard({
   const subAttention = children.filter((c) => bucketOf(c) === "attention").length;
   const subRunning = children.filter((c) => bucketOf(c) === "running").length;
   const ref = { hostId: agent.hostId, agentId: agent.id };
-  const open = currentOpen();
-  const selected = open?.hostId === agent.hostId && open.agentId === agent.id;
+  const selected = isOpen(ref);
   const go = () => (location.hash = agentHref(ref));
   return (
     <div
@@ -166,7 +165,7 @@ export function AgentCard({
             <a
               key={child.id}
               className="sub-chip"
-              href={agentHref({ hostId: child.hostId, agentId: child.id })}
+              href={agentHref({ hostId: child.hostId, agentId: child.id }, ref)}
               onClick={(e) => e.stopPropagation()}
             >
               <i className={`dot ${bucketOf(child)}`} />
