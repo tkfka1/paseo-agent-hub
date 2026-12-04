@@ -1,37 +1,34 @@
 import { PROVIDER_ICONS } from "../providerIcons";
 
-/** Letter badges for providers without a public mark. */
-const BADGES: Record<string, { text: string; color: string }> = {
-  codex: { text: "Cx", color: "#10a37f" },
-  mcodex: { text: "mC", color: "#10a37f" },
-  kiro: { text: "K", color: "#7b3fe4" },
-  opencode: { text: "OC", color: "#52525b" },
-  pi: { text: "Pi", color: "#475569" },
-  omp: { text: "Pi", color: "#475569" },
-  muse: { text: "M", color: "#db2777" },
+/** Short labels for providers without a public mark; drawn in the same chip as the marks. */
+const LETTERS: Record<string, string> = {
+  codex: "Cx",
+  mcodex: "mC",
+  kiro: "K",
+  opencode: "OC",
+  pi: "Pi",
+  omp: "Pi",
+  muse: "M",
 };
 
-/** Small provider mark (16px) with the provider name as tooltip and accessible label. */
+/**
+ * Provider mark in a small neutral chip. All providers share one shape and one ink color,
+ * so the list reads calmly; the provider name is the tooltip and accessible label.
+ */
 export function ProviderLogo({ provider, size = 16 }: { provider: string; size?: number }) {
   const icon = PROVIDER_ICONS[provider];
-  if (icon) {
-    return (
-      <svg className="provider-logo" width={size} height={size} viewBox="0 0 24 24" role="img" aria-label={provider}>
-        <title>{provider}</title>
-        <path d={icon.path} fill={icon.color === "#000000" ? "currentColor" : icon.color} />
-      </svg>
-    );
-  }
-  const badge = BADGES[provider] ?? { text: provider.slice(0, 1).toUpperCase(), color: "#64748b" };
+  const text = LETTERS[provider] ?? provider.slice(0, 1).toUpperCase();
   return (
-    <span
-      className="provider-logo badge"
-      style={{ width: size, height: size, background: badge.color, fontSize: size * (badge.text.length > 1 ? 0.48 : 0.62) }}
-      title={provider}
-      role="img"
-      aria-label={provider}
-    >
-      {badge.text}
+    <span className="plogo" style={{ width: size, height: size }} title={provider} role="img" aria-label={provider}>
+      {icon ? (
+        <svg width={Math.round(size * 0.66)} height={Math.round(size * 0.66)} viewBox="0 0 24 24" aria-hidden="true">
+          <path d={icon.path} fill="currentColor" />
+        </svg>
+      ) : (
+        <span className="plogo-text" style={{ fontSize: size * (text.length > 1 ? 0.46 : 0.58) }}>
+          {text}
+        </span>
+      )}
     </span>
   );
 }
