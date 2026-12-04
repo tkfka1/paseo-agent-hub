@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "../boards";
+import { ProviderLogo } from "../components/ProviderLogo";
 import { AgentCard, DRAG_TYPE, WorkspaceGroupPicker } from "../components/AgentCard";
 import { useNow, useStored } from "../hooks";
 import { useLive } from "../live";
@@ -544,7 +545,7 @@ function Archived({ hosts, filterHost, search, now }: { hosts: Host[]; filterHos
             </div>
             <div className="agent-card-title">{agent.title || "(제목 없음)"}</div>
             <div className="agent-card-meta muted small">
-              {agent.provider} · {agent.cwd}
+              <ProviderLogo provider={agent.provider} size={13} /> {agent.cwd}
               {hosts.length > 1 ? ` · ${hostById.get(agent.hostId)?.label ?? ""}` : ""}
             </div>
           </a>

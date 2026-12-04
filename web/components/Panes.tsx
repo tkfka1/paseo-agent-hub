@@ -155,7 +155,7 @@ export function Panes({
           {listHidden ? "목록 보기" : "목록 접기"}
         </button>
         <span className="muted small">
-          {dragging ? (listHidden ? "다른 창 위에 놓으면 자리를 바꿉니다" : "목록 위에 놓으면 창을 닫습니다") : `열린 창 ${open.length}개 · 창 머리를 끌어서 옮기세요`}
+          {dragging ? (listHidden ? "다른 창 위에 놓으면 자리를 바꿉니다" : "목록 위에 놓으면 창을 닫습니다") : `열린 창 ${open.length}개 · 카드를 누르면 마지막 창이 바뀌고, 끌어다 놓으면 창이 추가됩니다`}
         </span>
         <span className="spacer" />
         {open.length > 1 ? (

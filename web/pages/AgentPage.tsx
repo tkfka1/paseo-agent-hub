@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
+import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate } from "../router";
@@ -142,7 +143,12 @@ export function AgentPage({
           <AgentTitle hostId={hostId} agentId={agentId} title={agent?.title ?? null} />
           <div className="muted small">
             <i className={`dot ${bucket}`} /> {BUCKET_LABEL[bucket]}
-            {agent ? ` · ${agent.provider}${agent.model ? ` · ${agent.model}` : ""}` : ""}
+            {agent ? (
+              <>
+                {" · "}
+                <ProviderLogo provider={agent.provider} size={13} /> {agent.model ?? agent.provider}
+              </>
+            ) : null}
             {host ? ` · ${host.label}` : ""}
             {workspace ? ` · ${workspace.title ?? workspace.name}` : agent ? ` · ${agent.cwd}` : ""}
             {agent ? ` · ${formatAgo(agent.updatedAt, now)}` : ""}

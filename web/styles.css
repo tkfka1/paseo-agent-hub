@@ -442,3 +442,15 @@ body.resizing { cursor: col-resize; user-select: none; }
 .agent-page.pane .composer textarea { flex: 1; min-height: 44px; height: 44px; max-height: 40%; resize: none; field-sizing: content; padding: 10px 14px; }
 .agent-page.pane .composer-actions .button { min-height: 44px; }
 .agent-page.pane .agent-head { padding-bottom: var(--hk-space-1); }
+.provider-logo { display: inline-block; flex: none; vertical-align: -2px; }
+.provider-logo.badge { display: inline-grid; place-items: center; border-radius: 4px; color: #fff; font-weight: 700; line-height: 1; letter-spacing: 0; }
+a.agent-card-title { display: flex; align-items: flex-start; gap: 6px; }
+a.agent-card-title .provider-logo { margin-top: 3px; }
+a.agent-card-title span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Narrower left bar; it can be hidden entirely (☰ brings it back). */
+.app-shell { --hk-shell-sidebar-width: 200px; }
+.app-shell .hk-sidebar__header { gap: 4px; }
+.app-shell .hk-sidebar__brand { font-size: 15px; min-width: 0; }
+.app-shell .hk-nav__item { padding-block: 8px; }
+.sidebar-hide { margin-inline-start: auto; }
+.app-shell .hk-sidebar__brand { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

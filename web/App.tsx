@@ -129,6 +129,17 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           <button className="hk-btn hk-btn--icon" type="button" data-hk-action="nav-close" aria-label="메뉴 닫기" onClick={() => setDrawer(false)}>
             <Icon name="x" />
           </button>
+          {wide ? (
+            <button
+              className="hk-btn hk-btn--icon sidebar-hide"
+              type="button"
+              aria-label="메뉴 숨기기 (☰로 다시 열기)"
+              title="메뉴 숨기기 (☰로 다시 열기)"
+              onClick={() => setSidebar({ collapsed: true })}
+            >
+              <Icon name="chevron-left" />
+            </button>
+          ) : null}
         </div>
         <nav className="hk-sidebar__body" aria-label="주 메뉴">
           <ul className="hk-nav">

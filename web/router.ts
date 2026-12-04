@@ -68,13 +68,18 @@ export const COMPACT_QUERY = "(max-width: 899.98px)";
 export const MAX_PANES = 6;
 const same = (a: AgentRef, b: AgentRef) => a.hostId === b.hostId && a.agentId === b.agentId;
 
-/** Adds an agent pane on the right (phones: its own page). Already-open agents stay where they are. */
-export function agentHref(ref: AgentRef, after?: AgentRef): string {
+/**
+ * Opens an agent on the right (phones: its own page). Already-open agents stay where they are.
+ * "replace" swaps the last pane (a click); "add" opens one more pane (a drag, or next to `after`).
+ */
+export function agentHref(ref: AgentRef, after?: AgentRef, mode: "add" | "replace" = "add"): string {
   const current = parse(location.hash);
   if (typeof matchMedia !== "undefined" && matchMedia(COMPACT_QUERY).matches) return href({ page: "agent", ...ref });
   const view = current.page === "dashboard" ? current.view : "groups";
   const open = current.page === "dashboard" ? [...current.open] : [];
-  if (!open.some((r) => same(r, ref))) {
+  if (!open.some((r) => same(r, ref)) && mode === "replace" && open.length) {
+    open[open.length - 1] = ref;
+  } else if (!open.some((r) => same(r, ref))) {
     const at = after ? open.findIndex((r) => same(r, after)) : -1;
     if (at >= 0) open.splice(at + 1, 0, ref);
     else open.push(ref);

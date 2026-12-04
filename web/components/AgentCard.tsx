@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { ProviderLogo } from "./ProviderLogo";
 import { workspaceMapKey } from "../boards";
 import { agentHref, isOpen } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, type Agent, type BoardGroup, type Boards, type Host } from "../types";
@@ -124,7 +125,7 @@ export function AgentCard({
   const subAttention = children.filter((c) => bucketOf(c) === "attention").length;
   const ref = { hostId: agent.hostId, agentId: agent.id };
   const selected = isOpen(ref);
-  const go = () => (location.hash = agentHref(ref));
+  const go = () => (location.hash = agentHref(ref, undefined, "replace"));
   return (
     <div
       className={`agent-card b-${bucketOf(agent)} ${compact ? "compact" : ""} ${selected ? "selected" : ""}`}
@@ -145,12 +146,12 @@ export function AgentCard({
         <span className="spacer" />
         <span className="muted small">{formatAgo(lastActivity(agent), now)}</span>
       </div>
-      <a className="agent-card-title" href={agentHref(ref)} onClick={(e) => e.stopPropagation()}>
-        {agent.title || "(제목 없음)"}
+      <a className="agent-card-title" href={agentHref(ref, undefined, "replace")} onClick={(e) => e.stopPropagation()}>
+        <ProviderLogo provider={agent.provider} />
+        <span>{agent.title || "(제목 없음)"}</span>
       </a>
       <div className="agent-card-meta muted small">
-        {agent.provider}
-        {agent.model ? ` · ${agent.model}` : ""}
+        {agent.model ?? agent.provider}
         {context ? ` · ${context}` : ""}
       </div>
       {agent.preview ? (
