@@ -162,11 +162,15 @@ export function AgentPage({
         {variant === "pane" ? (
           <div className="pane-actions">
             {paneControls}
-            <a className="button small" href={href({ page: "agent", hostId, agentId })}>
-              한 페이지에서 보기
+            <a className="pane-icon" href={href({ page: "agent", hostId, agentId })} title="한 페이지에서 보기" aria-label="한 페이지에서 보기">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M14 4h6v6M20 4l-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4" />
+              </svg>
             </a>
-            <a className="icon close" href={closeHref ?? href({ page: "dashboard" })} aria-label="닫기">
-              ✕
+            <a className="pane-icon" href={closeHref ?? href({ page: "dashboard" })} title="닫기" aria-label="닫기">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
             </a>
           </div>
         ) : null}
@@ -193,9 +197,17 @@ export function AgentPage({
           ) : null}
           {loading ? <p className="muted center">불러오는 중…</p> : null}
           {loadError ? <p className="error">{loadError}</p> : null}
-          {rows.map((row) => (
-            <TimelineRow key={row.key} item={row.item} />
-          ))}
+          {groupWork(rows).map((block, index, all) =>
+            block.kind === "one" ? (
+              <TimelineRow key={block.row.key} item={block.row.item} />
+            ) : (
+              <WorkGroup
+                key={block.rows[0].key}
+                rows={block.rows}
+                live={index === all.length - 1 && agent?.status === "running"}
+              />
+            ),
+          )}
           {agent?.status === "running" ? <div className="typing muted small">작업 중…</div> : null}
           {agent?.lastError && agent.status === "error" ? <div className="tl-error">{agent.lastError}</div> : null}
           <div ref={bottomRef} />
@@ -481,5 +493,55 @@ function AgentTitle({ hostId, agentId, title }: { hostId: string; agentId: strin
         ✎
       </button>
     </h2>
+  );
+}
+
+type Block = { kind: "one"; row: Row } | { kind: "work"; rows: Row[] };
+const isWork = (item: TimelineItem) => item.type === "tool_call" || item.type === "reasoning";
+
+/** Runs of tool calls and reasoning become one collapsible "work" block. */
+function groupWork(rows: Row[]): Block[] {
+  const out: Block[] = [];
+  for (const row of rows) {
+    const last = out[out.length - 1];
+    if (isWork(row.item) && last?.kind === "work") last.rows.push(row);
+    else if (isWork(row.item)) out.push({ kind: "work", rows: [row] });
+    else out.push({ kind: "one", row });
+  }
+  // A single step is not worth a summary line.
+  return out.map((b) => (b.kind === "work" && b.rows.length === 1 ? { kind: "one", row: b.rows[0] } : b));
+}
+
+function WorkGroup({ rows, live }: { rows: Row[]; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const tools = rows.filter((r) => r.item.type === "tool_call");
+  const thoughts = rows.length - tools.length;
+  const failed = tools.filter((r) => (r.item as any).status === "failed").length;
+  const running = tools.some((r) => (r.item as any).status === "running");
+  const names = [...new Set(tools.map((r) => (r.item as any).name as string))].slice(0, 4);
+  const expanded = open || live;
+  return (
+    <div className={`work ${expanded ? "open" : ""}`}>
+      <button type="button" className="work-summary" onClick={() => setOpen(!open)} aria-expanded={expanded}>
+        <span className={`work-dot ${failed ? "failed" : running || live ? "running" : ""}`} />
+        <span className="work-title">
+          {tools.length ? `도구 ${tools.length}개` : ""}
+          {tools.length && thoughts ? " · " : ""}
+          {thoughts ? `생각 ${thoughts}번` : ""}
+          {failed ? <span className="work-failed"> · 실패 {failed}</span> : null}
+        </span>
+        <span className="work-names">{names.join(", ")}</span>
+        <span className="work-chevron" aria-hidden="true">
+          {expanded ? "▴" : "▾"}
+        </span>
+      </button>
+      {expanded ? (
+        <div className="work-body">
+          {rows.map((row) => (
+            <TimelineRow key={row.key} item={row.item} />
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }

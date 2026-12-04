@@ -122,7 +122,7 @@ export function Dashboard({ view }: { view: View }) {
       </div>
 
       <div className="toolbar">
-        <input className="search" placeholder="제목, 프로바이더, 모델, 경로로 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="search" placeholder="검색" value={search} onChange={(e) => setSearch(e.target.value)} />
         {multiHost ? (
           <select value={filters.host ?? ""} onChange={(e) => set({ host: e.target.value || null, provider: null })}>
             <option value="">모든 호스트</option>
@@ -210,11 +210,8 @@ function GroupsView({
     <>
       {boards.groups.length === 0 ? (
         <div className="hint-card">
-          <strong>에이전트를 내 방식대로 묶어 보세요.</strong>
-          <span className="muted">
-            아래에서 그룹을 만든 뒤, 카드를 그룹으로 끌어다 놓거나 카드의 "그룹 ▾"에서 고르면 됩니다. 워크스페이스 탭에서 워크스페이스 전체를 그룹에 넣을
-            수도 있습니다.
-          </span>
+          <strong>그룹을 만들어 에이전트를 묶어 보세요.</strong>
+          <span className="muted">카드를 그룹으로 끌어다 놓거나, 카드 위에 마우스를 올려 "그룹 ▾"에서 고르면 됩니다.</span>
         </div>
       ) : null}
 

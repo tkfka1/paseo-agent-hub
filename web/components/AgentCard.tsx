@@ -160,7 +160,7 @@ export function AgentCard({
           {agent.preview.text}
         </p>
       ) : null}
-      <div className="agent-card-foot">
+      <div className={`agent-card-foot ${(showHost && host) || subAttention || own || inheritedGroup ? "" : "hover-only"}`}>
         {showHost && host ? <span className="tag">{host.label}</span> : null}
         {subAttention ? (
           // Sub-agents are not listed, but one waiting for a permission must not be missed.
