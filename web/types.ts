@@ -51,6 +51,7 @@ export interface Agent {
   parentAgentId: string | null;
   archivedAt: string | null;
   lastError: string | null;
+  preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
 
 export interface Workspace {

@@ -139,7 +139,7 @@ export function AgentPage({
           </a>
         ) : null}
         <div className="agent-head-main">
-          <h2>{agent?.title || "(제목 없음)"}</h2>
+          <AgentTitle hostId={hostId} agentId={agentId} title={agent?.title ?? null} />
           <div className="muted small">
             <i className={`dot ${bucket}`} /> {BUCKET_LABEL[bucket]}
             {agent ? ` · ${agent.provider}${agent.model ? ` · ${agent.model}` : ""}` : ""}
@@ -413,5 +413,62 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
         </button>
       </div>
     </div>
+  );
+}
+
+/** Agent name in the header. Double-click or the pencil edits it; Enter saves, Esc cancels. */
+function AgentTitle({ hostId, agentId, title }: { hostId: string; agentId: string; title: string | null }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(title ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const start = () => {
+    setValue(title ?? "");
+    setError(null);
+    setEditing(true);
+  };
+  const save = async () => {
+    const name = value.trim();
+    if (!name || name === title) return setEditing(false);
+    setBusy(true);
+    try {
+      await api.renameAgent(hostId, agentId, name);
+      setEditing(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (editing) {
+    return (
+      <form
+        className="title-edit"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <input
+          autoFocus
+          value={value}
+          maxLength={200}
+          disabled={busy}
+          aria-label="에이전트 이름"
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+          onBlur={() => void save()}
+        />
+        {error ? <span className="error small">{error}</span> : null}
+      </form>
+    );
+  }
+  return (
+    <h2 className="agent-title" onDoubleClick={start} title="더블클릭해서 이름 바꾸기">
+      <span>{title || "(제목 없음)"}</span>
+      <button type="button" className="icon rename" aria-label="이름 바꾸기" onClick={start}>
+        ✎
+      </button>
+    </h2>
   );
 }

@@ -1,15 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DRAG_TYPE } from "./AgentCard";
 import { AgentPage } from "../pages/AgentPage";
 import { agentHref, closePaneHref, movePaneHref, type AgentRef } from "../router";
 
-const PANE_TYPE = "application/x-agent-hub-pane";
-
+export const PANE_TYPE = "application/x-agent-hub-pane";
+const MIN_PANE = 380;
 const key = (r: AgentRef) => `${r.hostId}:${r.agentId}`;
 
+/** Columns for n panes in a given width: as many as fit, then balanced so rows are even. */
+function columnsFor(n: number, width: number): number {
+  const fit = Math.max(1, Math.floor(width / MIN_PANE));
+  const max = Math.min(n, fit, 3);
+  const rows = Math.ceil(n / max);
+  return Math.ceil(n / rows);
+}
+
+type Drop = { index: number; target: string | null; side: "before" | "after" };
+
 /**
- * The right side of the shell: open agents side by side. Cards can be dropped here to open them,
- * and the left edge is a handle that resizes the list next to it.
+ * Open agents on the right, tiled by count. Everything moves by dragging:
+ * a pane header reorders panes, a card dropped here opens at that spot,
+ * a pane dropped on the list closes it, and the left edge resizes the list.
  */
 export function Panes({
   open,
@@ -22,40 +33,77 @@ export function Panes({
   onToggleList: () => void;
   onResizeList: (width: number) => void;
 }) {
-  const strip = useRef<HTMLDivElement>(null);
-  const [over, setOver] = useState(false);
-  const [focus, setFocus] = useState<string | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(1200);
+  const [drop, setDrop] = useState<Drop | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
-  const [marker, setMarker] = useState<number | null>(null);
-
-  /** Insert position for a pane dropped at screen x: before the first pane whose middle is right of x. */
-  const indexAt = (x: number) => {
-    const panes = [...(strip.current?.querySelectorAll<HTMLElement>("[data-pane]") ?? [])];
-    const i = panes.findIndex((p) => {
-      const r = p.getBoundingClientRect();
-      return x < r.left + r.width / 2;
-    });
-    return i < 0 ? panes.length : i;
-  };
+  const [focus, setFocus] = useState<string | null>(null);
   const previous = useRef<string[]>([]);
 
-  // A newly opened pane gets highlighted and scrolled into view.
+  useLayoutEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
   useEffect(() => {
     const keys = open.map(key);
     const added = keys.find((k) => !previous.current.includes(k));
     previous.current = keys;
     if (!added) return;
     setFocus(added);
-    strip.current?.querySelector(`[data-pane="${CSS.escape(added)}"]`)?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
     const timer = setTimeout(() => setFocus((f) => (f === added ? null : f)), 1200);
     return () => clearTimeout(timer);
   }, [open]);
 
+  // A pane dropped on the list closes.
+  useEffect(() => {
+    const main = document.querySelector<HTMLElement>(".hk-main");
+    if (!main) return;
+    const over = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes(PANE_TYPE)) return;
+      e.preventDefault();
+      main.classList.add("close-target");
+    };
+    const leave = (e: DragEvent) => {
+      if (!main.contains(e.relatedTarget as Node)) main.classList.remove("close-target");
+    };
+    const dropped = (e: DragEvent) => {
+      main.classList.remove("close-target");
+      const data = e.dataTransfer?.getData(PANE_TYPE);
+      if (!data) return;
+      e.preventDefault();
+      e.stopPropagation();
+      location.hash = closePaneHref(JSON.parse(data));
+    };
+    main.addEventListener("dragover", over);
+    main.addEventListener("dragleave", leave);
+    main.addEventListener("drop", dropped, true);
+    return () => {
+      main.removeEventListener("dragover", over);
+      main.removeEventListener("dragleave", leave);
+      main.removeEventListener("drop", dropped, true);
+    };
+  }, []);
+
+  /** Where something dropped at (x, y) goes: before or after the pane under the pointer. */
+  const dropAt = (x: number, y: number): Drop => {
+    const slot = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-pane]");
+    if (!slot) return { index: open.length, target: null, side: "after" };
+    const index = open.findIndex((r) => key(r) === slot.dataset.pane);
+    const r = slot.getBoundingClientRect();
+    const after = x > r.left + r.width / 2;
+    return { index: after ? index + 1 : index, target: slot.dataset.pane ?? null, side: after ? "after" : "before" };
+  };
+
   const startResize = (e: React.PointerEvent) => {
     if (listHidden) return;
     e.preventDefault();
-    const shellLeft = (e.currentTarget.closest(".hk-shell") as HTMLElement).querySelector(".hk-main")!.getBoundingClientRect().left;
-    const move = (ev: PointerEvent) => onResizeList(Math.round(ev.clientX - shellLeft));
+    const left = document.querySelector(".hk-main")!.getBoundingClientRect().left;
+    const move = (ev: PointerEvent) => onResizeList(Math.round(ev.clientX - left));
     const up = () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
@@ -66,28 +114,25 @@ export function Panes({
     document.addEventListener("pointerup", up);
   };
 
+  const columns = columnsFor(open.length, width);
+
   return (
     <section
-      className={`panes ${over ? "drop-over" : ""}`}
+      className={`panes ${drop ? "drop-over" : ""}`}
       aria-label="열린 에이전트"
       onDragOver={(e) => {
         const types = e.dataTransfer.types;
         if (!types.includes(DRAG_TYPE) && !types.includes(PANE_TYPE)) return;
         e.preventDefault();
-        setOver(true);
-        setMarker(indexAt(e.clientX));
+        setDrop(dropAt(e.clientX, e.clientY));
       }}
       onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-          setOver(false);
-          setMarker(null);
-        }
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null);
       }}
       onDrop={(e) => {
         e.preventDefault();
-        setOver(false);
-        setMarker(null);
-        const at = indexAt(e.clientX);
+        const at = dropAt(e.clientX, e.clientY).index;
+        setDrop(null);
         try {
           const pane = e.dataTransfer.getData(PANE_TYPE);
           if (pane) {
@@ -109,66 +154,53 @@ export function Panes({
         <button className="button small" onClick={onToggleList}>
           {listHidden ? "목록 보기" : "목록 접기"}
         </button>
-        <span className="muted small">열린 창 {open.length}개</span>
+        <span className="muted small">
+          {dragging ? (listHidden ? "다른 창 위에 놓으면 자리를 바꿉니다" : "목록 위에 놓으면 창을 닫습니다") : `열린 창 ${open.length}개 · 창 머리를 끌어서 옮기세요`}
+        </span>
         <span className="spacer" />
         {open.length > 1 ? (
-          <a className="button small" href={closeAllHref()}>
+          <a className="button small" href={location.hash.split("?")[0] || "#/"}>
             모두 닫기
           </a>
         ) : null}
       </div>
-      <div className="panes-strip" ref={strip}>
-        {open.map((ref, index) => (
-          <div
-            key={key(ref)}
-            className={`pane-slot ${focus === key(ref) ? "flash" : ""} ${dragging === key(ref) ? "dragging" : ""} ${marker === index && over ? "drop-before" : ""} ${marker === open.length && index === open.length - 1 && over ? "drop-after" : ""}`}
-            data-pane={key(ref)}
-          >
-            <AgentPage
-              hostId={ref.hostId}
-              agentId={ref.agentId}
-              variant="pane"
-              closeHref={closePaneHref(ref)}
-              paneControls={
-                open.length > 1 ? (
-                  <>
-                    <span
-                      className="pane-grip"
-                      draggable
-                      title="끌어서 위치 옮기기"
-                      aria-hidden="true"
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData(PANE_TYPE, JSON.stringify(ref));
-                        e.dataTransfer.effectAllowed = "move";
-                        const pane = e.currentTarget.closest("[data-pane]") as HTMLElement | null;
-                        if (pane) e.dataTransfer.setDragImage(pane, 24, 24);
-                        setDragging(key(ref));
-                      }}
-                      onDragEnd={() => {
-                        setDragging(null);
-                        setMarker(null);
-                        setOver(false);
-                      }}
-                    >
-                      ⠿
-                    </span>
-                    <a className="icon" href={movePaneHref(ref, index - 1)} aria-label="왼쪽으로" aria-disabled={index === 0} hidden={index === 0}>
-                      ←
-                    </a>
-                    <a className="icon" href={movePaneHref(ref, index + 1)} aria-label="오른쪽으로" hidden={index === open.length - 1}>
-                      →
-                    </a>
-                  </>
-                ) : null
-              }
-            />
-          </div>
-        ))}
+      <div className="panes-grid" ref={grid} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+        {open.map((ref, index) => {
+          const k = key(ref);
+          // The last pane fills what is left of its row, so no hole remains.
+          const remainder = open.length % columns;
+          const span = index === open.length - 1 && remainder ? columns - remainder + 1 : 1;
+          const marker = drop && drop.target === k ? `drop-${drop.side}` : "";
+          return (
+            <div
+              key={k}
+              data-pane={k}
+              style={span > 1 ? { gridColumn: `span ${span}` } : undefined}
+              className={`pane-slot ${focus === k ? "flash" : ""} ${dragging === k ? "dragging" : ""} ${marker}`}
+              // The header is the handle: dragging starts there, but not from its buttons or the name field.
+              onPointerDown={(e) => {
+                const t = e.target as HTMLElement;
+                const handle = t.closest(".agent-head") && !t.closest("button, a, input, textarea, select");
+                e.currentTarget.draggable = Boolean(handle);
+              }}
+              onDragStart={(e) => {
+                if (!(e.currentTarget.draggable && e.target === e.currentTarget)) return;
+                e.dataTransfer.setData(PANE_TYPE, JSON.stringify(ref));
+                e.dataTransfer.effectAllowed = "move";
+                setDragging(k);
+              }}
+              onDragEnd={(e) => {
+                e.currentTarget.draggable = false;
+                setDragging(null);
+                setDrop(null);
+                document.querySelector(".hk-main")?.classList.remove("close-target");
+              }}
+            >
+              <AgentPage hostId={ref.hostId} agentId={ref.agentId} variant="pane" closeHref={closePaneHref(ref)} />
+            </div>
+          );
+        })}
       </div>
     </section>
   );
-}
-
-function closeAllHref(): string {
-  return location.hash.split("?")[0] || "#/";
 }

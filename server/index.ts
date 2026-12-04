@@ -171,6 +171,12 @@ app.get("/api/hosts/:hostId/archived", async (request) => {
 });
 
 // ---- agents ----------------------------------------------------------------
+app.post("/api/hosts/:hostId/agents/:agentId/rename", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const body = z.object({ name: z.string().trim().min(1, "이름을 입력해 주세요.").max(200) }).parse(request.body);
+  await manager.renameAgent(hostId, agentId, body.name);
+  return { ok: true };
+});
 app.get("/api/hosts/:hostId/agents/:agentId/timeline", async (request) => {
   const { hostId, agentId } = request.params as Any;
   const query = request.query as Any;

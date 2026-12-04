@@ -45,6 +45,8 @@ export interface AgentView {
   archivedAt: string | null;
   activeTurn: unknown;
   lastError: string | null;
+  /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
+  preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
 
 export interface WorkspaceView {
@@ -87,6 +89,7 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
     archivedAt: agent.archivedAt ?? null,
     activeTurn: agent.activeTurn ?? null,
     lastError: agent.lastError ?? null,
+    preview: null,
   };
 }
 
@@ -226,6 +229,72 @@ class HostConnection {
     }
   }
 
+  private readonly previews = new Map<string, { updatedAt: string; value: AgentView["preview"] }>();
+  private readonly previewQueue = new Map<string, NodeJS.Timeout>();
+  private previewBusy = 0;
+
+  private withPreview(view: AgentView): AgentView {
+    return { ...view, preview: this.previews.get(view.id)?.value ?? null };
+  }
+
+  /** Re-reads the end of the timeline when an agent changed, a few at a time and debounced. */
+  private queuePreview(view: AgentView): void {
+    const known = this.previews.get(view.id);
+    if (known && known.updatedAt === view.updatedAt) return;
+    clearTimeout(this.previewQueue.get(view.id));
+    this.previewQueue.set(
+      view.id,
+      setTimeout(() => void this.loadPreview(view.id, view.updatedAt), view.status === "running" ? 4000 : 800),
+    );
+  }
+
+  private async loadPreview(agentId: string, updatedAt: string): Promise<void> {
+    this.previewQueue.delete(agentId);
+    if (!this.api || this.stopped) return;
+    if (this.previewBusy >= 4) {
+      this.previewQueue.set(agentId, setTimeout(() => void this.loadPreview(agentId, updatedAt), 500));
+      return;
+    }
+    this.previewBusy += 1;
+    try {
+      const page: Any = await this.api.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 60, projection: "projected" } as any);
+      const entries: Any[] = page.entries ?? [];
+      let value: AgentView["preview"] = null;
+      for (let i = entries.length - 1; i >= 0 && !value; i--) {
+        const item = entries[i].item;
+        if ((item?.type === "assistant_message" || item?.type === "user_message") && item.text?.trim()) {
+          const text = String(item.text)
+            .replace(/```[\s\S]*?```/g, " ")
+            .replace(/`([^`]*)`/g, "$1")
+            .replace(/^\s*(#{1,6}|[-*+]|\d+\.|>)\s+/gm, "")
+            .replace(/(\*\*|__|\*|_|~~)(?=\S)([^*_~]+?)\1/g, "$2")
+            .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (!text) continue;
+          value = { role: item.type === "user_message" ? "user" : "assistant", text: text.slice(0, 280), at: entries[i].timestamp ?? null };
+        }
+      }
+      this.previews.set(agentId, { updatedAt, value });
+      const view = this.agents.get(agentId);
+      if (view) {
+        const next = { ...view, preview: value };
+        this.agents.set(agentId, next);
+        this.emit("agent", next);
+      }
+    } catch {
+      /* agent gone or host busy; the next update retries */
+    } finally {
+      this.previewBusy -= 1;
+    }
+  }
+
+  /** Renames an agent on its daemon (Paseo calls the display name "name"). */
+  async rename(agentId: string, name: string): Promise<void> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    await (this.client as Any).updateAgent(agentId, { name });
+  }
+
   private async observeDirectory(api: PaseoApi): Promise<void> {
     const hostId = this.saved.id;
     const agents = await api.agents.list({
@@ -235,7 +304,8 @@ class HostConnection {
     } as any);
     const applyAgents = (entries: Any[]) => {
       this.agents.clear();
-      for (const entry of entries) this.agents.set(entry.agent.id, toAgentView(hostId, entry.agent));
+      for (const entry of entries) this.agents.set(entry.agent.id, this.withPreview(toAgentView(hostId, entry.agent)));
+      for (const view of this.agents.values()) this.queuePreview(view);
       this.emit("agents", { hostId, agents: [...this.agents.values()] });
       this.emit("host", this.view());
     };
@@ -251,8 +321,10 @@ class HostConnection {
             this.agents.delete(view.id);
             this.emit("agent_rm", { hostId, agentId: view.id });
           } else {
-            this.agents.set(view.id, view);
-            this.emit("agent", view);
+            const merged = this.withPreview(view);
+            this.agents.set(view.id, merged);
+            this.emit("agent", merged);
+            this.queuePreview(merged);
           }
         } else if (payload.kind === "remove") {
           this.agents.delete(payload.agentId);
@@ -345,6 +417,12 @@ export class HostManager extends EventEmitter {
   }
 
   /** Returns a connected API for a host or throws a 503-style error. */
+  async renameAgent(hostId: string, agentId: string, name: string): Promise<void> {
+    const connection = this.connections.get(hostId);
+    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+    await connection.rename(agentId, name);
+  }
+
   api(hostId: string): PaseoApi {
     const connection = this.connections.get(hostId);
     if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });

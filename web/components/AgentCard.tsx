@@ -122,7 +122,6 @@ export function AgentCard({
 }) {
   const own = boards.assign[`${agent.hostId}:a:${agent.id}`] ?? null;
   const subAttention = children.filter((c) => bucketOf(c) === "attention").length;
-  const subRunning = children.filter((c) => bucketOf(c) === "running").length;
   const ref = { hostId: agent.hostId, agentId: agent.id };
   const selected = isOpen(ref);
   const go = () => (location.hash = agentHref(ref));
@@ -154,29 +153,24 @@ export function AgentCard({
         {agent.model ? ` · ${agent.model}` : ""}
         {context ? ` · ${context}` : ""}
       </div>
-      {children.length ? (
-        <div className="agent-card-subs">
-          <div className="muted small">
-            서브 에이전트 {children.length}
-            {subRunning ? ` · 실행 중 ${subRunning}` : ""}
-            {subAttention ? ` · 확인 필요 ${subAttention}` : ""}
-          </div>
-          {children.slice(0, compact ? 3 : 6).map((child) => (
-            <a
-              key={child.id}
-              className="sub-chip"
-              href={agentHref({ hostId: child.hostId, agentId: child.id }, ref)}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <i className={`dot ${bucketOf(child)}`} />
-              <span>{child.title || "(제목 없음)"}</span>
-            </a>
-          ))}
-          {children.length > (compact ? 3 : 6) ? <span className="muted small">외 {children.length - (compact ? 3 : 6)}개</span> : null}
-        </div>
+      {agent.preview ? (
+        <p className={`agent-card-preview ${agent.preview.role}`}>
+          {agent.preview.role === "user" ? <span className="who">나</span> : null}
+          {agent.preview.text}
+        </p>
       ) : null}
       <div className="agent-card-foot">
         {showHost && host ? <span className="tag">{host.label}</span> : null}
+        {subAttention ? (
+          // Sub-agents are not listed, but one waiting for a permission must not be missed.
+          <a
+            className="tag warn"
+            href={agentHref({ hostId: agent.hostId, agentId: children.find((c) => bucketOf(c) === "attention")!.id }, ref)}
+            onClick={(e) => e.stopPropagation()}
+          >
+            서브 에이전트 확인 필요 {subAttention}
+          </a>
+        ) : null}
         <span className="spacer" />
         <GroupPicker
           groups={boards.groups}

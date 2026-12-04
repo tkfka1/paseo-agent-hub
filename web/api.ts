@@ -70,6 +70,7 @@ export const api = {
     agentId: string,
     body: { requestId: string; behavior: "allow" | "deny"; selectedActionId?: string; message?: string },
   ) => request<void>("POST", `${agentPath(hostId, agentId)}/permission`, body),
+  renameAgent: (hostId: string, agentId: string, name: string) => request<void>("POST", `${agentPath(hostId, agentId)}/rename`, { name }),
   archive: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/archive`),
   providers: (hostId: string) => request<ProviderInfo[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/providers`),
   createAgent: (
