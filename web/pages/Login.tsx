@@ -31,9 +31,9 @@ export function Login({ onLogin }: { onLogin: () => void }) {
       >
         <div className="login-brand">
           <img src="./icon.svg" alt="" width={40} height={40} />
-          <h1>에이전트 허브</h1>
+          <h1>Paseo 에이전트허브</h1>
         </div>
-        <p className="muted small">접근 토큰을 입력하세요. 서버를 처음 시작할 때 로그에 출력되고, 데이터 폴더의 token 파일에 저장됩니다.</p>
+        <p className="muted small">접근 토큰</p>
         <label>
           접근 토큰
           <span className="password-row">

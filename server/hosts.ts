@@ -289,6 +289,14 @@ class HostConnection {
     }
   }
 
+  /** Low-level daemon calls the high-level SDK does not expose. */
+  async control(agentId: string, action: { mode?: string; stop?: boolean }): Promise<void> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const c = this.client as Any;
+    if (action.mode) await c.setAgentMode(agentId, action.mode);
+    if (action.stop) await c.cancelAgent(agentId);
+  }
+
   /** Renames an agent on its daemon (Paseo calls the display name "name"). */
   async rename(agentId: string, name: string): Promise<void> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
@@ -417,6 +425,12 @@ export class HostManager extends EventEmitter {
   }
 
   /** Returns a connected API for a host or throws a 503-style error. */
+  async controlAgent(hostId: string, agentId: string, action: { mode?: string; stop?: boolean }): Promise<void> {
+    const connection = this.connections.get(hostId);
+    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+    await connection.control(agentId, action);
+  }
+
   async renameAgent(hostId: string, agentId: string, name: string): Promise<void> {
     const connection = this.connections.get(hostId);
     if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });

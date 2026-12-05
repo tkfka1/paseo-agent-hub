@@ -1,4 +1,4 @@
-# Agent Hub
+# Paseo 에이전트허브 (Paseo Agent Hub)
 
 A self-hosted web dashboard that collects agents from several [Paseo](https://paseo.sh) daemons into one place.
 

@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
+import { Shortcuts } from "./components/Shortcuts";
+import { disablePush, enablePush, pushState, type PushState } from "./push";
 import { useStored } from "./hooks";
 import { live, useLive } from "./live";
 import { AgentPage } from "./pages/AgentPage";
@@ -76,7 +78,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const attention = agents.filter((a) => bucketOf(a) === "attention").length;
   const offline = hosts.filter((h) => h.enabled && h.status !== "online").length;
   useEffect(() => {
-    document.title = attention ? `(${attention}) 에이전트 허브` : "에이전트 허브";
+    document.title = attention ? `(${attention}) Paseo 에이전트허브` : "Paseo 에이전트허브";
   }, [attention]);
 
   // Following a nav link closes the drawer; Esc closes it too.
@@ -123,7 +125,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         <div className="hk-sidebar__header">
           <a className="hk-sidebar__brand" href={href({ page: "dashboard" })}>
             <img className="brand-mark" src="./icon.svg" alt="" width={26} height={26} />
-            에이전트 허브
+            Paseo 에이전트허브
           </a>
           <button className="hk-btn hk-btn--icon" type="button" data-hk-action="nav-close" aria-label="메뉴 닫기" onClick={() => setDrawer(false)}>
             <Icon name="x" />
@@ -152,6 +154,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           <div className="shell-status">
             <span className={`conn ${connected ? "on" : "off"}`}>{connected ? "실시간 연결됨" : "다시 연결하는 중"}</span>
           </div>
+          <PushToggle />
           <button
             className="hk-nav__item"
             type="button"
@@ -188,6 +191,14 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           </button>
           <span className="hk-main__title">{titleOf(route)}</span>
           <div className="hk-main__actions">
+            <button
+              type="button"
+              className="hk-btn hk-btn--sm kbd-hint"
+              title="에이전트 찾기"
+              onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))}
+            >
+              <kbd>{navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Ctrl K"}</kbd>
+            </button>
             {route.page === "dashboard" || route.page === "hosts" ? (
               <a className="hk-btn hk-btn--primary hk-btn--sm" href={href({ page: "new" })}>
                 새 에이전트
@@ -203,6 +214,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </div>
       </main>
 
+      <Shortcuts open={paneOpen ? open : []} />
       {paneOpen ? (
         <Panes
           open={open}
@@ -212,5 +224,36 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         />
       ) : null}
     </div>
+  );
+}
+
+function PushToggle() {
+  const [state, setState] = useState<PushState | "busy">("busy");
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    pushState().then(setState).catch(() => setState("unsupported"));
+  }, []);
+  const label =
+    state === "on" ? "알림 끄기" : state === "denied" ? "알림 차단됨" : state === "unsupported" ? "알림 미지원" : "알림 켜기";
+  return (
+    <button
+      className="hk-nav__item"
+      type="button"
+      title={error ?? (state === "denied" ? "브라우저 설정에서 허용" : undefined)}
+      disabled={state === "busy" || state === "unsupported"}
+      onClick={() => {
+        setError(null);
+        setState("busy");
+        (state === "on" ? disablePush() : enablePush())
+          .then(setState)
+          .catch((e) => {
+            setError((e as Error).message);
+            setState("off");
+          });
+      }}
+    >
+      <Icon name="bell" />
+      <span className="hk-nav__text">{label}</span>
+    </button>
   );
 }

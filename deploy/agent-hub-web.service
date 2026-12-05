@@ -1,5 +1,5 @@
 [Unit]
-Description=Agent Hub web service
+Description=Paseo Agent Hub
 After=network-online.target
 Wants=network-online.target
 

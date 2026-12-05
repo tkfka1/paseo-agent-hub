@@ -50,6 +50,12 @@ export const api = {
   addHost: (input: { label?: string; connection?: string; password?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),
   updateHost: (id: string, patch: { label?: string; connection?: string; password?: string; enabled?: boolean }) =>
     request<Host>("PATCH", `/api/hosts/${encodeURIComponent(id)}`, patch),
+  pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
+  pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
+  pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>
+    request<void>("POST", "/api/push/subscribe", { subscription, label }),
+  pushUnsubscribe: (endpoint: string) => request<void>("POST", "/api/push/unsubscribe", { endpoint }),
+  pushTest: () => request<{ delivered: number }>("POST", "/api/push/test"),
   addGroup: (name: string, color?: string) => request<BoardGroup>("POST", "/api/boards/groups", { name, color }),
   updateGroup: (id: string, patch: { name?: string; color?: string }) =>
     request<Boards>("PATCH", `/api/boards/groups/${encodeURIComponent(id)}`, patch),
@@ -71,6 +77,8 @@ export const api = {
     body: { requestId: string; behavior: "allow" | "deny"; selectedActionId?: string; message?: string },
   ) => request<void>("POST", `${agentPath(hostId, agentId)}/permission`, body),
   renameAgent: (hostId: string, agentId: string, name: string) => request<void>("POST", `${agentPath(hostId, agentId)}/rename`, { name }),
+  setMode: (hostId: string, agentId: string, modeId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/mode`, { modeId }),
+  stop: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/stop`),
   archive: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/archive`),
   providers: (hostId: string) => request<ProviderInfo[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/providers`),
   createAgent: (

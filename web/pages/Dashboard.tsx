@@ -84,7 +84,7 @@ export function Dashboard({ view }: { view: View }) {
     return (
       <div className="empty-state">
         <h2>연결된 Paseo가 없습니다</h2>
-        <p>Paseo 서버를 추가하면 그 서버의 에이전트가 여기에 모입니다.</p>
+        <p>Paseo 서버를 추가하세요.</p>
         <a className="button primary" href={href({ page: "hosts" })}>
           호스트 추가
         </a>
@@ -210,8 +210,7 @@ function GroupsView({
     <>
       {boards.groups.length === 0 ? (
         <div className="hint-card">
-          <strong>그룹을 만들어 에이전트를 묶어 보세요.</strong>
-          <span className="muted">카드를 그룹으로 끌어다 놓거나, 카드 위에 마우스를 올려 "그룹 ▾"에서 고르면 됩니다.</span>
+          <strong>그룹 없음</strong>
         </div>
       ) : null}
 
@@ -228,9 +227,9 @@ function GroupsView({
           <strong>미분류</strong>
           <span className="muted">{unmapped.length}</span>
           <span className="spacer" />
-          {TOUCH ? null : <span className="muted small">그룹에서 빼려면 여기로 끌어다 놓으세요</span>}
+          {TOUCH ? null : <span className="muted small">여기로 끌면 그룹에서 빠짐</span>}
         </div>
-        {unmapped.length ? <div className="card-grid">{renderCards(unmapped)}</div> : <p className="muted small">모든 에이전트가 그룹에 들어가 있습니다.</p>}
+        {unmapped.length ? <div className="card-grid">{renderCards(unmapped)}</div> : <p className="muted small">없음</p>}
       </DropZone>
     </>
   );
@@ -354,7 +353,7 @@ function NewGroupCard() {
         setName("");
       }}
     >
-      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="새 그룹 이름 (예: 운영, 사이드 프로젝트)" />
+      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="새 그룹" />
       <button className="button" disabled={!name.trim()}>
         + 그룹 추가
       </button>
@@ -440,7 +439,7 @@ function WorkspacesView({
         <input type="checkbox" checked={showEmpty.on} onChange={(e) => setShowEmpty({ on: e.target.checked })} />
         에이전트 없는 워크스페이스도 보기
       </label>
-      {sections.length === 0 ? <p className="muted center">조건에 맞는 에이전트가 없습니다.</p> : null}
+      {sections.length === 0 ? <p className="muted center">없음</p> : null}
       {sections.map(({ host, projects }) => (
         <div key={host.id} className="host-section">
           {hosts.length > 1 ? (
@@ -531,7 +530,7 @@ function Archived({ hosts, filterHost, search, now }: { hosts: Host[]; filterHos
           {e}
         </p>
       ))}
-      {!state?.loading && list.length === 0 ? <p className="muted">보관된 에이전트가 없습니다.</p> : null}
+      {!state?.loading && list.length === 0 ? <p className="muted">없음</p> : null}
       <div className="card-grid">
         {list.map((agent) => (
           <a key={agentKey(agent)} className="agent-card archived" href={href({ page: "agent", hostId: agent.hostId, agentId: agent.id })}>

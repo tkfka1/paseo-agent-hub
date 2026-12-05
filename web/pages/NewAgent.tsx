@@ -79,7 +79,7 @@ export function NewAgent() {
           <h1>새 에이전트</h1>
         </div>
       </div>
-      {online.length === 0 ? <p className="muted">연결된 호스트가 없습니다.</p> : null}
+      {online.length === 0 ? <p className="muted">호스트 없음</p> : null}
       <form
         className="panel"
         onSubmit={(e) => {

@@ -124,7 +124,7 @@ export function TerminalPanel({ hostId, workspaceId }: { hostId: string; workspa
           </form>
         </>
       ) : (
-        <p className="muted small">터미널이 없습니다. 새 터미널을 여세요.</p>
+        <p className="muted small">터미널 없음</p>
       )}
     </div>
   );

@@ -24,7 +24,6 @@ export function Hosts() {
       <div className="page-header">
         <div>
           <h1>호스트</h1>
-          <p className="muted">에이전트를 모아 볼 Paseo 서버입니다. 비밀번호는 허브 서버에만 저장되고 화면에는 다시 표시되지 않습니다.</p>
         </div>
         {adding === null ? (
           <button className="button primary" onClick={() => setAdding("menu")}>
@@ -59,7 +58,7 @@ export function Hosts() {
       {adding === "link" ? <LinkForm onDone={close} onBack={() => setAdding("menu")} /> : null}
 
       <div className="host-list">
-        {hosts.length === 0 && adding === null ? <p className="muted">아직 추가한 호스트가 없습니다.</p> : null}
+        {hosts.length === 0 && adding === null ? <p className="muted">호스트 없음</p> : null}
         {hosts.map((host) => (
           <HostCard key={host.id} host={host} />
         ))}
@@ -498,7 +497,7 @@ function HostCard({ host }: { host: Host }) {
           </button>
           {confirm ? (
             <>
-              <span className="error small">허브에서만 지웁니다. 그 서버의 에이전트는 계속 실행됩니다.</span>
+              <span className="error small">허브에서만 삭제</span>
               <button className="button danger" onClick={() => void run(() => api.removeHost(host.id))}>
                 삭제
               </button>

@@ -7,6 +7,7 @@ import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
 import { config } from "./config.js";
 import { HostManager, toAgentView } from "./hosts.js";
 import { BoardStore, COLORS } from "./boards.js";
+import { Notifier } from "./notify.js";
 import { buildDirectConnection, withPassword } from "./probe.js";
 import { openStorage } from "./storage.js";
 import { HostStore } from "./store.js";
@@ -24,6 +25,11 @@ const storage = await openStorage({
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
 const manager = new HostManager(new HostStore(storage));
 const boards = new BoardStore(storage);
+const notifier = new Notifier(
+  storage,
+  (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
+  (msg, extra) => app.log.warn(extra ?? {}, msg),
+);
 /** Boards changes go to every browser through the same event bus as host updates. */
 const publishBoards = () => manager.emit("boards", boards.get());
 
@@ -35,7 +41,7 @@ const { auth, generated, file: tokenFile } = await TokenAuth.create({
 });
 if (generated) {
   // Printed once, on the start that created it. Afterwards read it from the file.
-  console.log(`\n  Agent Hub access token (saved to ${tokenFile}):\n\n    ${generated}\n`);
+  console.log(`\n  Paseo Agent Hub access token (saved to ${tokenFile}):\n\n    ${generated}\n`);
 } else if (tokenFile) {
   app.log.info({ tokenFile }, "access token loaded from file");
 }
@@ -130,6 +136,26 @@ app.delete("/api/hosts/:hostId", async (request) => {
   return { ok: true };
 });
 
+// ---- push notifications --------------------------------------------------
+const pushSub = z.object({
+  endpoint: z.string().url().max(2048),
+  keys: z.object({ p256dh: z.string().max(256), auth: z.string().max(128) }),
+});
+app.get("/api/push/key", async () => ({ publicKey: notifier.publicKey }));
+app.post("/api/push/status", async (request) => ({ subscribed: notifier.has(z.object({ endpoint: z.string() }).parse(request.body).endpoint) }));
+app.post("/api/push/subscribe", async (request) => {
+  const body = z.object({ subscription: pushSub, label: z.string().max(80).optional() }).parse(request.body);
+  await notifier.subscribe(body.subscription, body.label);
+  return { ok: true };
+});
+app.post("/api/push/unsubscribe", async (request) => {
+  await notifier.unsubscribe(z.object({ endpoint: z.string() }).parse(request.body).endpoint);
+  return { ok: true };
+});
+app.post("/api/push/test", async () => ({
+  delivered: await notifier.send({ title: "Paseo 에이전트허브", body: "알림이 켜졌습니다.", url: "./#/", tag: "test" }),
+}));
+
 // ---- boards (user mapping) ------------------------------------------------
 app.get("/api/boards", async () => boards.get());
 const colorInput = z.enum(COLORS as [string, ...string[]]);
@@ -184,6 +210,17 @@ app.get("/api/hosts/:hostId/archived", async (request) => {
 });
 
 // ---- agents ----------------------------------------------------------------
+app.post("/api/hosts/:hostId/agents/:agentId/mode", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const { modeId } = z.object({ modeId: z.string().min(1).max(100) }).parse(request.body);
+  await manager.controlAgent(hostId, agentId, { mode: modeId });
+  return { ok: true };
+});
+app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  await manager.controlAgent(hostId, agentId, { stop: true });
+  return { ok: true };
+});
 app.post("/api/hosts/:hostId/agents/:agentId/rename", async (request) => {
   const { hostId, agentId } = request.params as Any;
   const body = z.object({ name: z.string().trim().min(1, "이름을 입력해 주세요.").max(200) }).parse(request.body);
@@ -374,6 +411,7 @@ if (existsSync(config.webDir)) {
 
 await boards.load();
 await manager.start();
+await notifier.start(manager);
 await app.listen({ host: config.host, port: config.port });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

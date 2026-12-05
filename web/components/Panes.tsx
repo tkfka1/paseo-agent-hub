@@ -155,7 +155,7 @@ export function Panes({
           {listHidden ? "목록 보기" : "목록 접기"}
         </button>
         <span className="muted small">
-          {dragging ? (listHidden ? "놓을 자리에 끌어다 놓으세요" : "목록에 놓으면 닫힙니다") : `창 ${open.length}개 · 클릭은 바꾸기, 끌어다 놓기는 추가`}
+          {dragging ? (listHidden ? "" : "목록에 놓으면 닫힘") : ""}
         </span>
         <span className="spacer" />
         {open.length > 1 ? (

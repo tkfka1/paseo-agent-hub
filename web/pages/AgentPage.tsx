@@ -4,7 +4,7 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, type Cursor, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
+import { BUCKET_LABEL, bucketOf, formatAgo, type Agent, type Cursor, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
 import { Markdown } from "../components/Markdown";
 import { TerminalPanel } from "../components/TerminalPanel";
 
@@ -162,6 +162,16 @@ export function AgentPage({
         {variant === "pane" ? (
           <div className="pane-actions">
             {paneControls}
+            {agent ? (
+              <AgentMenu
+                hostId={hostId}
+                agentId={agentId}
+                agent={agent}
+                terminal={showTerminal}
+                onTerminal={agent.workspaceId ? () => setShowTerminal(!showTerminal) : null}
+                onArchived={() => (location.hash = closeHref ?? href({ page: "dashboard" }))}
+              />
+            ) : null}
             <a className="pane-icon" href={href({ page: "agent", hostId, agentId })} title="한 페이지에서 보기" aria-label="한 페이지에서 보기">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M14 4h6v6M20 4l-8 8M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4" />
@@ -180,6 +190,9 @@ export function AgentPage({
           </button>
         ) : null}
         {variant === "page" && agent && !agent.archivedAt ? <ArchiveButton hostId={hostId} agentId={agentId} /> : null}
+        {variant === "page" && agent ? (
+          <AgentMenu hostId={hostId} agentId={agentId} agent={agent} terminal={showTerminal} onTerminal={null} onArchived={() => navigate({ page: "dashboard" })} />
+        ) : null}
       </header>
 
       <div className={`agent-body ${showTerminal ? "split" : ""}`}>
@@ -219,7 +232,7 @@ export function AgentPage({
         <PermissionPrompt key={request.id} hostId={hostId} agentId={agentId} request={request} />
       ))}
       {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} /> : null}
-      {agent?.archivedAt ? <div className="composer muted">보관된 에이전트입니다. 메시지를 보낼 수 없습니다.</div> : null}
+      {agent?.archivedAt ? <div className="composer muted">보관됨</div> : null}
     </div>
   );
 }
@@ -414,7 +427,7 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
     <div className="composer">
       <textarea
         value={text}
-        placeholder={running ? "작업 중입니다. 보내면 다음 차례에 전달됩니다." : (matchMedia("(pointer: coarse)").matches ? "메시지 입력" : "메시지 입력 (Enter 전송, Shift+Enter 줄바꿈)")}
+        placeholder={running ? "작업 중 · 다음 차례에 전달" : "메시지"}
         onChange={(e) => {
           setText(e.target.value);
           sessionStorage.setItem(draftKey, e.target.value);
@@ -540,6 +553,127 @@ function WorkGroup({ rows, live }: { rows: Row[]; live: boolean }) {
           {rows.map((row) => (
             <TimelineRow key={row.key} item={row.item} />
           ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** "⋯" menu: mode, stop the running turn, terminal, archive. */
+function AgentMenu({
+  hostId,
+  agentId,
+  agent,
+  terminal,
+  onTerminal,
+  onArchived,
+}: {
+  hostId: string;
+  agentId: string;
+  agent: Agent;
+  terminal: boolean;
+  onTerminal: (() => void) | null;
+  onArchived: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const run = async (fn: () => Promise<unknown>, closeAfter = true) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      if (closeAfter) setOpen(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const modes = (agent.availableModes ?? []).filter((m) => m && m.id);
+  const running = agent.status === "running" || agent.status === "initializing";
+  return (
+    <div className="agent-menu" ref={ref}>
+      <button type="button" className="pane-icon" aria-label="더 보기" title="더 보기" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+          <circle cx="5" cy="12" r="1.8" />
+          <circle cx="12" cy="12" r="1.8" />
+          <circle cx="19" cy="12" r="1.8" />
+        </svg>
+      </button>
+      {open ? (
+        <div className="agent-menu-list" role="menu">
+          {modes.length ? (
+            <>
+              <div className="agent-menu-label">모드</div>
+              {modes.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={agent.currentModeId === m.id}
+                  className={agent.currentModeId === m.id ? "active" : ""}
+                  disabled={busy}
+                  onClick={() => void run(() => api.setMode(hostId, agentId, m.id))}
+                >
+                  <span className="check">{agent.currentModeId === m.id ? "✓" : ""}</span>
+                  {m.label ?? m.name ?? m.id}
+                </button>
+              ))}
+              <div className="agent-menu-sep" />
+            </>
+          ) : null}
+          {running ? (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void run(() => api.stop(hostId, agentId))}>
+              <span className="check" />
+              작업 멈추기
+            </button>
+          ) : null}
+          {onTerminal ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onTerminal();
+                setOpen(false);
+              }}
+            >
+              <span className="check" />
+              {terminal ? "터미널 닫기" : "터미널 열기"}
+            </button>
+          ) : null}
+          {!agent.archivedAt ? (
+            confirm ? (
+              <div className="agent-menu-confirm">
+                <span>보관할까요?</span>
+                <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api.archive(hostId, agentId).then(onArchived))}>
+                  보관
+                </button>
+                <button type="button" onClick={() => setConfirm(false)}>
+                  취소
+                </button>
+              </div>
+            ) : (
+              <button type="button" role="menuitem" className="danger" onClick={() => setConfirm(true)}>
+                <span className="check" />
+                보관하기
+              </button>
+            )
+          ) : null}
+          {error ? <div className="error small agent-menu-error">{error}</div> : null}
         </div>
       ) : null}
     </div>

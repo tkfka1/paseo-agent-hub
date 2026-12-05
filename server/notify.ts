@@ -1,0 +1,114 @@
+import * as webpush from "web-push";
+import type { AgentView, HostManager } from "./hosts.js";
+import type { Storage } from "./storage.js";
+
+type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };
+type Vapid = { publicKey: string; privateKey: string };
+
+/** Why an agent needs a person right now, or null. */
+function attentionOf(agent: AgentView): string | null {
+  if ((agent.pendingPermissions as unknown[]).length > 0) return "권한 요청";
+  if (agent.status === "error") return "오류";
+  if (agent.requiresAttention) return agent.attentionReason === "finished" ? "작업 완료" : "확인 필요";
+  return null;
+}
+
+/**
+ * Web Push for "needs attention" transitions. VAPID keys and subscriptions live in the hub's storage.
+ * The first state seen for an agent is the baseline, so a restart does not replay old alerts.
+ */
+export class Notifier {
+  private subs: Subscription[] = [];
+  private vapid!: Vapid;
+  private readonly last = new Map<string, string | null>();
+  private readonly timers = new Map<string, NodeJS.Timeout>();
+
+  constructor(
+    private readonly storage: Storage,
+    private readonly hostLabel: (hostId: string) => string,
+    private readonly log: (msg: string, extra?: object) => void,
+  ) {}
+
+  async start(manager: HostManager): Promise<void> {
+    let vapid = await this.storage.get<Vapid>("vapid");
+    if (!vapid) {
+      vapid = webpush.generateVAPIDKeys();
+      await this.storage.set("vapid", vapid);
+    }
+    this.vapid = vapid;
+    webpush.setVapidDetails("mailto:noreply@paseo-agent-hub.invalid", vapid.publicKey, vapid.privateKey);
+    this.subs = (await this.storage.get<Subscription[]>("push")) ?? [];
+    for (const agent of manager.agents()) this.last.set(`${agent.hostId}:${agent.id}`, attentionOf(agent));
+    manager.on("agent", (agent: AgentView) => this.observe(agent));
+    manager.on("agents", ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.observe(a)));
+  }
+
+  get publicKey(): string {
+    return this.vapid.publicKey;
+  }
+
+  async subscribe(sub: webpush.PushSubscription, label?: string): Promise<void> {
+    this.subs = this.subs.filter((s) => s.endpoint !== sub.endpoint);
+    this.subs.push({ ...sub, createdAt: new Date().toISOString(), ...(label ? { label: label.slice(0, 80) } : {}) });
+    await this.storage.set("push", this.subs);
+  }
+
+  async unsubscribe(endpoint: string): Promise<void> {
+    this.subs = this.subs.filter((s) => s.endpoint !== endpoint);
+    await this.storage.set("push", this.subs);
+  }
+
+  has(endpoint: string): boolean {
+    return this.subs.some((s) => s.endpoint === endpoint);
+  }
+
+  private observe(agent: AgentView): void {
+    const key = `${agent.hostId}:${agent.id}`;
+    const now = attentionOf(agent);
+    if (!this.last.has(key)) {
+      this.last.set(key, now);
+      return;
+    }
+    const before = this.last.get(key);
+    this.last.set(key, now);
+    if (!now || now === before || agent.archivedAt) return;
+    // Agents flicker through states; wait briefly and send only if it still needs attention.
+    clearTimeout(this.timers.get(key));
+    this.timers.set(
+      key,
+      setTimeout(() => {
+        this.timers.delete(key);
+        if (this.last.get(key) !== now) return;
+        void this.send({
+          title: `${now} · ${agent.title || "(제목 없음)"}`,
+          body: [this.hostLabel(agent.hostId), agent.preview?.text].filter(Boolean).join(" · ").slice(0, 180),
+          url: `./#/?open=${encodeURIComponent(agent.hostId)}/${encodeURIComponent(agent.id)}`,
+          tag: key,
+        });
+      }, 3000),
+    );
+  }
+
+  async send(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
+    const data = JSON.stringify(payload);
+    let delivered = 0;
+    const gone: string[] = [];
+    await Promise.all(
+      this.subs.map(async (sub) => {
+        try {
+          await webpush.sendNotification(sub, data, { TTL: 3600, urgency: "high" });
+          delivered += 1;
+        } catch (error) {
+          const status = (error as { statusCode?: number }).statusCode;
+          if (status === 404 || status === 410) gone.push(sub.endpoint);
+          else this.log("push failed", { status, error: (error as Error).message });
+        }
+      }),
+    );
+    if (gone.length) {
+      this.subs = this.subs.filter((s) => !gone.includes(s.endpoint));
+      await this.storage.set("push", this.subs);
+    }
+    return delivered;
+  }
+}
