@@ -16,6 +16,8 @@ export interface BoardGroup {
 export interface Boards {
   groups: BoardGroup[];
   assign: Record<string, string>;
+  /** `${hostId}:${agentId}` → free-text memo */
+  notes: Record<string, string>;
 }
 
 export type MapTarget = { kind: "agent" | "workspace"; hostId: string; id: string };
@@ -27,17 +29,17 @@ export function targetKey(target: MapTarget): string {
 }
 
 export class BoardStore {
-  private boards: Boards = { groups: [], assign: {} };
+  private boards: Boards = { groups: [], assign: {}, notes: {} };
   constructor(private readonly storage: Storage) {}
 
   async load(): Promise<Boards> {
     const parsed = (await this.storage.get<Partial<Boards>>("boards")) ?? {};
-    this.boards = { groups: parsed.groups ?? [], assign: parsed.assign ?? {} };
+    this.boards = { groups: parsed.groups ?? [], assign: parsed.assign ?? {}, notes: parsed.notes ?? {} };
     return this.get();
   }
 
   get(): Boards {
-    return { groups: this.boards.groups.map((g) => ({ ...g })), assign: { ...this.boards.assign } };
+    return { groups: this.boards.groups.map((g) => ({ ...g })), assign: { ...this.boards.assign }, notes: { ...this.boards.notes } };
   }
 
   private find(id: string): BoardGroup {
@@ -89,9 +91,18 @@ export class BoardStore {
     await this.save();
   }
 
+  async setNote(hostId: string, agentId: string, text: string): Promise<void> {
+    const key = `${hostId}:${agentId}`;
+    const clean = text.replace(/\r\n/g, "\n").trim();
+    if (clean) this.boards.notes[key] = clean;
+    else delete this.boards.notes[key];
+    await this.save();
+  }
+
   /** Drops mappings for a removed host. */
   async forgetHost(hostId: string): Promise<void> {
     for (const key of Object.keys(this.boards.assign)) if (key.startsWith(`${hostId}:`)) delete this.boards.assign[key];
+    for (const key of Object.keys(this.boards.notes)) if (key.startsWith(`${hostId}:`)) delete this.boards.notes[key];
     await this.save();
   }
 

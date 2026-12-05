@@ -69,7 +69,7 @@ function Overlay({ onClose, children, label }: { onClose: () => void; children: 
 }
 
 function Palette({ onClose }: { onClose: () => void }) {
-  const { agents, hosts } = useLive();
+  const { agents, hosts, boards } = useLive();
   const [q, setQ] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -78,10 +78,10 @@ function Palette({ onClose }: { onClose: () => void }) {
     const needle = q.trim().toLowerCase();
     return agents
       .filter((a) => !a.parentAgentId)
-      .filter((a) => !needle || [a.title, a.provider, a.model, a.cwd, hostLabel.get(a.hostId)].some((v) => v?.toLowerCase().includes(needle)))
+      .filter((a) => !needle || [a.title, a.provider, a.model, a.cwd, hostLabel.get(a.hostId), boards.notes?.[`${a.hostId}:${a.id}`]].some((v) => v?.toLowerCase().includes(needle)))
       .sort((a, b) => BUCKETS.indexOf(bucketOf(a)) - BUCKETS.indexOf(bucketOf(b)) || lastActivity(b).localeCompare(lastActivity(a)))
       .slice(0, 40);
-  }, [agents, q, hostLabel]);
+  }, [agents, q, hostLabel, boards]);
   useEffect(() => setIndex(0), [q]);
   useEffect(() => {
     list.current?.querySelector(".active")?.scrollIntoView({ block: "nearest" });

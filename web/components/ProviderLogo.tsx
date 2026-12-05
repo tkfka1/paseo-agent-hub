@@ -15,7 +15,7 @@ const LETTERS: Record<string, string> = {
  * Provider mark in a small neutral chip. All providers share one shape and one ink color,
  * so the list reads calmly; the provider name is the tooltip and accessible label.
  */
-export function ProviderLogo({ provider, size = 16 }: { provider: string; size?: number }) {
+export function ProviderLogo({ provider, size = 18 }: { provider: string; size?: number }) {
   const icon = PROVIDER_ICONS[provider];
   const text = LETTERS[provider] ?? provider.slice(0, 1).toUpperCase();
   return (
@@ -25,7 +25,7 @@ export function ProviderLogo({ provider, size = 16 }: { provider: string; size?:
           <path d={icon.path} fill="currentColor" />
         </svg>
       ) : (
-        <span className="plogo-text" style={{ fontSize: size * (text.length > 1 ? 0.46 : 0.58) }}>
+        <span className="plogo-text" style={{ fontSize: Math.max(9, size * (text.length > 1 ? 0.5 : 0.6)) }}>
           {text}
         </span>
       )}

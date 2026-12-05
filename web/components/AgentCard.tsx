@@ -154,6 +154,11 @@ export function AgentCard({
         {agent.model ?? agent.provider}
         {context ? ` · ${context}` : ""}
       </div>
+      {boards.notes?.[`${agent.hostId}:${agent.id}`] ? (
+        <p className="agent-card-note" title={boards.notes[`${agent.hostId}:${agent.id}`]}>
+          {boards.notes[`${agent.hostId}:${agent.id}`]}
+        </p>
+      ) : null}
       {agent.preview ? (
         <p className={`agent-card-preview ${agent.preview.role}`}>
           {agent.preview.role === "user" ? <span className="who">나</span> : null}

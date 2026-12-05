@@ -4,7 +4,7 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, type Agent, type Cursor, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
+import { BUCKET_LABEL, bucketOf, formatAgo, noteOf, type Agent, type Cursor, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
 import { Markdown } from "../components/Markdown";
 import { TerminalPanel } from "../components/TerminalPanel";
 
@@ -52,7 +52,8 @@ export function AgentPage({
   /** Extra controls for the pane header (move handle, reorder buttons). */
   paneControls?: ReactNode;
 }) {
-  const { agents, hosts, workspaces } = useLive();
+  const { agents, hosts, workspaces, boards } = useLive();
+  const [noteEditing, setNoteEditing] = useState(false);
   const now = useNow();
   const live = agents.find((a) => a.hostId === hostId && a.id === agentId);
   const [fetched, setFetched] = useState<typeof live | null>(null);
@@ -151,7 +152,7 @@ export function AgentPage({
             {agent ? (
               <>
                 {" · "}
-                <ProviderLogo provider={agent.provider} size={13} /> {agent.model ?? agent.provider}
+                {agent.model ?? agent.provider}
               </>
             ) : null}
             {host ? ` · ${host.label}` : ""}
@@ -168,6 +169,7 @@ export function AgentPage({
                 agentId={agentId}
                 agent={agent}
                 terminal={showTerminal}
+                onNote={() => setNoteEditing(true)}
                 onTerminal={agent.workspaceId ? () => setShowTerminal(!showTerminal) : null}
                 onArchived={() => (location.hash = closeHref ?? href({ page: "dashboard" }))}
               />
@@ -191,9 +193,17 @@ export function AgentPage({
         ) : null}
         {variant === "page" && agent && !agent.archivedAt ? <ArchiveButton hostId={hostId} agentId={agentId} /> : null}
         {variant === "page" && agent ? (
-          <AgentMenu hostId={hostId} agentId={agentId} agent={agent} terminal={showTerminal} onTerminal={null} onArchived={() => navigate({ page: "dashboard" })} />
+          <AgentMenu hostId={hostId} agentId={agentId} agent={agent} terminal={showTerminal} onNote={() => setNoteEditing(true)} onTerminal={null} onArchived={() => navigate({ page: "dashboard" })} />
         ) : null}
       </header>
+
+      <NoteBar
+        hostId={hostId}
+        agentId={agentId}
+        note={noteOf(boards, hostId, agentId)}
+        editing={noteEditing}
+        setEditing={setNoteEditing}
+      />
 
       <div className={`agent-body ${showTerminal ? "split" : ""}`}>
         <div
@@ -565,6 +575,7 @@ function AgentMenu({
   agentId,
   agent,
   terminal,
+  onNote,
   onTerminal,
   onArchived,
 }: {
@@ -572,6 +583,7 @@ function AgentMenu({
   agentId: string;
   agent: Agent;
   terminal: boolean;
+  onNote: () => void;
   onTerminal: (() => void) | null;
   onArchived: () => void;
 }) {
@@ -636,6 +648,17 @@ function AgentMenu({
               <div className="agent-menu-sep" />
             </>
           ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onNote();
+              setOpen(false);
+            }}
+          >
+            <span className="check" />
+            메모
+          </button>
           {running ? (
             <button type="button" role="menuitem" disabled={busy} onClick={() => void run(() => api.stop(hostId, agentId))}>
               <span className="check" />
@@ -676,6 +699,63 @@ function AgentMenu({
           {error ? <div className="error small agent-menu-error">{error}</div> : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** Memo shown under the header. Click to edit; blur or Ctrl/⌘+Enter saves, Esc cancels. */
+function NoteBar({
+  hostId,
+  agentId,
+  note,
+  editing,
+  setEditing,
+}: {
+  hostId: string;
+  agentId: string;
+  note: string;
+  editing: boolean;
+  setEditing: (v: boolean) => void;
+}) {
+  const [draft, setDraft] = useState(note);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (editing) setDraft(note);
+  }, [editing, note]);
+  if (!editing && !note) return null;
+  const save = () => {
+    setEditing(false);
+    if (draft.trim() === note) return;
+    api.setNote(hostId, agentId, draft).catch((e) => setError((e as Error).message));
+  };
+  if (!editing)
+    return (
+      <div className="note-bar" role="button" tabIndex={0} title="메모 수정" onClick={() => setEditing(true)} onKeyDown={(e) => e.key === "Enter" && setEditing(true)}>
+        <span className="note-text">{note}</span>
+        {error ? <span className="error small">{error}</span> : null}
+      </div>
+    );
+  return (
+    <div className="note-bar editing">
+      <textarea
+        autoFocus
+        value={draft}
+        maxLength={4000}
+        rows={Math.min(6, Math.max(2, draft.split("\n").length))}
+        placeholder="메모"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setEditing(false);
+          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            save();
+          }
+        }}
+      />
     </div>
   );
 }

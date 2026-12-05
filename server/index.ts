@@ -182,6 +182,13 @@ app.post("/api/boards/order", async (request) => {
   publishBoards();
   return boards.get();
 });
+app.put("/api/hosts/:hostId/agents/:agentId/note", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const { text } = z.object({ text: z.string().max(4000) }).parse(request.body);
+  await boards.setNote(hostId, agentId, text);
+  publishBoards();
+  return { ok: true };
+});
 app.post("/api/boards/assign", async (request) => {
   const body = z
     .object({

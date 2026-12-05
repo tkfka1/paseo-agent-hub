@@ -79,6 +79,8 @@ export interface Boards {
   groups: BoardGroup[];
   /** `${hostId}:a:${agentId}` or `${hostId}:w:${workspaceId}` → group id */
   assign: Record<string, string>;
+  /** `${hostId}:${agentId}` → memo */
+  notes?: Record<string, string>;
 }
 
 export const GROUP_COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "gray"];
@@ -175,3 +177,5 @@ export function formatAgo(iso: string | null | undefined, now = Date.now()): str
   if (days < 30) return `${days}일 전`;
   return new Date(time).toISOString().slice(0, 10);
 }
+
+export const noteOf = (boards: Boards, hostId: string, agentId: string): string => boards.notes?.[`${hostId}:${agentId}`] ?? "";

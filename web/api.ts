@@ -79,6 +79,7 @@ export const api = {
   renameAgent: (hostId: string, agentId: string, name: string) => request<void>("POST", `${agentPath(hostId, agentId)}/rename`, { name }),
   setMode: (hostId: string, agentId: string, modeId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/mode`, { modeId }),
   stop: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/stop`),
+  setNote: (hostId: string, agentId: string, text: string) => request<void>("PUT", `${agentPath(hostId, agentId)}/note`, { text }),
   archive: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/archive`),
   providers: (hostId: string) => request<ProviderInfo[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/providers`),
   createAgent: (

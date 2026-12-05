@@ -33,10 +33,13 @@ interface Filters {
 
 const DEFAULT_FILTERS: Filters = { status: "all", host: null, provider: null };
 
+let notesForSearch: Record<string, string> = {};
 function matches(agent: Agent, search: string): boolean {
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
-  return [agent.title, agent.provider, agent.model, agent.cwd].some((v) => v?.toLowerCase().includes(needle));
+  return [agent.title, agent.provider, agent.model, agent.cwd, notesForSearch[`${agent.hostId}:${agent.id}`]].some((v) =>
+    v?.toLowerCase().includes(needle),
+  );
 }
 
 function byPriority(a: AgentNode, b: AgentNode): number {
@@ -62,6 +65,7 @@ function readDrop(e: React.DragEvent): { hostId: string; id: string } | null {
 
 export function Dashboard({ view }: { view: View }) {
   const { hosts, agents, workspaces, boards, connected } = useLive();
+  notesForSearch = boards.notes ?? {};
   const now = useNow();
   const [filters, setFilters] = useStored("dashboard2", DEFAULT_FILTERS);
   const [search, setSearch] = useState("");
