@@ -207,31 +207,24 @@ function GroupsView({
     });
 
   return (
-    <>
-      {boards.groups.length === 0 ? (
-        <div className="hint-card">
-          <strong>그룹 없음</strong>
-        </div>
-      ) : null}
-
+    <div className="board-flow">
       {boards.groups.map((group, index) => (
         <GroupBoard key={group.id} group={group} index={index} groups={boards.groups} count={(buckets.get(group.id) ?? []).length}>
           {renderCards(buckets.get(group.id) ?? [])}
         </GroupBoard>
       ))}
 
-      <NewGroupCard />
-
       <DropZone groupId={null} className="board unmapped">
         <div className="board-head">
           <strong>미분류</strong>
           <span className="muted">{unmapped.length}</span>
           <span className="spacer" />
-          {TOUCH ? null : <span className="muted small">여기로 끌면 그룹에서 빠짐</span>}
         </div>
-        {unmapped.length ? <div className="card-grid">{renderCards(unmapped)}</div> : <p className="muted small">없음</p>}
+        {unmapped.length ? <div className="card-grid">{renderCards(unmapped)}</div> : null}
       </DropZone>
-    </>
+
+      <NewGroupCard />
+    </div>
   );
 }
 
@@ -336,26 +329,41 @@ function GroupBoard({
           )}
         </div>
       </div>
-      {children.length ? <div className="card-grid">{children}</div> : <p className="muted small drop-hint">{TOUCH ? "카드의 \"그룹 ▾\"에서 이 그룹을 고르세요." : "카드를 여기로 끌어다 놓으세요."}</p>}
+      {children.length ? <div className="card-grid">{children}</div> : null}
     </DropZone>
   );
 }
 
 function NewGroupCard() {
   const [name, setName] = useState("");
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <button type="button" className="new-group-btn" onClick={() => setOpen(true)}>
+        + 그룹
+      </button>
+    );
   return (
     <form
       className="new-group"
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && !name.trim() && setOpen(false)}
       onSubmit={(e) => {
         e.preventDefault();
         if (!name.trim()) return;
         void api.addGroup(name.trim());
         setName("");
+        setOpen(false);
       }}
     >
-      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="새 그룹" />
+      <input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && (setName(""), setOpen(false))}
+        placeholder="그룹 이름"
+      />
       <button className="button" disabled={!name.trim()}>
-        + 그룹 추가
+        추가
       </button>
     </form>
   );

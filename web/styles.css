@@ -668,3 +668,18 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 6
 @media (pointer: coarse) { .kbd-hint { display: none; } }
 .app-shell .hk-sidebar__brand { font-size: 13px; letter-spacing: -0.02em; white-space: nowrap; }
 .app-shell .hk-sidebar__brand span, .app-shell .hk-sidebar__brand { overflow: visible; text-overflow: clip; }
+/* groups flow side by side instead of one per row */
+.board-flow { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.board-flow > .board { flex: 1 1 280px; min-width: 0; }
+.board-flow > .board .card-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.board-flow > .board:not(:has(.card-grid)) { flex: 0 1 auto; }
+.new-group-btn { all: unset; box-sizing: border-box; align-self: stretch; display: grid; place-items: center; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px dashed var(--border); color: var(--muted); font-size: 13px; cursor: pointer; }
+.new-group-btn:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 30%, var(--border)); }
+.board-flow > .new-group { flex: 0 1 260px; align-self: flex-start; }
+.board-flow > .new-group input { min-width: 0; }
+.board-flow { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); align-items: start; }
+.board-flow > .board, .board-flow > .board:not(:has(.card-grid)) { flex: none; }
+.board-flow > .board .card-grid { grid-template-columns: 1fr; }
+.board-flow > .new-group-btn { align-self: start; justify-self: start; min-height: 0; padding: 9px 14px; }
+.board-flow > .new-group { align-self: start; }
+@container hk-main (max-width: 640px) { .board-flow { grid-template-columns: 1fr; } }
