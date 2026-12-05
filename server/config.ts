@@ -37,6 +37,9 @@ export const config = {
     : null,
   /** Encrypts stored data (daemon passwords) at rest. Strongly recommended with a database. */
   encryptionKey: process.env.HUB_ENCRYPTION_KEY?.trim() || null,
+  /** Optional directory for daily JSON snapshots of hosts, groups and memos. */
+  backupDir: process.env.HUB_BACKUP_DIR?.trim() || null,
+  backupKeep: Math.max(1, Number(process.env.HUB_BACKUP_KEEP ?? 14) || 14),
   /** Login session lifetime in days. */
   sessionDays: Number(process.env.HUB_SESSION_DAYS ?? 30),
   /** Reverse proxies to trust for the client address and protocol. Off by default. */

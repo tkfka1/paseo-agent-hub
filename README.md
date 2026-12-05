@@ -11,11 +11,27 @@ The UI is in Korean.
 - **Card dashboard** with two views:
   - **My groups**: create your own groups and map agents into them by drag and drop or a picker. Mapping a whole workspace sends every agent in it, including future ones, to that group.
   - **Workspaces**: project → workspace (worktrees nested) → agent → sub-agent.
-- **Agent page**: live timeline with tool calls, permission prompts (allow/deny), message composer, archive.
+- **Side-by-side panes**: click a card to open it on the right, drag cards in to tile up to six agents. Each pane has a live timeline with grouped tool calls, permission prompts (allow/deny), and a composer that accepts pasted or dropped images.
+- **Pane toolbar**: memo, terminal, and a ⋯ menu for mode, stop, and archive. Double-click a title to rename the agent.
+- **Memos**: attach a note to any agent. It shows on the card and in the pane, and search matches it.
+- **Search**: `Ctrl K` / `⌘K` finds agents by title, path, memo, or recent conversation text.
+- **Multi-select**: 선택 (Select) in the list toolbar, or Ctrl/⌘-click cards, then move them to a group or archive them together.
+- **Push notifications**: turn them on from the sidebar to get an alert when an agent asks for permission, needs attention, finishes, or fails. On iPhone this works after adding the hub to the home screen.
+- **Backup**: download or restore hosts, groups, memos, and notification subscriptions from the Hosts page.
 - **New agent**: choose host, workspace or folder, provider, model, mode, and thinking level.
 - **Terminal panel** for an agent's workspace (line input with periodic capture; full-screen TUIs are not supported).
 - **Hosts**: add Paseo daemons the same way the Paseo app does (direct host/port with a password prompt, or a pairing link). Disable, rename, or remove them later.
-- Phone-friendly layout; can be added to the home screen.
+- Light and dark themes; phone-friendly layout; can be added to the home screen.
+
+### Keyboard
+
+| Key | Action |
+|---|---|
+| `Ctrl K` / `⌘K` | Find and open an agent (`Shift+Enter` adds a pane) |
+| `Esc` | Close the last pane, or leave select mode |
+| `Alt 1`–`6` | Focus that pane's message box |
+| `/` | Focus the list search |
+| `?` | Show shortcuts |
 
 ## Quick start
 
@@ -46,12 +62,16 @@ All settings are environment variables.
 | `HUB_TOKEN` | generated | Access token (at least 16 characters) |
 | `HUB_SESSION_DAYS` | `30` | Login session lifetime |
 | `HUB_TRUST_PROXY` | off | Reverse proxy to trust: address or CIDR list, hop count, or `true` |
+| `HUB_BACKUP_DIR` | unset | Write a daily JSON backup here (hosts with passwords, groups, memos). Keep the directory private. |
+| `HUB_BACKUP_KEEP` | `14` | Number of daily backups to keep |
 
 ## Security
 
 - **Access token.** The browser sends the token once and gets back an HttpOnly, SameSite=Lax session cookie that is signed and expires. The cookie is marked Secure when the request arrived over HTTPS. Changing the token logs everyone out. Scripts can send `Authorization: Bearer <token>` instead. Login attempts are limited to 10 per minute per client address.
 - **The hub can control your agents.** Anyone with the token can read timelines, send prompts, approve tool calls, and open terminals on every connected daemon. Treat the token like a root password. Serve the hub over HTTPS, and do not expose it to the internet without another layer in front, such as a VPN or an authenticating reverse proxy.
 - **Behind a reverse proxy**, set `HUB_TRUST_PROXY` to the proxy's address. Then the rate limit uses the real client address and the cookie gets the Secure flag. The proxy must allow WebSocket upgrades on `/api/ws`.
+- Push notifications use Web Push with VAPID keys the hub generates and stores. The notification text includes the agent title and the start of its last message; it passes through the browser vendor's push service, encrypted end to end.
+- Backup files contain daemon passwords in plain text. Store them like the token.
 - Saved hosts, including daemon passwords, are stored in `$HUB_DATA_DIR/hosts.json` with mode 0600, or in the database. Set `HUB_ENCRYPTION_KEY` to encrypt them at rest.
 - Daemons on other networks can be added with a Paseo pairing link; the hub then connects through the Paseo relay and needs only outbound internet access.
 
@@ -78,6 +98,7 @@ npm install
 HUB_PORT=7070 HUB_DATA_DIR=/tmp/hub-data npx tsx watch server/index.ts   # API on :7070
 npx vite                                                                 # UI on :5173, proxies /api
 npm run typecheck
+npm test
 ```
 
 ## License

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ProviderLogo } from "./ProviderLogo";
 import { workspaceMapKey } from "../boards";
+import { selection, useSelection } from "../selection";
 import { agentHref, isOpen } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
@@ -125,13 +126,21 @@ export function AgentCard({
   const subAttention = children.filter((c) => bucketOf(c) === "attention").length;
   const ref = { hostId: agent.hostId, agentId: agent.id };
   const selected = isOpen(ref);
+  const sel = useSelection();
+  const key = `${agent.hostId}:${agent.id}`;
+  const picked = sel.keys.has(key);
   const go = () => (location.hash = agentHref(ref, undefined, "replace"));
   return (
     <div
-      className={`agent-card b-${bucketOf(agent)} ${compact ? "compact" : ""} ${selected ? "selected" : ""}`}
+      className={`agent-card b-${bucketOf(agent)} ${compact ? "compact" : ""} ${selected ? "selected" : ""} ${picked ? "picked" : ""}`}
       role="link"
       tabIndex={0}
-      onClick={go}
+      onClick={(e) => {
+        if (sel.active || e.metaKey || e.ctrlKey) {
+          e.preventDefault();
+          selection.toggle(key);
+        } else go();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") go();
       }}
@@ -142,11 +151,19 @@ export function AgentCard({
       }}
     >
       <div className="agent-card-top">
+        {sel.active ? <span className={`pick-box ${picked ? "on" : ""}`} aria-hidden="true" /> : null}
         <StatusPill agent={agent} />
         <span className="spacer" />
         <span className="muted small">{formatAgo(lastActivity(agent), now)}</span>
       </div>
-      <a className="agent-card-title" href={agentHref(ref, undefined, "replace")} onClick={(e) => e.stopPropagation()}>
+      <a
+        className="agent-card-title"
+        href={agentHref(ref, undefined, "replace")}
+        onClick={(e) => {
+          if (sel.active || e.metaKey || e.ctrlKey) e.preventDefault();
+          else e.stopPropagation();
+        }}
+      >
         <ProviderLogo provider={agent.provider} />
         <span>{agent.title || "(제목 없음)"}</span>
       </a>

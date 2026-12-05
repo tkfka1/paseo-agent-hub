@@ -7,6 +7,7 @@ import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
 import { config } from "./config.js";
 import { HostManager, toAgentView } from "./hosts.js";
 import { BoardStore, COLORS } from "./boards.js";
+import { exportBackup, importBackup, scheduleBackups } from "./backup.js";
 import { Notifier } from "./notify.js";
 import { buildDirectConnection, withPassword } from "./probe.js";
 import { openStorage } from "./storage.js";
@@ -136,6 +137,21 @@ app.delete("/api/hosts/:hostId", async (request) => {
   return { ok: true };
 });
 
+// ---- backup ----------------------------------------------------------------
+app.get("/api/backup", async (_request, reply) => {
+  reply.header("content-disposition", `attachment; filename="agent-hub-${new Date().toISOString().slice(0, 10)}.json"`);
+  reply.header("cache-control", "no-store");
+  return exportBackup(storage);
+});
+app.post("/api/backup/restore", { bodyLimit: 20 * 1024 * 1024 }, async (request) => {
+  const written = await importBackup(storage, request.body);
+  await boards.load();
+  await manager.reload();
+  await notifier.reload();
+  publishBoards();
+  return { ok: true, restored: written };
+});
+
 // ---- push notifications --------------------------------------------------
 const pushSub = z.object({
   endpoint: z.string().url().max(2048),
@@ -250,11 +266,35 @@ app.get("/api/hosts/:hostId/agents/:agentId/timeline", async (request) => {
   };
 });
 
-app.post("/api/hosts/:hostId/agents/:agentId/send", async (request) => {
+const imageSchema = z.object({
+  mimeType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+  data: z.string().max(14_000_000).regex(/^[A-Za-z0-9+/=]+$/),
+});
+app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 1024 }, async (request) => {
   const { hostId, agentId } = request.params as Any;
-  const { text } = z.object({ text: z.string().min(1).max(200_000) }).parse(request.body);
-  await manager.api(hostId).agents.ref(agentId).send(text);
+  const { text, images } = z
+    .object({ text: z.string().max(200_000), images: z.array(imageSchema).max(6).optional() })
+    .refine((b) => b.text.trim() || b.images?.length, "empty message")
+    .parse(request.body);
+  await manager.api(hostId).agents.ref(agentId).send(text, images?.length ? { images } : undefined);
   return { ok: true };
+});
+
+app.get("/api/hosts/:hostId/providers/:provider/modes", async (request) => {
+  const { hostId, provider } = request.params as Any;
+  const { cwd } = z.object({ cwd: z.string().max(4096).optional() }).parse(request.query);
+  return { modes: await manager.connection(hostId).providerModes(provider, cwd) };
+});
+
+app.get("/api/search", async (request) => {
+  const { q } = z.object({ q: z.string().trim().min(2).max(200) }).parse(request.query);
+  const hostIds = manager.hosts().map((h) => h.id);
+  const lists = await Promise.all(
+    hostIds.map(async (hostId) =>
+      (await manager.connection(hostId).searchAgents(q, 30).catch(() => [])).map((r) => ({ hostId, ...r })),
+    ),
+  );
+  return { results: lists.flat().slice(0, 60) };
 });
 
 app.post("/api/hosts/:hostId/agents/:agentId/permission", async (request) => {
@@ -419,6 +459,7 @@ if (existsSync(config.webDir)) {
 await boards.load();
 await manager.start();
 await notifier.start(manager);
+if (config.backupDir) scheduleBackups(storage, config.backupDir, config.backupKeep, (msg, extra) => app.log.warn(extra ?? {}, msg));
 await app.listen({ host: config.host, port: config.port });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

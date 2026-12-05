@@ -43,6 +43,10 @@ export class Notifier {
     manager.on("agents", ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.observe(a)));
   }
 
+  async reload(): Promise<void> {
+    this.subs = (await this.storage.get<Subscription[]>("push")) ?? [];
+  }
+
   get publicKey(): string {
     return this.vapid.publicKey;
   }

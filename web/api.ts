@@ -50,6 +50,7 @@ export const api = {
   addHost: (input: { label?: string; connection?: string; password?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),
   updateHost: (id: string, patch: { label?: string; connection?: string; password?: string; enabled?: boolean }) =>
     request<Host>("PATCH", `/api/hosts/${encodeURIComponent(id)}`, patch),
+  restore: (backup: unknown) => request<{ restored: string[] }>("POST", "/api/backup/restore", backup),
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
   pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
   pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>
@@ -70,7 +71,15 @@ export const api = {
       "GET",
       `${agentPath(hostId, agentId)}/timeline?limit=150${cursor ? `&cursor=${encodeURIComponent(JSON.stringify(cursor))}` : ""}`,
     ),
-  send: (hostId: string, agentId: string, text: string) => request<void>("POST", `${agentPath(hostId, agentId)}/send`, { text }),
+  send: (hostId: string, agentId: string, text: string, images?: Array<{ mimeType: string; data: string }>) =>
+    request<void>("POST", `${agentPath(hostId, agentId)}/send`, { text, ...(images?.length ? { images } : {}) }),
+  providerModes: (hostId: string, provider: string, cwd?: string) =>
+    request<{ modes: Array<{ id: string; label?: string; name?: string }> }>(
+      "GET",
+      `/api/hosts/${encodeURIComponent(hostId)}/providers/${encodeURIComponent(provider)}/modes${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
+    ),
+  search: (q: string) =>
+    request<{ results: Array<{ hostId: string; agentId: string; snippet: string; at: string | null }> }>("GET", `/api/search?q=${encodeURIComponent(q)}`),
   permission: (
     hostId: string,
     agentId: string,

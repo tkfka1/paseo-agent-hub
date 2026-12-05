@@ -111,6 +111,19 @@ function toWorkspaceView(hostId: string, ws: Any): WorkspaceView {
 
 const ALL_STATUSES = ["initializing", "idle", "running", "error", "closed"];
 
+/** Markdown to one line of plain text, for previews and search snippets. */
+function plain(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/^\s*(#{1,6}|[-*+]|\d+\.|>)\s+/gm, "")
+    .replace(/(\*\*|__|\*|_|~~)(?=\S)([^*_~]+?)\1/g, "$2")
+    .replace(/\*\*|__/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 class HostConnection {
   status: HostStatus = "connecting";
   error: string | null = null;
@@ -263,14 +276,7 @@ class HostConnection {
       for (let i = entries.length - 1; i >= 0 && !value; i--) {
         const item = entries[i].item;
         if ((item?.type === "assistant_message" || item?.type === "user_message") && item.text?.trim()) {
-          const text = String(item.text)
-            .replace(/```[\s\S]*?```/g, " ")
-            .replace(/`([^`]*)`/g, "$1")
-            .replace(/^\s*(#{1,6}|[-*+]|\d+\.|>)\s+/gm, "")
-            .replace(/(\*\*|__|\*|_|~~)(?=\S)([^*_~]+?)\1/g, "$2")
-            .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-            .replace(/\s+/g, " ")
-            .trim();
+          const text = plain(String(item.text));
           if (!text) continue;
           value = { role: item.type === "user_message" ? "user" : "assistant", text: text.slice(0, 280), at: entries[i].timestamp ?? null };
         }
@@ -287,6 +293,59 @@ class HostConnection {
     } finally {
       this.previewBusy -= 1;
     }
+  }
+
+  private readonly modeCache = new Map<string, { at: number; modes: unknown[] }>();
+
+  /** Modes a provider offers, for agents that are not loaded (their availableModes is empty). Cached 10 min. */
+  async providerModes(provider: string, cwd?: string): Promise<unknown[]> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const key = `${provider}:${cwd ?? ""}`;
+    const hit = this.modeCache.get(key);
+    if (hit && Date.now() - hit.at < 600_000) return hit.modes;
+    const payload: Any = await (this.client as Any).listProviderModes(provider, cwd ? { cwd } : {});
+    const modes: unknown[] = payload?.modes ?? payload?.availableModes ?? [];
+    this.modeCache.set(key, { at: Date.now(), modes });
+    return modes;
+  }
+
+  /** Searches the recent conversation of each agent (last 200 items). Results are cached per agent version. */
+  private readonly searchCache = new Map<string, { updatedAt: string; text: Array<{ role: string; text: string; at: string | null }> }>();
+  async searchAgents(needle: string, limit: number): Promise<Array<{ agentId: string; snippet: string; at: string | null }>> {
+    if (!this.api) return [];
+    const q = needle.toLowerCase();
+    const views = [...this.agents.values()].filter((v) => !v.archivedAt);
+    const results: Array<{ agentId: string; snippet: string; at: string | null }> = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < views.length && results.length < limit) {
+        const view = views[next++];
+        let cached = this.searchCache.get(view.id);
+        if (!cached || cached.updatedAt !== view.updatedAt) {
+          try {
+            const page: Any = await this.api!.agents.ref(view.id).timeline.refetch({ direction: "tail", limit: 200, projection: "projected" } as any);
+            const text = (page.entries ?? [])
+              .filter((e: Any) => (e.item?.type === "assistant_message" || e.item?.type === "user_message") && e.item.text)
+              .map((e: Any) => ({ role: e.item.type, text: String(e.item.text), at: e.timestamp ?? null }));
+            cached = { updatedAt: view.updatedAt, text };
+            this.searchCache.set(view.id, cached);
+          } catch {
+            continue;
+          }
+        }
+        for (let i = cached.text.length - 1; i >= 0; i--) {
+          const t = cached.text[i];
+          const at = t.text.toLowerCase().indexOf(q);
+          if (at < 0) continue;
+          const start = Math.max(0, at - 50);
+          const snippet = (start ? "…" : "") + plain(t.text.slice(start, at + q.length + 90));
+          results.push({ agentId: view.id, snippet, at: t.at });
+          break;
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return results.slice(0, limit);
   }
 
   /** Low-level daemon calls the high-level SDK does not expose. */
@@ -406,6 +465,13 @@ export class HostManager extends EventEmitter {
     for (const saved of await this.store.load()) this.spawn(saved);
   }
 
+  /** Drops every connection and reconnects from storage (used after a restore). */
+  async reload(): Promise<void> {
+    await this.stop();
+    this.connections.clear();
+    await this.start();
+  }
+
   private spawn(saved: SavedHost): void {
     const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload));
     this.connections.set(saved.id, connection);
@@ -429,6 +495,12 @@ export class HostManager extends EventEmitter {
     const connection = this.connections.get(hostId);
     if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
     await connection.control(agentId, action);
+  }
+
+  connection(hostId: string): HostConnection {
+    const connection = this.connections.get(hostId);
+    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+    return connection;
   }
 
   async renameAgent(hostId: string, agentId: string, name: string): Promise<void> {

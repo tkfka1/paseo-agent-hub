@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { selection, useSelection } from "../selection";
 import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "../boards";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { AgentCard, DRAG_TYPE, WorkspaceGroupPicker } from "../components/AgentCard";
@@ -66,6 +67,7 @@ function readDrop(e: React.DragEvent): { hostId: string; id: string } | null {
 export function Dashboard({ view }: { view: View }) {
   const { hosts, agents, workspaces, boards, connected } = useLive();
   notesForSearch = boards.notes ?? {};
+  const sel = useSelection();
   const now = useNow();
   const [filters, setFilters] = useStored("dashboard2", DEFAULT_FILTERS);
   const [search, setSearch] = useState("");
@@ -99,7 +101,7 @@ export function Dashboard({ view }: { view: View }) {
   const cardProps = { now, boards, showHost: multiHost };
 
   return (
-    <div className="page wide">
+    <div className={`page wide ${sel.active ? "bulk-on" : ""}`}>
       <div className="page-header">
         <div>
           <h1>{view === "groups" ? "내 그룹" : "워크스페이스"}</h1>
@@ -137,6 +139,9 @@ export function Dashboard({ view }: { view: View }) {
             ))}
           </select>
         ) : null}
+        <button type="button" className={`button ${sel.active ? "primary" : ""}`} onClick={selection.toggleMode}>
+          선택
+        </button>
         <select value={filters.provider ?? ""} onChange={(e) => set({ provider: e.target.value || null })}>
           <option value="">모든 프로바이더</option>
           {providers.map((p) => (
@@ -147,6 +152,7 @@ export function Dashboard({ view }: { view: View }) {
         </select>
       </div>
 
+      {sel.active ? <BulkBar boards={boards} /> : null}
       {!connected ? <p className="muted">서버에 연결하는 중…</p> : null}
 
       {view === "groups" ? (
@@ -559,6 +565,67 @@ function Archived({ hosts, filterHost, search, now }: { hosts: Host[]; filterHos
           </a>
         ))}
       </div>
+    </div>
+  );
+}
+
+function BulkBar({ boards }: { boards: Boards }) {
+  const sel = useSelection();
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const targets = [...sel.keys].map((k) => {
+    const i = k.indexOf(":");
+    return { hostId: k.slice(0, i), id: k.slice(i + 1) };
+  });
+  const run = async (fn: (t: { hostId: string; id: string }) => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    const failed = (await Promise.allSettled(targets.map(fn))).filter((r) => r.status === "rejected").length;
+    setBusy(false);
+    setConfirm(false);
+    if (failed) setError(`${failed}개 실패`);
+    else selection.clear();
+  };
+  const n = targets.length;
+  return (
+    <div className="bulk-bar">
+      <strong>{n}개</strong>
+      <select
+        value=""
+        disabled={!n || busy}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v) void run((t) => api.assign({ kind: "agent", ...t }, v === "-" ? null : v));
+        }}
+      >
+        <option value="">그룹으로…</option>
+        {boards.groups.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.name}
+          </option>
+        ))}
+        <option value="-">미분류</option>
+      </select>
+      {confirm ? (
+        <>
+          <button type="button" className="button danger" disabled={busy} onClick={() => void run((t) => api.archive(t.hostId, t.id))}>
+            {n}개 보관
+          </button>
+          <button type="button" className="button" onClick={() => setConfirm(false)}>
+            취소
+          </button>
+        </>
+      ) : (
+        <button type="button" className="button" disabled={!n || busy} onClick={() => setConfirm(true)}>
+          보관
+        </button>
+      )}
+      {error ? <span className="error small">{error}</span> : null}
+      <span className="spacer" />
+      <button type="button" className="button" onClick={selection.clear}>
+        닫기
+      </button>
     </div>
   );
 }

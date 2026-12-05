@@ -13,7 +13,8 @@
     "dev:web": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "start": "node dist-server/server/index.js"
+    "start": "node dist-server/server/index.js",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api";
+import { selection, getSelection } from "../selection";
 import { useLive } from "../live";
 import { agentHref, closePaneHref, type AgentRef } from "../router";
 import { bucketOf, BUCKET_LABEL, BUCKETS, lastActivity } from "../types";
@@ -35,7 +37,10 @@ export function Shortcuts({ open }: { open: AgentRef[] }) {
         return;
       }
       if (typing(e.target) || palette || help) return;
-      if (e.key === "Escape" && open.length) {
+      if (e.key === "Escape" && getSelection().active) {
+        e.preventDefault();
+        selection.clear();
+      } else if (e.key === "Escape" && open.length) {
         e.preventDefault();
         location.hash = closePaneHref(open[open.length - 1]);
       } else if (e.key === "/") {
@@ -82,13 +87,35 @@ function Palette({ onClose }: { onClose: () => void }) {
       .sort((a, b) => BUCKETS.indexOf(bucketOf(a)) - BUCKETS.indexOf(bucketOf(b)) || lastActivity(b).localeCompare(lastActivity(a)))
       .slice(0, 40);
   }, [agents, q, hostLabel, boards]);
-  useEffect(() => setIndex(0), [q]);
+  const [hits, setHits] = useState<Array<{ hostId: string; agentId: string; snippet: string }>>([]);
+  const [searching, setSearching] = useState(false);
+  useEffect(() => {
+    setIndex(0);
+    const needle = q.trim();
+    if (needle.length < 2) return setHits([]);
+    setSearching(true);
+    const timer = setTimeout(() => {
+      api
+        .search(needle)
+        .then((r) => setHits(r.results))
+        .catch(() => setHits([]))
+        .finally(() => setSearching(false));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+  const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
+  const titleHits = new Set(results.map((a) => `${a.hostId}:${a.id}`));
+  const textHits = hits.filter((h) => !titleHits.has(`${h.hostId}:${h.agentId}`) && byKey.has(`${h.hostId}:${h.agentId}`));
+  const rows = [
+    ...results.map((a) => ({ agent: a, snippet: null as string | null })),
+    ...textHits.map((h) => ({ agent: byKey.get(`${h.hostId}:${h.agentId}`)!, snippet: h.snippet })),
+  ];
   useEffect(() => {
     list.current?.querySelector(".active")?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
   const go = (i: number, add: boolean) => {
-    const a = results[i];
+    const a = rows[i]?.agent;
     if (!a) return;
     location.hash = agentHref({ hostId: a.hostId, agentId: a.id }, undefined, add ? "add" : "replace");
     onClose();
@@ -103,15 +130,15 @@ function Palette({ onClose }: { onClose: () => void }) {
           placeholder="에이전트 찾기"
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown") (e.preventDefault(), setIndex((i) => Math.min(i + 1, results.length - 1)));
+            if (e.key === "ArrowDown") (e.preventDefault(), setIndex((i) => Math.min(i + 1, rows.length - 1)));
             else if (e.key === "ArrowUp") (e.preventDefault(), setIndex((i) => Math.max(i - 1, 0)));
             else if (e.key === "Enter") (e.preventDefault(), go(index, e.shiftKey));
             else if (e.key === "Escape") (e.preventDefault(), onClose());
           }}
         />
         <div className="palette-list" ref={list}>
-          {results.length === 0 ? <div className="muted small palette-empty">없음</div> : null}
-          {results.map((a, i) => {
+          {rows.length === 0 ? <div className="muted small palette-empty">{searching ? "찾는 중…" : "없음"}</div> : null}
+          {rows.map(({ agent: a, snippet }, i) => {
             const b = bucketOf(a);
             return (
               <button
@@ -122,7 +149,10 @@ function Palette({ onClose }: { onClose: () => void }) {
                 onClick={(e) => go(i, e.shiftKey)}
               >
                 <ProviderLogo provider={a.provider} />
-                <span className="palette-title">{a.title || "(제목 없음)"}</span>
+                <span className="palette-title">
+                  {a.title || "(제목 없음)"}
+                  {snippet ? <span className="palette-snippet">{snippet}</span> : null}
+                </span>
                 <span className={`pill ${b}`}>{BUCKET_LABEL[b]}</span>
                 <span className="muted small palette-host">{hostLabel.get(a.hostId)}</span>
               </button>

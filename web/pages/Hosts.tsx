@@ -63,6 +63,69 @@ export function Hosts() {
           <HostCard key={host.id} host={host} />
         ))}
       </div>
+
+      <BackupPanel />
+    </div>
+  );
+}
+
+function BackupPanel() {
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<unknown>(null);
+  return (
+    <div className="panel backup-panel">
+      <h3>백업</h3>
+      <p className="muted small">호스트(비밀번호 포함), 그룹, 메모, 알림 구독</p>
+      <div className="row">
+        <a className="button" href="./api/backup" download>
+          내려받기
+        </a>
+        <label className="button">
+          복원…
+          <input
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              setError(null);
+              setStatus(null);
+              try {
+                setPending(JSON.parse(await file.text()));
+              } catch {
+                setError("JSON 파일이 아닙니다.");
+              }
+            }}
+          />
+        </label>
+        {pending ? (
+          <>
+            <button
+              className="button danger"
+              onClick={() =>
+                void api
+                  .restore(pending)
+                  .then((r) => {
+                    setPending(null);
+                    setStatus(`복원됨: ${r.restored.join(", ")}`);
+                    setTimeout(() => location.reload(), 800);
+                  })
+                  .catch((e) => setError((e as Error).message))
+              }
+            >
+              지금 데이터를 덮어쓰기
+            </button>
+            <button className="button" onClick={() => setPending(null)}>
+              취소
+            </button>
+          </>
+        ) : null}
+      </div>
+      {status ? <p className="small">{status}</p> : null}
+      {error ? <p className="error small">{error}</p> : null}
     </div>
   );
 }
