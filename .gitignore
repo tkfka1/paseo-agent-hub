@@ -3,3 +3,4 @@ dist-web/
 dist-server/
 *.log
 prod-modules/
+data/
