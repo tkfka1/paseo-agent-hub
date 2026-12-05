@@ -40,6 +40,18 @@ export const config = {
   /** Optional directory for daily JSON snapshots of hosts, groups and memos. */
   backupDir: process.env.HUB_BACKUP_DIR?.trim() || null,
   backupKeep: Math.max(1, Number(process.env.HUB_BACKUP_KEEP ?? 14) || 14),
+  /** Optional S3-compatible target (AWS S3, OCI Object Storage, MinIO, R2) for the daily backup. */
+  backupS3:
+    process.env.HUB_BACKUP_S3_BUCKET?.trim() && process.env.HUB_BACKUP_S3_ACCESS_KEY?.trim() && process.env.HUB_BACKUP_S3_SECRET_KEY?.trim()
+      ? {
+          endpoint: process.env.HUB_BACKUP_S3_ENDPOINT?.trim() || "https://s3.amazonaws.com",
+          region: process.env.HUB_BACKUP_S3_REGION?.trim() || "us-east-1",
+          bucket: process.env.HUB_BACKUP_S3_BUCKET.trim(),
+          prefix: process.env.HUB_BACKUP_S3_PREFIX?.trim() ?? "agent-hub/",
+          accessKeyId: process.env.HUB_BACKUP_S3_ACCESS_KEY.trim(),
+          secretAccessKey: process.env.HUB_BACKUP_S3_SECRET_KEY.trim(),
+        }
+      : null,
   /** Login session lifetime in days. */
   sessionDays: Number(process.env.HUB_SESSION_DAYS ?? 30),
   /** Reverse proxies to trust for the client address and protocol. Off by default. */

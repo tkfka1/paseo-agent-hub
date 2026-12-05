@@ -263,6 +263,8 @@ function DropZone({ groupId, className, children }: { groupId: string | null; cl
   );
 }
 
+const GROUP_DRAG = "application/x-hub-group";
+
 function GroupBoard({
   group,
   index,
@@ -279,16 +281,41 @@ function GroupBoard({
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(group.name);
   const [confirm, setConfirm] = useState(false);
-  const move = (delta: number) => {
-    const ids = groups.map((g) => g.id);
-    const [id] = ids.splice(index, 1);
-    ids.splice(index + delta, 0, id);
+  const [dropSide, setDropSide] = useState<"before" | "after" | null>(null);
+  const moveHere = (dragged: string, side: "before" | "after") => {
+    if (dragged === group.id) return;
+    const ids = groups.map((g) => g.id).filter((id) => id !== dragged);
+    const at = ids.indexOf(group.id) + (side === "after" ? 1 : 0);
+    ids.splice(at, 0, dragged);
     void api.orderGroups(ids);
   };
   const nextColor = GROUP_COLORS[(GROUP_COLORS.indexOf(group.color) + 1) % GROUP_COLORS.length];
   return (
-    <DropZone groupId={group.id} className={`board c-${group.color}`}>
-      <div className="board-head">
+    <DropZone groupId={group.id} className={`board c-${group.color} ${dropSide ? `group-drop-${dropSide}` : ""}`}>
+      <div
+        className="board-head"
+        draggable={!editing}
+        title="끌어서 순서 바꾸기"
+        onDragStart={(e) => {
+          e.dataTransfer.setData(GROUP_DRAG, group.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes(GROUP_DRAG)) return;
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          setDropSide(e.clientX < r.left + r.width / 2 ? "before" : "after");
+        }}
+        onDragLeave={() => setDropSide(null)}
+        onDrop={(e) => {
+          const dragged = e.dataTransfer.getData(GROUP_DRAG);
+          if (!dragged) return;
+          e.preventDefault();
+          e.stopPropagation();
+          moveHere(dragged, dropSide ?? "before");
+          setDropSide(null);
+        }}
+      >
         <button className={`swatch big c-${group.color}`} title="색 바꾸기" onClick={() => void api.updateGroup(group.id, { color: nextColor })} />
         {editing ? (
           <form
@@ -307,12 +334,9 @@ function GroupBoard({
         <span className="muted">{count}</span>
         <span className="spacer" />
         <div className="board-actions">
-          <button className="icon" disabled={index === 0} onClick={() => move(-1)} title="위로">
-            ↑
-          </button>
-          <button className="icon" disabled={index === groups.length - 1} onClick={() => move(1)} title="아래로">
-            ↓
-          </button>
+          <a className="icon" href={`#/new?group=${encodeURIComponent(group.id)}`} title="이 그룹에 새 에이전트" draggable={false}>
+            +
+          </a>
           <button
             className="icon"
             onClick={() => {
@@ -490,7 +514,7 @@ function WorkspaceCard({ box, boards, cardProps }: { box: WorkspaceBox; boards: 
     <div className={`ws-card ${box.depth ? "worktree" : ""}`}>
       <div className="ws-card-head">
         <div className="ws-card-title">
-          <strong>{box.title}</strong>
+          {box.ws ? <WorkspaceTitle hostId={box.hostId} workspaceId={box.ws.id} title={box.title} /> : <strong>{box.title}</strong>}
           {box.ws?.kind === "worktree" ? <span className="tag">worktree{box.ws.branch ? ` · ${box.ws.branch}` : ""}</span> : null}
           {!box.ws ? <span className="tag">워크스페이스 없음</span> : null}
         </div>
@@ -627,5 +651,39 @@ function BulkBar({ boards }: { boards: Boards }) {
         닫기
       </button>
     </div>
+  );
+}
+
+function WorkspaceTitle({ hostId, workspaceId, title }: { hostId: string; workspaceId: string; title: string }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(title);
+  const [error, setError] = useState<string | null>(null);
+  if (!editing)
+    return (
+      <strong className="ws-title" title="더블클릭해서 이름 바꾸기" onDoubleClick={() => (setValue(title), setEditing(true))}>
+        {title}
+      </strong>
+    );
+  const save = () => {
+    setEditing(false);
+    if (value.trim() === title) return;
+    api.setWorkspaceTitle(hostId, workspaceId, value).catch((e) => setError((e as Error).message));
+  };
+  return (
+    <>
+      <input
+        className="ws-title-input"
+        autoFocus
+        value={value}
+        maxLength={200}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+          if (e.key === "Escape") (e.stopPropagation(), setEditing(false));
+        }}
+      />
+      {error ? <span className="error small">{error}</span> : null}
+    </>
   );
 }

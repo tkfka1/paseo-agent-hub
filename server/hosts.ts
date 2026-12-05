@@ -348,6 +348,53 @@ class HostConnection {
     return results.slice(0, limit);
   }
 
+  /**
+   * Reads an image the user attached to a message. Only paths that appear as images in this
+   * agent's own timeline are served, so this cannot be used to read other files on the host.
+   */
+  async readImage(agentId: string, path: string): Promise<{ bytes: Uint8Array; mime: string }> {
+    if (!this.client || !this.api) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const page: Any = await this.api.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 500, projection: "projected" } as any);
+    const known = (page.entries ?? []).some(
+      (e: Any) => e.item?.type === "user_message" && (e.item.images ?? []).some((img: Any) => img?.path === path),
+    );
+    if (!known) throw Object.assign(new Error("Not an image of this agent"), { statusCode: 404 });
+    const dir = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) || "/";
+    const file: Any = await (this.client as Any).readFile(dir, path, undefined, 20_000_000, 20_000);
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.mime)) throw Object.assign(new Error("Not an image"), { statusCode: 415 });
+    return { bytes: file.bytes, mime: file.mime };
+  }
+
+  private usageCache: { at: number; value: unknown } | null = null;
+  /** Provider plan limits reported by the daemon (Claude, Codex, Copilot…). Cached 2 minutes. */
+  async providerUsage(force = false): Promise<unknown> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    if (!force && this.usageCache && Date.now() - this.usageCache.at < 120_000) return this.usageCache.value;
+    const payload: Any = await (this.client as Any).listProviderUsage();
+    this.usageCache = { at: Date.now(), value: payload?.providers ?? [] };
+    return this.usageCache.value;
+  }
+
+  /** Counts from the last 500 timeline items. */
+  async agentStats(agentId: string): Promise<{ messages: number; replies: number; tools: number; since: string | null; partial: boolean }> {
+    if (!this.api) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const page: Any = await this.api.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 500, projection: "projected" } as any);
+    const entries: Any[] = page.entries ?? [];
+    const count = (type: string) => entries.filter((e) => e.item?.type === type).length;
+    return {
+      messages: count("user_message"),
+      replies: count("assistant_message"),
+      tools: count("tool_call"),
+      since: entries[0]?.timestamp ?? null,
+      partial: Boolean(page.hasOlder),
+    };
+  }
+
+  async setWorkspaceTitle(workspaceId: string, title: string | null): Promise<void> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    await (this.client as Any).setWorkspaceTitle(workspaceId, title);
+  }
+
   /** Low-level daemon calls the high-level SDK does not expose. */
   async control(agentId: string, action: { mode?: string; stop?: boolean }): Promise<void> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });

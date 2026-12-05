@@ -73,10 +73,35 @@ function BackupPanel() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<unknown>(null);
+  const [auto, setAuto] = useState<Awaited<ReturnType<typeof api.backupStatus>> | null>(null);
+  const [running, setRunning] = useState(false);
+  const refresh = () => void api.backupStatus().then(setAuto).catch(() => {});
+  useEffect(refresh, []);
+  const last = auto?.last;
   return (
     <div className="panel backup-panel">
       <h3>백업</h3>
       <p className="muted small">호스트(비밀번호 포함), 그룹, 메모, 알림 구독</p>
+      {auto?.scheduled ? (
+        <p className="small">
+          자동: 매일{auto.encrypted ? " · 암호화" : ""}
+          {last ? (last.ok ? ` · 마지막 ${new Date(last.at).toLocaleString()}` : ` · 실패: ${last.error}`) : ""}
+          <button
+            className="button small"
+            disabled={running}
+            onClick={() => {
+              setRunning(true);
+              setError(null);
+              api
+                .backupRun()
+                .catch((e) => setError((e as Error).message))
+                .finally(() => (setRunning(false), refresh()));
+            }}
+          >
+            {running ? "백업 중…" : "지금 백업"}
+          </button>
+        </p>
+      ) : null}
       <div className="row">
         <a className="button" href="./api/backup" download>
           내려받기
@@ -85,7 +110,7 @@ function BackupPanel() {
           복원…
           <input
             type="file"
-            accept="application/json,.json"
+            accept="application/json,.json,.enc"
             hidden
             onChange={async (e) => {
               const file = e.target.files?.[0];
@@ -93,10 +118,12 @@ function BackupPanel() {
               if (!file) return;
               setError(null);
               setStatus(null);
+              const text = (await file.text()).trim();
+              if (text.startsWith("enc:v1:")) return setPending(text);
               try {
-                setPending(JSON.parse(await file.text()));
+                setPending(JSON.parse(text));
               } catch {
-                setError("JSON 파일이 아닙니다.");
+                setError("백업 파일이 아닙니다.");
               }
             }}
           />

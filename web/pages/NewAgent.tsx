@@ -5,7 +5,9 @@ import { href, navigate } from "../router";
 import type { ProviderInfo } from "../types";
 
 export function NewAgent() {
-  const { hosts, workspaces } = useLive();
+  const { hosts, workspaces, boards } = useLive();
+  const [groupId, setGroupId] = useState<string>(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("group") ?? "");
+  const [memo, setMemo] = useState("");
   const online = hosts.filter((h) => h.status === "online");
   const [hostId, setHostId] = useState<string>("");
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
@@ -62,6 +64,11 @@ export function NewAgent() {
         ...(target === "__cwd" ? { cwd } : { workspaceId: target }),
         prompt,
       });
+      // Group and memo are hub-side; a failure here should not hide the agent that was created.
+      await Promise.allSettled([
+        groupId ? api.assign({ kind: "agent", hostId: created.hostId, id: created.agentId }, groupId) : null,
+        memo.trim() ? api.setNote(created.hostId, created.agentId, memo) : null,
+      ]);
       navigate({ page: "agent", hostId: created.hostId, agentId: created.agentId });
     } catch (e) {
       setError((e as Error).message);
@@ -155,6 +162,23 @@ export function NewAgent() {
                 </option>
               ))}
             </select>
+          </label>
+        </div>
+        <div className="grid2">
+          <label>
+            그룹
+            <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+              <option value="">미분류</option>
+              {boards.groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            메모
+            <input value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={4000} placeholder="선택" />
           </label>
         </div>
         <label>

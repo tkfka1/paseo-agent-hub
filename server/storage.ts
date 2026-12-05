@@ -14,7 +14,7 @@ export interface Storage {
 }
 
 /** AES-256-GCM for stored documents, so daemon passwords are not readable in the database. */
-class Sealer {
+export class Sealer {
   private readonly key: Buffer | null;
   constructor(secret: string | null) {
     this.key = secret ? createHash("sha256").update(secret).digest() : null;

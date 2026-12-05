@@ -7,8 +7,11 @@ import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
 import { config } from "./config.js";
 import { HostManager, toAgentView } from "./hosts.js";
 import { BoardStore, COLORS } from "./boards.js";
-import { exportBackup, importBackup, scheduleBackups } from "./backup.js";
+import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } from "./backup.js";
+import { Sealer } from "./storage.js";
 import { Notifier } from "./notify.js";
+import { ThumbStore } from "./thumbs.js";
+import { randomUUID } from "node:crypto";
 import { buildDirectConnection, withPassword } from "./probe.js";
 import { openStorage } from "./storage.js";
 import { HostStore } from "./store.js";
@@ -26,6 +29,7 @@ const storage = await openStorage({
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
 const manager = new HostManager(new HostStore(storage));
 const boards = new BoardStore(storage);
+const thumbs = new ThumbStore(storage);
 const notifier = new Notifier(
   storage,
   (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
@@ -143,9 +147,34 @@ app.get("/api/backup", async (_request, reply) => {
   reply.header("cache-control", "no-store");
   return exportBackup(storage);
 });
+const sealer = new Sealer(config.encryptionKey);
+const backupTargets = { dir: config.backupDir, s3: config.backupS3 };
+let lastBackup: { at: string; ok: boolean; name?: string; error?: string } | null = null;
+const backupNow = async () => {
+  try {
+    const result = await runBackup(storage, sealer, backupTargets, config.backupKeep);
+    lastBackup = { at: new Date().toISOString(), ok: true, name: result.name };
+    return result;
+  } catch (error) {
+    lastBackup = { at: new Date().toISOString(), ok: false, error: (error as Error).message };
+    throw error;
+  }
+};
+app.get("/api/backup/status", async () => ({
+  scheduled: Boolean(backupTargets.dir || backupTargets.s3),
+  targets: [backupTargets.dir ? "dir" : null, backupTargets.s3 ? "s3" : null].filter(Boolean),
+  encrypted: Boolean(config.encryptionKey),
+  last: lastBackup,
+}));
+app.post("/api/backup/run", async () => {
+  if (!backupTargets.dir && !backupTargets.s3) throw Object.assign(new Error("자동 백업 대상이 없습니다."), { statusCode: 400 });
+  return backupNow();
+});
+app.addContentTypeParser("text/plain", { parseAs: "string", bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
 app.post("/api/backup/restore", { bodyLimit: 20 * 1024 * 1024 }, async (request) => {
-  const written = await importBackup(storage, request.body);
+  const written = await importBackup(storage, parseBackup(request.body, sealer));
   await boards.load();
+await thumbs.load();
   await manager.reload();
   await notifier.reload();
   publishBoards();
@@ -272,12 +301,61 @@ const imageSchema = z.object({
 });
 app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 1024 }, async (request) => {
   const { hostId, agentId } = request.params as Any;
-  const { text, images } = z
-    .object({ text: z.string().max(200_000), images: z.array(imageSchema).max(6).optional() })
+  const { text, images, thumbs: previews } = z
+    .object({
+      text: z.string().max(200_000),
+      images: z.array(imageSchema).max(6).optional(),
+      thumbs: z.array(z.string().max(120_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(6).optional(),
+    })
     .refine((b) => b.text.trim() || b.images?.length, "empty message")
     .parse(request.body);
-  await manager.api(hostId).agents.ref(agentId).send(text, images?.length ? { images } : undefined);
+  const messageId = images?.length ? randomUUID() : undefined;
+  await manager.api(hostId).agents.ref(agentId).send(text, images?.length ? { images, messageId } : undefined);
+  if (messageId && previews?.length) await thumbs.put(messageId, previews);
+  return { ok: true, messageId: messageId ?? null };
+});
+
+app.post("/api/thumbs", async (request) => {
+  const { ids } = z.object({ ids: z.array(z.string().max(100)).max(200) }).parse(request.body);
+  return { thumbs: await thumbs.get(ids) };
+});
+
+app.get("/api/hosts/:hostId/agents/:agentId/image", async (request, reply) => {
+  const { hostId, agentId } = request.params as Any;
+  const { path } = z.object({ path: z.string().min(1).max(4096) }).parse(request.query);
+  const image = await manager.connection(hostId).readImage(agentId, path);
+  reply.header("content-type", image.mime);
+  reply.header("cache-control", "private, max-age=86400");
+  reply.header("x-content-type-options", "nosniff");
+  return reply.send(Buffer.from(image.bytes));
+});
+
+app.post("/api/hosts/:hostId/workspaces/:workspaceId/title", async (request) => {
+  const { hostId, workspaceId } = request.params as Any;
+  const { title } = z.object({ title: z.string().trim().max(200) }).parse(request.body);
+  await manager.connection(hostId).setWorkspaceTitle(workspaceId, title || null);
   return { ok: true };
+});
+
+app.get("/api/hosts/:hostId/agents/:agentId/stats", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  return manager.connection(hostId).agentStats(agentId);
+});
+
+app.get("/api/usage", async (request) => {
+  const force = (request.query as Any)?.refresh === "1";
+  const hosts = manager.hosts().filter((h) => h.status === "online");
+  return {
+    hosts: await Promise.all(
+      hosts.map(async (h) => {
+        try {
+          return { hostId: h.id, label: h.label, providers: await manager.connection(h.id).providerUsage(force) };
+        } catch (error) {
+          return { hostId: h.id, label: h.label, providers: [], error: (error as Error).message };
+        }
+      }),
+    ),
+  };
 });
 
 app.get("/api/hosts/:hostId/providers/:provider/modes", async (request) => {
@@ -459,7 +537,7 @@ if (existsSync(config.webDir)) {
 await boards.load();
 await manager.start();
 await notifier.start(manager);
-if (config.backupDir) scheduleBackups(storage, config.backupDir, config.backupKeep, (msg, extra) => app.log.warn(extra ?? {}, msg));
+if (backupTargets.dir || backupTargets.s3) scheduleBackups(backupNow, (msg, extra) => app.log.warn(extra ?? {}, msg));
 await app.listen({ host: config.host, port: config.port });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

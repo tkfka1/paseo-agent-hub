@@ -3,6 +3,7 @@ import { api } from "./api";
 import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
+import { Usage } from "./pages/Usage";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
 import { useStored } from "./hooks";
 import { live, useLive } from "./live";
@@ -60,6 +61,8 @@ function titleOf(route: Route): string {
       return "새 에이전트";
     case "agent":
       return "에이전트";
+    case "usage":
+      return "사용량";
     default:
       return route.view === "workspaces" ? "워크스페이스" : "내 그룹";
   }
@@ -147,6 +150,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {navLink(href({ page: "dashboard", view: "groups" }), "내 그룹", "users", view === "groups", attention)}
             {navLink(href({ page: "dashboard", view: "workspaces" }), "워크스페이스", "folder", view === "workspaces")}
             {navLink(href({ page: "new" }), "새 에이전트", "plus", route.page === "new")}
+            {navLink(href({ page: "usage" }), "사용량", "gauge", route.page === "usage")}
             {navLink(href({ page: "hosts" }), "호스트", "server", route.page === "hosts", offline, true)}
           </ul>
         </nav>
@@ -210,6 +214,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "dashboard" ? <Dashboard view={route.view} /> : null}
           {route.page === "hosts" ? <Hosts /> : null}
           {route.page === "new" ? <NewAgent /> : null}
+          {route.page === "usage" ? <Usage /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
       </main>

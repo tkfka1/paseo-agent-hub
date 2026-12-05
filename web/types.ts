@@ -86,7 +86,7 @@ export interface Boards {
 export const GROUP_COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "gray"];
 
 export type TimelineItem =
-  | { type: "user_message"; text: string; messageId?: string }
+  | { type: "user_message"; text: string; messageId?: string; images?: Array<{ path: string; fileName?: string; mimeType?: string }> }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }
   | {

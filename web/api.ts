@@ -13,12 +13,17 @@ export class ApiError extends Error {
 
 export type DirectConnection = { host: string; port: number; useTls: boolean; password?: string };
 
+/** Sent as text/plain instead of JSON (encrypted backups). */
+class RawText {
+  constructor(readonly text: string) {}
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
     credentials: "same-origin",
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? undefined : { "content-type": body instanceof RawText ? "text/plain" : "application/json" },
+    body: body === undefined ? undefined : body instanceof RawText ? body.text : JSON.stringify(body),
   });
   const text = await response.text();
   if (!response.ok) {
@@ -50,7 +55,19 @@ export const api = {
   addHost: (input: { label?: string; connection?: string; password?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),
   updateHost: (id: string, patch: { label?: string; connection?: string; password?: string; enabled?: boolean }) =>
     request<Host>("PATCH", `/api/hosts/${encodeURIComponent(id)}`, patch),
-  restore: (backup: unknown) => request<{ restored: string[] }>("POST", "/api/backup/restore", backup),
+  restore: (backup: unknown) =>
+    request<{ restored: string[] }>("POST", "/api/backup/restore", typeof backup === "string" ? new RawText(backup) : backup),
+  backupStatus: () =>
+    request<{ scheduled: boolean; targets: string[]; encrypted: boolean; last: { at: string; ok: boolean; name?: string; error?: string } | null }>(
+      "GET",
+      "/api/backup/status",
+    ),
+  backupRun: () => request<{ name: string; targets: string[] }>("POST", "/api/backup/run"),
+  setWorkspaceTitle: (hostId: string, workspaceId: string, title: string) =>
+    request<void>("POST", `/api/hosts/${encodeURIComponent(hostId)}/workspaces/${encodeURIComponent(workspaceId)}/title`, { title }),
+  usage: (refresh = false) => request<{ hosts: UsageHost[] }>("GET", `/api/usage${refresh ? "?refresh=1" : ""}`),
+  stats: (hostId: string, agentId: string) =>
+    request<{ messages: number; replies: number; tools: number; since: string | null; partial: boolean }>("GET", `${agentPath(hostId, agentId)}/stats`),
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
   pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
   pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>
@@ -71,8 +88,9 @@ export const api = {
       "GET",
       `${agentPath(hostId, agentId)}/timeline?limit=150${cursor ? `&cursor=${encodeURIComponent(JSON.stringify(cursor))}` : ""}`,
     ),
-  send: (hostId: string, agentId: string, text: string, images?: Array<{ mimeType: string; data: string }>) =>
-    request<void>("POST", `${agentPath(hostId, agentId)}/send`, { text, ...(images?.length ? { images } : {}) }),
+  send: (hostId: string, agentId: string, text: string, images?: Array<{ mimeType: string; data: string }>, thumbs?: string[]) =>
+    request<void>("POST", `${agentPath(hostId, agentId)}/send`, { text, ...(images?.length ? { images, thumbs } : {}) }),
+  thumbs: (ids: string[]) => request<{ thumbs: Record<string, string[]> }>("POST", "/api/thumbs", { ids }),
   providerModes: (hostId: string, provider: string, cwd?: string) =>
     request<{ modes: Array<{ id: string; label?: string; name?: string }> }>(
       "GET",
@@ -106,3 +124,29 @@ export const api = {
   killTerminal: (hostId: string, terminalId: string) =>
     request<void>("DELETE", `/api/hosts/${encodeURIComponent(hostId)}/terminals/${encodeURIComponent(terminalId)}`),
 };
+
+export interface UsageWindow {
+  id: string;
+  label: string;
+  shortLabel?: string;
+  usedPct?: number | null;
+  remainingPct?: number | null;
+  resetsAt?: string | null;
+  tone?: string;
+}
+export interface UsageProvider {
+  providerId: string;
+  displayName: string;
+  status: string;
+  planLabel: string | null;
+  windows: UsageWindow[];
+  balances: Array<{ id: string; label: string; used?: number | null; remaining?: number | null; limit?: number | null; unit: string }>;
+  details: Array<{ id: string; label: string; value: string }>;
+  error?: string | null;
+}
+export interface UsageHost {
+  hostId: string;
+  label: string;
+  providers: UsageProvider[];
+  error?: string;
+}

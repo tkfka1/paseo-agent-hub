@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
@@ -53,6 +53,7 @@ export function AgentPage({
   paneControls?: ReactNode;
 }) {
   const { agents, hosts, workspaces, boards } = useLive();
+  const ctxValue = useMemo(() => ({ hostId, agentId }), [hostId, agentId]);
   const [noteEditing, setNoteEditing] = useState(false);
   const now = useNow();
   const live = agents.find((a) => a.hostId === hostId && a.id === agentId);
@@ -133,6 +134,7 @@ export function AgentPage({
   const bucket = agent ? bucketOf(agent) : "idle";
 
   return (
+    <AgentCtx.Provider value={ctxValue}>
     <div className={`agent-page ${variant}`}>
       <header className="agent-head">
         {variant === "page" ? (
@@ -289,16 +291,111 @@ export function AgentPage({
       {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} /> : null}
       {agent?.archivedAt ? <div className="composer muted">보관됨</div> : null}
     </div>
+    </AgentCtx.Provider>
   );
 }
 
+
+/** A small JPEG preview (longest side 360px) kept by the hub, since Paseo does not record inline images. */
+function thumbnail(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 360 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const out = canvas.toDataURL("image/jpeg", 0.8);
+      resolve(out.length < 120_000 ? out : "");
+    };
+    img.onerror = () => resolve("");
+    img.src = dataUrl;
+  });
+}
+
+/** Batches thumbnail lookups from all visible messages into one request. */
+const thumbCache = new Map<string, Promise<string[]>>();
+let thumbQueue: Array<{ id: string; resolve: (v: string[]) => void }> = [];
+function thumbsFor(id: string): Promise<string[]> {
+  let hit = thumbCache.get(id);
+  if (!hit) {
+    hit = new Promise((resolve) => {
+      thumbQueue.push({ id, resolve });
+      if (thumbQueue.length === 1)
+        setTimeout(() => {
+          const batch = thumbQueue;
+          thumbQueue = [];
+          api
+            .thumbs(batch.map((b) => b.id))
+            .then((r) => batch.forEach((b) => b.resolve(r.thumbs[b.id] ?? [])))
+            .catch(() => batch.forEach((b) => b.resolve([])));
+        }, 30);
+    });
+    thumbCache.set(id, hit);
+  }
+  return hit;
+}
+
+function HubThumbs({ messageId }: { messageId: string }) {
+  const [list, setList] = useState<string[]>([]);
+  const [zoom, setZoom] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void thumbsFor(messageId).then((v) => live && setList(v));
+    return () => {
+      live = false;
+    };
+  }, [messageId]);
+  if (!list.length) return null;
+  return (
+    <div className="msg-images">
+      {list.map((src, i) => (
+        <button key={i} type="button" className="msg-image" onClick={() => setZoom(src)}>
+          <img src={src} alt="첨부 이미지" />
+        </button>
+      ))}
+      {zoom ? (
+        <div className="overlay image-zoom" role="dialog" aria-modal="true" onClick={() => setZoom(null)}>
+          <img src={zoom} alt="" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Which agent the timeline belongs to, for loading attached images. */
+const AgentCtx = createContext<{ hostId: string; agentId: string } | null>(null);
+
+function MessageImages({ images }: { images: Array<{ path: string; fileName?: string }> }) {
+  const ctx = useContext(AgentCtx);
+  const [zoom, setZoom] = useState<string | null>(null);
+  if (!ctx || !images.length) return null;
+  const src = (path: string) =>
+    `./api/hosts/${encodeURIComponent(ctx.hostId)}/agents/${encodeURIComponent(ctx.agentId)}/image?path=${encodeURIComponent(path)}`;
+  return (
+    <div className="msg-images">
+      {images.map((img) => (
+        <button key={img.path} type="button" className="msg-image" onClick={() => setZoom(src(img.path))} title={img.fileName ?? ""}>
+          <img src={src(img.path)} alt={img.fileName ?? "첨부 이미지"} loading="lazy" />
+        </button>
+      ))}
+      {zoom ? (
+        <div className="overlay image-zoom" role="dialog" aria-modal="true" onClick={() => setZoom(null)}>
+          <img src={zoom} alt="" />
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function TimelineRow({ item }: { item: TimelineItem }) {
   switch (item.type) {
     case "user_message":
       return (
         <div className="msg user">
-          <div className="bubble">{item.text}</div>
+          {item.images?.length ? <MessageImages images={item.images} /> : item.messageId ? <HubThumbs messageId={item.messageId} /> : null}
+          {item.text ? <div className="bubble">{item.text}</div> : null}
         </div>
       );
     case "assistant_message":
@@ -435,7 +532,7 @@ function PermissionPrompt({ hostId, agentId, request }: { hostId: string; agentI
 
 function Composer({ hostId, agentId, running }: { hostId: string; agentId: string; running: boolean }) {
   const [text, setText] = useState("");
-  const [images, setImages] = useState<Array<{ mimeType: string; data: string; url: string }>>([]);
+  const [images, setImages] = useState<Array<{ mimeType: string; data: string; url: string; thumb: string }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addFiles = (files: Iterable<File>) => {
@@ -448,7 +545,9 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
       const reader = new FileReader();
       reader.onload = () => {
         const url = String(reader.result);
-        setImages((list) => (list.length >= 6 ? list : [...list, { mimeType: file.type, data: url.slice(url.indexOf(",") + 1), url }]));
+        void thumbnail(url).then((thumb) =>
+          setImages((list) => (list.length >= 6 ? list : [...list, { mimeType: file.type, data: url.slice(url.indexOf(",") + 1), url, thumb }])),
+        );
       };
       reader.readAsDataURL(file);
     }
@@ -462,7 +561,13 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
     setBusy(true);
     setError(null);
     try {
-      await api.send(hostId, agentId, value, images.map(({ mimeType, data }) => ({ mimeType, data })));
+      await api.send(
+        hostId,
+        agentId,
+        value,
+        images.map(({ mimeType, data }) => ({ mimeType, data })),
+        images.map((i) => i.thumb).filter(Boolean),
+      );
       setText("");
       setImages([]);
       sessionStorage.removeItem(draftKey);
@@ -696,6 +801,12 @@ function AgentMenu({
       .catch(() => {});
   }, [open, ownModes.length, fetchedModes.length, hostId, agent.provider, agent.cwd]);
   const modes = ownModes.length ? ownModes : fetchedModes;
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof api.stats>> | null>(null);
+  useEffect(() => {
+    if (open) api.stats(hostId, agentId).then(setStats).catch(() => setStats(null));
+  }, [open, hostId, agentId]);
+  const when = (iso: string | null | undefined) =>
+    iso ? new Date(iso).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
   const running = agent.status === "running" || agent.status === "initializing";
   return (
     <div className="agent-menu" ref={ref}>
@@ -753,6 +864,33 @@ function AgentMenu({
             )
           ) : null}
           {error ? <div className="error small agent-menu-error">{error}</div> : null}
+          <div className="agent-menu-sep" />
+          <dl className="agent-info">
+            <dt>만든 때</dt>
+            <dd>{when(agent.createdAt)}</dd>
+            <dt>마지막 메시지</dt>
+            <dd>{when(agent.lastUserMessageAt ?? agent.updatedAt)}</dd>
+            {stats ? (
+              <>
+                <dt>대화</dt>
+                <dd>
+                  보냄 {stats.messages}{stats.partial ? "+" : ""} · 답 {stats.replies} · 도구 {stats.tools}
+                </dd>
+              </>
+            ) : null}
+            <dt>경로</dt>
+            <dd className="mono" title={agent.cwd}>
+              {agent.cwd}
+            </dd>
+            {agent.lastError ? (
+              <>
+                <dt>마지막 오류</dt>
+                <dd className="error" title={agent.lastError}>
+                  {agent.lastError}
+                </dd>
+              </>
+            ) : null}
+          </dl>
         </div>
       ) : null}
     </div>
