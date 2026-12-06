@@ -150,17 +150,24 @@ export function Panes({
       }}
     >
       <div className="panes-handle" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="목록 폭 조절" />
-      <div className="panes-bar">
-        <button className="button small" onClick={onToggleList}>
-          {listHidden ? "목록 보기" : "목록 접기"}
+      <div className="panes-edge">
+        <button
+          type="button"
+          className="edge-tab"
+          onClick={onToggleList}
+          title={listHidden ? "목록 보기" : "목록 접기"}
+          aria-label={listHidden ? "목록 보기" : "목록 접기"}
+          aria-pressed={listHidden}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={listHidden ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
+          </svg>
         </button>
-        <span className="muted small">
-          {dragging ? (listHidden ? "" : "목록에 놓으면 닫힘") : ""}
-        </span>
-        <span className="spacer" />
         {open.length > 1 ? (
-          <a className="button small" href={location.hash.split("?")[0] || "#/"}>
-            모두 닫기
+          <a className="edge-tab" href={location.hash.split("?")[0] || "#/"} title="창 모두 닫기" aria-label="창 모두 닫기">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
           </a>
         ) : null}
       </div>

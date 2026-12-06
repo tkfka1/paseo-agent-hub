@@ -786,3 +786,12 @@ button.pane-icon { border: 0; background: none; cursor: pointer; font: inherit; 
 .rule-log { margin-top: 6px; }
 .rule-log-row { display: grid; grid-template-columns: 90px minmax(80px, 160px) 1fr; gap: 8px; padding: 3px 0; }
 .permission-rule .row { background: none; padding: 0; margin: 0; box-shadow: none; }
+/* list toggle: a small tab on the divider instead of a toolbar row */
+.panes-bar { display: none; }
+.panes-edge { position: absolute; left: -11px; top: 50%; transform: translateY(-50%); z-index: 4; display: flex; flex-direction: column; gap: 6px; }
+.app-shell[data-panes="full"] .panes-edge { left: 2px; }
+.edge-tab { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 22px; height: 34px; border-radius: 11px; cursor: pointer; color: var(--muted); background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent), 0 2px 8px -2px rgb(0 0 0 / 18%); opacity: 0.75; transition: opacity .12s, color .12s; }
+.edge-tab:hover, .edge-tab:focus-visible { opacity: 1; color: var(--text); }
+a.edge-tab { height: 22px; }
+.hk-main.close-target { outline: 2px dashed color-mix(in srgb, var(--danger) 55%, transparent); outline-offset: -6px; }
+@media (pointer: coarse) { .edge-tab { width: 28px; height: 44px; border-radius: 14px; opacity: 0.9; } a.edge-tab { height: 28px; } }
