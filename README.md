@@ -13,6 +13,8 @@ The UI is in Korean.
   - **Workspaces**: project → workspace (worktrees nested) → agent → sub-agent.
 - **Side-by-side panes**: click a card to open it on the right, drag cards in to tile up to six agents. Each pane has a live timeline with grouped tool calls, permission prompts (allow/deny), and a composer that accepts pasted or dropped images.
 - **Pane toolbar**: memo, terminal, and a ⋯ menu for mode, stop, and archive. Double-click a title to rename the agent.
+- **Permissions**: answer tool requests from the card or the pane, deny with a message (and optionally stop the turn), or apply the provider's own "always allow" suggestion. The pane header shows the permission mode; click it to switch.
+- **Hub auto-approve rules** (off until you add one): allow a tool, or shell commands that start with a given prefix, for one agent, a group, or everything. Plans, questions, and mode changes are never auto-approved, and shell rules skip any command with `; & | $ > <`, backticks, or parentheses. Rules and a log of what they approved are on the Hosts page.
 - **Memos**: attach a note to any agent. It shows on the card and in the pane, and search matches it.
 - **Search**: `Ctrl K` / `⌘K` finds agents by title, path, memo, or recent conversation text.
 - **Multi-select**: 선택 (Select) in the list toolbar, or Ctrl/⌘-click cards, then move them to a group or archive them together.

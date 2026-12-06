@@ -595,6 +595,7 @@ function Archived({ hosts, filterHost, search, now }: { hosts: Host[]; filterHos
 
 function BulkBar({ boards }: { boards: Boards }) {
   const sel = useSelection();
+  const { agents } = useLive();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -612,6 +613,19 @@ function BulkBar({ boards }: { boards: Boards }) {
     else selection.clear();
   };
   const n = targets.length;
+  // Only simple tool requests; plans and questions need the full prompt.
+  const pending = agents
+    .filter((a) => sel.keys.has(`${a.hostId}:${a.id}`))
+    .flatMap((a) => a.pendingPermissions.filter((p) => p.kind === "tool" && !p.actions?.length).map((p) => ({ a, p })));
+  const answerAll = async (behavior: "allow" | "deny") => {
+    setBusy(true);
+    setError(null);
+    const failed = (await Promise.allSettled(pending.map(({ a, p }) => api.permission(a.hostId, a.id, { requestId: p.id, behavior })))).filter(
+      (r) => r.status === "rejected",
+    ).length;
+    setBusy(false);
+    if (failed) setError(`${failed}개 실패`);
+  };
   return (
     <div className="bulk-bar">
       <strong>{n}개</strong>
@@ -645,6 +659,16 @@ function BulkBar({ boards }: { boards: Boards }) {
           보관
         </button>
       )}
+      {pending.length ? (
+        <>
+          <button type="button" className="button primary" disabled={busy} onClick={() => void answerAll("allow")}>
+            권한 {pending.length}개 허용
+          </button>
+          <button type="button" className="button" disabled={busy} onClick={() => void answerAll("deny")}>
+            거절
+          </button>
+        </>
+      ) : null}
       {error ? <span className="error small">{error}</span> : null}
       <span className="spacer" />
       <button type="button" className="button" onClick={selection.clear}>

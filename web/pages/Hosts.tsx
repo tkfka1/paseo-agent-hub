@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, api, type DirectConnection } from "../api";
+import { ApiError, api, type AutoLogEntry, type AutoRule, type DirectConnection } from "../api";
 import { useLive } from "../live";
 import type { Host } from "../types";
 
@@ -64,6 +64,7 @@ export function Hosts() {
         ))}
       </div>
 
+      <RulesPanel />
       <BackupPanel />
     </div>
   );
@@ -603,6 +604,64 @@ function HostCard({ host }: { host: Host }) {
         </div>
       )}
       {error && !(needsPassword && incorrect) ? <div className="error small">{error}</div> : null}
+    </div>
+  );
+}
+
+function RulesPanel() {
+  const { agents, boards } = useLive();
+  const [data, setData] = useState<{ rules: AutoRule[]; log: AutoLogEntry[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => void api.rules().then(setData).catch((e) => setError((e as Error).message));
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 15_000);
+    return () => clearInterval(t);
+  }, []);
+  const scopeLabel = (r: AutoRule) =>
+    r.scope.type === "all"
+      ? "모든 에이전트"
+      : r.scope.type === "group"
+        ? `그룹 ${boards.groups.find((g) => g.id === (r.scope as { id: string }).id)?.name ?? "(삭제됨)"}`
+        : (agents.find((a) => r.scope.type === "agent" && a.hostId === r.scope.hostId && a.id === r.scope.agentId)?.title ?? "에이전트");
+  const run = (p: Promise<unknown>) => void p.then(load).catch((e) => setError((e as Error).message));
+  return (
+    <div className="panel rules-panel">
+      <h3>자동 허용 규칙</h3>
+      <p className="muted small">권한 요청 창의 "허브 자동 허용…"으로 추가합니다. 계획 승인과 질문은 자동으로 허용하지 않습니다.</p>
+      {data && !data.rules.length ? <p className="muted small">규칙 없음</p> : null}
+      {data?.rules.map((r) => (
+        <div key={r.id} className={`rule-row ${r.enabled ? "" : "off"}`}>
+          <label className="check">
+            <input type="checkbox" checked={r.enabled} onChange={(e) => run(api.setRule(r.id, e.target.checked))} />
+          </label>
+          <code>
+            {r.tool}
+            {r.commandPrefix ? ` ${r.commandPrefix} …` : ""}
+          </code>
+          <span className="muted small">{scopeLabel(r)}</span>
+          <span className="spacer" />
+          <button className="icon" title="규칙 삭제" onClick={() => run(api.removeRule(r.id))}>
+            ✕
+          </button>
+        </div>
+      ))}
+      {data?.log.length ? (
+        <details className="rule-log">
+          <summary className="small">최근 자동 허용 {data.log.length}건</summary>
+          {data.log.slice(0, 30).map((l, i) => (
+            <div key={i} className="small rule-log-row">
+              <span className="muted">{new Date(l.at).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+              <span>{l.agentTitle ?? l.agentId}</span>
+              <code>
+                {l.tool}
+                {l.summary ? `: ${l.summary}` : ""}
+              </code>
+            </div>
+          ))}
+        </details>
+      ) : null}
+      {error ? <p className="error small">{error}</p> : null}
     </div>
   );
 }

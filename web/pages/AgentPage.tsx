@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
+import { PermissionPrompt } from "../components/Permission";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
@@ -165,6 +166,7 @@ export function AgentPage({
         {variant === "pane" ? (
           <div className="pane-actions">
             {paneControls}
+            {agent ? <ModeChip hostId={hostId} agent={agent} /> : null}
             <button
               type="button"
               className={`pane-icon ${noteOf(boards, hostId, agentId) ? "on" : ""}`}
@@ -213,6 +215,7 @@ export function AgentPage({
         ) : null}
         {variant === "page" ? (
           <div className="pane-actions">
+            {agent ? <ModeChip hostId={hostId} agent={agent} /> : null}
             <button
                 type="button"
                 className={`pane-icon ${noteOf(boards, hostId, agentId) ? "on" : ""}`}
@@ -286,7 +289,7 @@ export function AgentPage({
       </div>
 
       {agent?.pendingPermissions.map((request) => (
-        <PermissionPrompt key={request.id} hostId={hostId} agentId={agentId} request={request} />
+        <PermissionPrompt key={request.id} agent={agent} request={request} />
       ))}
       {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} /> : null}
       {agent?.archivedAt ? <div className="composer muted">보관됨</div> : null}
@@ -486,49 +489,6 @@ function ToolCall({ item }: { item: Extract<TimelineItem, { type: "tool_call" }>
   );
 }
 
-function PermissionPrompt({ hostId, agentId, request }: { hostId: string; agentId: string; request: PermissionRequest }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const respond = async (behavior: "allow" | "deny", selectedActionId?: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.permission(hostId, agentId, { requestId: request.id, behavior, selectedActionId });
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  };
-  const actions = request.actions?.length
-    ? request.actions
-    : [
-        { id: "", label: "허용", behavior: "allow" as const, variant: "primary" as const },
-        { id: "", label: "거절", behavior: "deny" as const, variant: "danger" as const },
-      ];
-  const input = request.input ? JSON.stringify(request.input, null, 2) : "";
-  return (
-    <div className="permission">
-      <div className="permission-head">
-        <strong>권한 요청</strong> <span className="muted">{request.title ?? request.name}</span>
-      </div>
-      {request.description ? <div className="small">{request.description}</div> : null}
-      {input ? <pre className="small">{input.slice(0, 4000)}</pre> : null}
-      <div className="actions">
-        {actions.map((action, i) => (
-          <button
-            key={`${action.id}-${i}`}
-            className={`button ${action.variant === "danger" ? "danger" : action.variant === "primary" || action.behavior === "allow" ? "primary" : ""}`}
-            disabled={busy}
-            onClick={() => void respond(action.behavior, action.id || undefined)}
-          >
-            {action.label}
-          </button>
-        ))}
-        {error ? <span className="error small">{error}</span> : null}
-      </div>
-    </div>
-  );
-}
 
 function Composer({ hostId, agentId, running }: { hostId: string; agentId: string; running: boolean }) {
   const [text, setText] = useState("");
@@ -791,16 +751,6 @@ function AgentMenu({
       setBusy(false);
     }
   };
-  const [fetchedModes, setFetchedModes] = useState<Array<{ id: string; label?: string; name?: string }>>([]);
-  const ownModes = (agent.availableModes ?? []).filter((m) => m && m.id);
-  useEffect(() => {
-    if (!open || ownModes.length || fetchedModes.length) return;
-    api
-      .providerModes(hostId, agent.provider, agent.cwd)
-      .then((r) => setFetchedModes(r.modes.filter((m) => m && m.id)))
-      .catch(() => {});
-  }, [open, ownModes.length, fetchedModes.length, hostId, agent.provider, agent.cwd]);
-  const modes = ownModes.length ? ownModes : fetchedModes;
   const [stats, setStats] = useState<Awaited<ReturnType<typeof api.stats>> | null>(null);
   useEffect(() => {
     if (open) api.stats(hostId, agentId).then(setStats).catch(() => setStats(null));
@@ -819,26 +769,6 @@ function AgentMenu({
       </button>
       {open ? (
         <div className="agent-menu-list" role="menu">
-          {modes.length ? (
-            <>
-              <div className="agent-menu-label">모드</div>
-              {modes.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={agent.currentModeId === m.id}
-                  className={agent.currentModeId === m.id ? "active" : ""}
-                  disabled={busy}
-                  onClick={() => void run(() => api.setMode(hostId, agentId, m.id))}
-                >
-                  <span className="check">{agent.currentModeId === m.id ? "✓" : ""}</span>
-                  {m.label ?? m.name ?? m.id}
-                </button>
-              ))}
-              <div className="agent-menu-sep" />
-            </>
-          ) : null}
           {running ? (
             <button type="button" role="menuitem" disabled={busy} onClick={() => void run(() => api.stop(hostId, agentId))}>
               <span className="check" />
@@ -950,6 +880,79 @@ function NoteBar({
           }
         }}
       />
+    </div>
+  );
+}
+
+/** Modes for an agent: its own list when loaded, otherwise the provider's (fetched on demand). */
+function useModes(hostId: string, agent: Agent, enabled: boolean) {
+  const own = (agent.availableModes ?? []).filter((m) => m && m.id);
+  const [fetched, setFetched] = useState<Array<{ id: string; label?: string; name?: string }>>([]);
+  useEffect(() => {
+    if (!enabled || own.length || fetched.length) return;
+    api
+      .providerModes(hostId, agent.provider, agent.cwd)
+      .then((r) => setFetched(r.modes.filter((m) => m && m.id)))
+      .catch(() => {});
+  }, [enabled, own.length, fetched.length, hostId, agent.provider, agent.cwd]);
+  return own.length ? own : fetched;
+}
+
+/** Current permission mode as a small chip; click to switch. */
+function ModeChip({ hostId, agent }: { hostId: string; agent: Agent }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const modes = useModes(hostId, agent, true);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const current = modes.find((m) => m.id === agent.currentModeId);
+  if (!modes.length && !agent.currentModeId) return null;
+  const label = current?.label ?? current?.name ?? agent.currentModeId ?? "모드";
+  const risky = /bypass|yolo|full|danger|auto/i.test(agent.currentModeId ?? "");
+  return (
+    <div className="agent-menu mode-chip-wrap" ref={ref}>
+      <button type="button" className={`mode-chip ${risky ? "risky" : ""}`} title="권한 모드" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label} ▾
+      </button>
+      {open ? (
+        <div className="agent-menu-list" role="menu">
+          <div className="agent-menu-label">권한 모드</div>
+          {modes.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={agent.currentModeId === m.id}
+              className={agent.currentModeId === m.id ? "active" : ""}
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setError(null);
+                api
+                  .setMode(hostId, agent.id, m.id)
+                  .then(() => setOpen(false))
+                  .catch((e) => setError((e as Error).message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              <span className="check">{agent.currentModeId === m.id ? "✓" : ""}</span>
+              {m.label ?? m.name ?? m.id}
+            </button>
+          ))}
+          {error ? <div className="error small agent-menu-error">{error}</div> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

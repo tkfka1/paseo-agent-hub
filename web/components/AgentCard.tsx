@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { ProviderLogo } from "./ProviderLogo";
+import { requestSummary } from "./Permission";
 import { workspaceMapKey } from "../boards";
 import { selection, useSelection } from "../selection";
 import { agentHref, isOpen } from "../router";
@@ -221,6 +222,7 @@ export function AgentCard({
           {boards.notes[`${agent.hostId}:${agent.id}`]}
         </p>
       ) : null}
+      {agent.pendingPermissions[0] ? <CardPermission agent={agent} /> : null}
       {agent.preview ? (
         <p className={`agent-card-preview ${agent.preview.role}`}>
           {agent.preview.role === "user" ? <span className="who">나</span> : null}
@@ -260,5 +262,43 @@ export function WorkspaceGroupPicker({ boards, hostId, workspaceId }: { boards: 
       label="워크스페이스 그룹"
       onPick={(groupId) => void api.assign({ kind: "workspace", hostId, id: workspaceId }, groupId)}
     />
+  );
+}
+
+/** The first waiting permission, answerable without opening the agent. Plans and questions open it instead. */
+function CardPermission({ agent }: { agent: Agent }) {
+  const request = agent.pendingPermissions[0];
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const simple = request.kind === "tool" && !request.actions?.length;
+  const answer = (behavior: "allow" | "deny") => (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setBusy(true);
+    setError(null);
+    api
+      .permission(agent.hostId, agent.id, { requestId: request.id, behavior })
+      .catch((err) => (setError((err as Error).message), setBusy(false)));
+  };
+  return (
+    <div className="card-permission" onClick={(e) => simple && e.stopPropagation()}>
+      <span className="card-permission-text" title={requestSummary(request)}>
+        {requestSummary(request)}
+        {agent.pendingPermissions.length > 1 ? <span className="muted"> 외 {agent.pendingPermissions.length - 1}</span> : null}
+      </span>
+      {simple ? (
+        <span className="card-permission-actions">
+          <button type="button" className="button small primary" disabled={busy} onClick={answer("allow")}>
+            허용
+          </button>
+          <button type="button" className="button small" disabled={busy} onClick={answer("deny")}>
+            거절
+          </button>
+        </span>
+      ) : (
+        <span className="muted small">열어서 확인</span>
+      )}
+      {error ? <span className="error small">{error}</span> : null}
+    </div>
   );
 }

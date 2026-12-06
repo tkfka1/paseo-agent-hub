@@ -9,6 +9,7 @@ import { HostManager, toAgentView } from "./hosts.js";
 import { BoardStore, COLORS } from "./boards.js";
 import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } from "./backup.js";
 import { Sealer } from "./storage.js";
+import { AutoApprover } from "./autoapprove.js";
 import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
 import { randomUUID } from "node:crypto";
@@ -30,6 +31,7 @@ app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }
 const manager = new HostManager(new HostStore(storage));
 const boards = new BoardStore(storage);
 const thumbs = new ThumbStore(storage);
+const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg));
 const notifier = new Notifier(
   storage,
   (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
@@ -138,6 +140,28 @@ app.delete("/api/hosts/:hostId", async (request) => {
   await manager.remove(hostId);
   await boards.forgetHost(hostId);
   publishBoards();
+  return { ok: true };
+});
+
+// ---- auto-approve rules ---------------------------------------------------
+const ruleScope = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("all") }),
+  z.object({ type: z.literal("group"), id: z.string().min(1).max(100) }),
+  z.object({ type: z.literal("agent"), hostId: z.string().min(1).max(100), agentId: z.string().min(1).max(200) }),
+]);
+app.get("/api/auto-approve", async () => autoApprover.list());
+app.post("/api/auto-approve", async (request) => {
+  const body = z
+    .object({ scope: ruleScope, tool: z.string().trim().min(1).max(100), commandPrefix: z.string().max(200).optional() })
+    .parse(request.body);
+  return autoApprover.add({ scope: body.scope, tool: body.tool, ...(body.commandPrefix?.trim() ? { commandPrefix: body.commandPrefix } : {}) });
+});
+app.patch("/api/auto-approve/:id", async (request) => {
+  await autoApprover.update((request.params as Any).id, z.object({ enabled: z.boolean().optional() }).parse(request.body));
+  return { ok: true };
+});
+app.delete("/api/auto-approve/:id", async (request) => {
+  await autoApprover.remove((request.params as Any).id);
   return { ok: true };
 });
 
@@ -383,11 +407,16 @@ app.post("/api/hosts/:hostId/agents/:agentId/permission", async (request) => {
       behavior: z.enum(["allow", "deny"]),
       selectedActionId: z.string().optional(),
       message: z.string().max(4000).optional(),
+      interrupt: z.boolean().optional(),
+      // Provider-defined rule updates offered in the request's `suggestions` ("always allow …").
+      updatedPermissions: z.array(z.record(z.string(), z.unknown())).max(10).optional(),
     })
     .parse(request.body);
   const response: Any = { behavior: body.behavior };
   if (body.selectedActionId) response.selectedActionId = body.selectedActionId;
   if (body.behavior === "deny" && body.message) response.message = body.message;
+  if (body.behavior === "deny" && body.interrupt) response.interrupt = true;
+  if (body.behavior === "allow" && body.updatedPermissions?.length) response.updatedPermissions = body.updatedPermissions;
   await manager.api(hostId).agents.ref(agentId).respondToPermission({ requestId: body.requestId, response } as any);
   return { ok: true };
 });
@@ -537,6 +566,7 @@ if (existsSync(config.webDir)) {
 await boards.load();
 await manager.start();
 await notifier.start(manager);
+await autoApprover.start();
 if (backupTargets.dir || backupTargets.s3) scheduleBackups(backupNow, (msg, extra) => app.log.warn(extra ?? {}, msg));
 await app.listen({ host: config.host, port: config.port });
 

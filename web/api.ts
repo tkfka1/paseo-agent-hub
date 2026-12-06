@@ -68,6 +68,10 @@ export const api = {
   usage: (refresh = false) => request<{ hosts: UsageHost[] }>("GET", `/api/usage${refresh ? "?refresh=1" : ""}`),
   stats: (hostId: string, agentId: string) =>
     request<{ messages: number; replies: number; tools: number; since: string | null; partial: boolean }>("GET", `${agentPath(hostId, agentId)}/stats`),
+  rules: () => request<{ rules: AutoRule[]; log: AutoLogEntry[] }>("GET", "/api/auto-approve"),
+  addRule: (rule: { scope: AutoRule["scope"]; tool: string; commandPrefix?: string }) => request<AutoRule>("POST", "/api/auto-approve", rule),
+  setRule: (id: string, enabled: boolean) => request<void>("PATCH", `/api/auto-approve/${encodeURIComponent(id)}`, { enabled }),
+  removeRule: (id: string) => request<void>("DELETE", `/api/auto-approve/${encodeURIComponent(id)}`),
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
   pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
   pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>
@@ -101,7 +105,14 @@ export const api = {
   permission: (
     hostId: string,
     agentId: string,
-    body: { requestId: string; behavior: "allow" | "deny"; selectedActionId?: string; message?: string },
+    body: {
+      requestId: string;
+      behavior: "allow" | "deny";
+      selectedActionId?: string;
+      message?: string;
+      interrupt?: boolean;
+      updatedPermissions?: Array<Record<string, unknown>>;
+    },
   ) => request<void>("POST", `${agentPath(hostId, agentId)}/permission`, body),
   renameAgent: (hostId: string, agentId: string, name: string) => request<void>("POST", `${agentPath(hostId, agentId)}/rename`, { name }),
   setMode: (hostId: string, agentId: string, modeId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/mode`, { modeId }),
@@ -149,4 +160,22 @@ export interface UsageHost {
   label: string;
   providers: UsageProvider[];
   error?: string;
+}
+
+export interface AutoRule {
+  id: string;
+  enabled: boolean;
+  scope: { type: "all" } | { type: "group"; id: string } | { type: "agent"; hostId: string; agentId: string };
+  tool: string;
+  commandPrefix?: string;
+  createdAt: string;
+}
+export interface AutoLogEntry {
+  at: string;
+  ruleId: string;
+  hostId: string;
+  agentId: string;
+  agentTitle: string | null;
+  tool: string;
+  summary: string;
 }

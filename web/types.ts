@@ -29,6 +29,8 @@ export interface PermissionRequest {
   description?: string;
   input?: Record<string, unknown>;
   actions?: PermissionAction[];
+  /** Provider rule updates ("always allow …"), passed back as `updatedPermissions`. */
+  suggestions?: Array<Record<string, unknown>>;
 }
 
 export interface Agent {

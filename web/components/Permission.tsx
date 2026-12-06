@@ -1,0 +1,194 @@
+import { useMemo, useState } from "react";
+import { api } from "../api";
+import { placementOf } from "../boards";
+import { useLive } from "../live";
+import type { Agent, PermissionRequest } from "../types";
+
+const SHELL_TOOLS = new Set(["Bash", "bash", "shell", "Shell", "exec_command", "run_shell_command", "terminal"]);
+const UNSAFE_SHELL = /[;&|`$<>\n\r\\(){}]/;
+
+const DESTINATION: Record<string, string> = {
+  session: "이 세션",
+  localSettings: "이 프로젝트 (내 설정)",
+  projectSettings: "이 프로젝트 (공유 설정)",
+  userSettings: "모든 프로젝트",
+  cliArg: "이 실행",
+};
+
+export function commandOf(input: Record<string, unknown> | undefined): string | null {
+  const v = input?.command ?? input?.cmd;
+  if (typeof v === "string") return v.trim();
+  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.join(" ").trim();
+  return null;
+}
+
+/** One line for a request: the command, file, or URL it touches. */
+export function requestSummary(request: PermissionRequest): string {
+  const input = request.input ?? {};
+  const target = commandOf(input) ?? input.file_path ?? input.path ?? input.url ?? input.pattern ?? "";
+  return `${request.title ?? request.name}${target ? `: ${String(target)}` : ""}`;
+}
+
+/** Human label for a provider suggestion such as Claude's `{ type: "addRules", rules: [...] }`. */
+function suggestionLabel(s: Record<string, unknown>): string {
+  const where = DESTINATION[String(s.destination ?? "")] ?? "";
+  const tail = where ? ` · ${where}` : "";
+  if (s.type === "addRules" && Array.isArray(s.rules)) {
+    const rules = (s.rules as Array<{ toolName?: string; ruleContent?: string }>).map((r) =>
+      r.ruleContent ? `${r.toolName}(${r.ruleContent})` : String(r.toolName ?? ""),
+    );
+    return `${s.behavior === "deny" ? "항상 거절" : "항상 허용"}: ${rules.join(", ")}${tail}`;
+  }
+  if (s.type === "setMode") return `모드 바꾸기: ${String(s.mode)}${tail}`;
+  if (s.type === "addDirectories" && Array.isArray(s.directories)) return `폴더 허용: ${(s.directories as string[]).join(", ")}${tail}`;
+  return `규칙 적용${tail}`;
+}
+
+export function PermissionPrompt({ agent, request }: { agent: Agent; request: PermissionRequest }) {
+  const { hostId, id: agentId } = agent;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [denying, setDenying] = useState(false);
+  const [reason, setReason] = useState("");
+  const [stop, setStop] = useState(false);
+  const [ruling, setRuling] = useState(false);
+
+  const respond = async (body: Omit<Parameters<typeof api.permission>[2], "requestId">) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.permission(hostId, agentId, { requestId: request.id, ...body });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  const actions = request.actions?.length
+    ? request.actions
+    : [
+        { id: "", label: "허용", behavior: "allow" as const, variant: "primary" as const },
+        { id: "", label: "거절", behavior: "deny" as const, variant: "danger" as const },
+      ];
+  const suggestions = (request.suggestions ?? []).filter((s) => s && typeof s === "object");
+  const input = request.input ? JSON.stringify(request.input, null, 2) : "";
+  return (
+    <div className="permission">
+      <div className="permission-head">
+        <strong>권한 요청</strong> <span className="muted">{request.title ?? request.name}</span>
+      </div>
+      {request.description ? <div className="small">{request.description}</div> : null}
+      {input ? <pre className="small">{input.slice(0, 4000)}</pre> : null}
+      <div className="actions">
+        {actions.map((action, i) => (
+          <button
+            key={`${action.id}-${i}`}
+            className={`button ${action.variant === "danger" ? "danger" : action.variant === "primary" || action.behavior === "allow" ? "primary" : ""}`}
+            disabled={busy}
+            onClick={() => void respond({ behavior: action.behavior, selectedActionId: action.id || undefined })}
+          >
+            {action.label}
+          </button>
+        ))}
+        {!request.actions?.length ? (
+          <button className="button" disabled={busy} onClick={() => setDenying(!denying)} aria-expanded={denying}>
+            이유와 함께 거절
+          </button>
+        ) : null}
+        {request.kind === "tool" ? (
+          <button className="button" disabled={busy} onClick={() => setRuling(!ruling)} aria-expanded={ruling}>
+            허브 자동 허용…
+          </button>
+        ) : null}
+        {error ? <span className="error small">{error}</span> : null}
+      </div>
+      {suggestions.length ? (
+        <div className="permission-suggestions">
+          {suggestions.map((s, i) => (
+            <button
+              key={i}
+              className="button small"
+              disabled={busy}
+              title="에이전트 쪽 설정에 규칙을 추가하고 이번 요청을 허용합니다"
+              onClick={() => void respond({ behavior: s.behavior === "deny" ? "deny" : "allow", updatedPermissions: [s] })}
+            >
+              {suggestionLabel(s)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {denying ? (
+        <form
+          className="permission-deny"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void respond({ behavior: "deny", message: reason.trim() || undefined, interrupt: stop || undefined });
+          }}
+        >
+          <textarea autoFocus rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="에이전트에게 전할 말 (예: 테스트만 돌려)" />
+          <label className="small check">
+            <input type="checkbox" checked={stop} onChange={(e) => setStop(e.target.checked)} /> 작업도 멈추기
+          </label>
+          <button className="button danger" disabled={busy}>
+            거절
+          </button>
+        </form>
+      ) : null}
+      {ruling ? <RuleForm agent={agent} request={request} onDone={() => setRuling(false)} /> : null}
+    </div>
+  );
+}
+
+function RuleForm({ agent, request, onDone }: { agent: Agent; request: PermissionRequest; onDone: () => void }) {
+  const { agents, boards } = useLive();
+  const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
+  const groupId = placementOf(agent, boards, byKey)?.groupId ?? null;
+  const group = boards.groups.find((g) => g.id === groupId);
+  const shell = SHELL_TOOLS.has(request.name);
+  const command = commandOf(request.input) ?? "";
+  const [scope, setScope] = useState<"agent" | "group" | "all">("agent");
+  // Default: the command word plus the folder of its first path argument, e.g. "touch /repo/src/".
+  const [prefix, setPrefix] = useState(() => {
+    const [word, arg] = command.split(/\s+/);
+    if (arg?.startsWith("/") && arg.includes("/", 1)) return `${word} ${arg.slice(0, arg.lastIndexOf("/") + 1)}`;
+    return [word, arg].filter(Boolean).join(" ");
+  });
+  const [error, setError] = useState<string | null>(null);
+  const unsafe = shell && UNSAFE_SHELL.test(prefix);
+  const save = async () => {
+    setError(null);
+    try {
+      await api.addRule({
+        scope: scope === "all" ? { type: "all" } : scope === "group" && groupId ? { type: "group", id: groupId } : { type: "agent", hostId: agent.hostId, agentId: agent.id },
+        tool: request.name,
+        ...(shell ? { commandPrefix: prefix } : {}),
+      });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <div className="permission-rule">
+      <div className="small">
+        허브가 다음 요청을 자동으로 허용합니다. <strong>{request.name}</strong>
+        {shell ? " 명령 중 아래로 시작하는 것만. 끝이 /이면 그 폴더 아래 전부. ; & | > 같은 기호가 든 명령은 제외." : " 도구 전체"}
+      </div>
+      {shell ? <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="명령 접두어 (예: npm test)" /> : null}
+      <div className="row">
+        <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
+          <option value="agent">이 에이전트만</option>
+          {group ? <option value="group">그룹 "{group.name}"</option> : null}
+          <option value="all">모든 에이전트</option>
+        </select>
+        <button className="button primary" disabled={(shell && (!prefix.trim() || unsafe)) || false} onClick={() => void save()}>
+          규칙 추가하고 허용
+        </button>
+        <button className="button" onClick={onDone}>
+          취소
+        </button>
+      </div>
+      {unsafe ? <div className="error small">; & | $ &gt; &lt; 같은 기호는 쓸 수 없습니다.</div> : null}
+      {error ? <div className="error small">{error}</div> : null}
+    </div>
+  );
+}

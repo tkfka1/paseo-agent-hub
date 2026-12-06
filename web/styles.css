@@ -762,3 +762,27 @@ button.pane-icon { border: 0; background: none; cursor: pointer; font: inherit; 
 @media (max-width: 640px) {
   .picker-menu.floating { top: auto !important; left: 8px !important; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-height: 60dvh !important; }
 }
+/* permission mode chip */
+.mode-chip { all: unset; box-sizing: border-box; cursor: pointer; height: 24px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--soft); white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.mode-chip:hover { color: var(--text); }
+.mode-chip.risky { color: color-mix(in srgb, var(--warn) 80%, var(--text)); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.mode-chip-wrap { align-self: center; margin-right: 2px; }
+/* permission prompt extras */
+.permission-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.permission-suggestions .button { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.permission-deny, .permission-rule { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px; border-radius: 9px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+.permission-deny label.check, .permission-rule .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.permission-deny .button { align-self: flex-start; }
+.permission-rule select { width: auto; }
+/* permission on cards */
+.card-permission { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); font-size: 12px; }
+.card-permission-text { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; font-size: 11.5px; }
+.card-permission-actions { display: flex; gap: 4px; }
+.card-permission .button.small { padding: 2px 9px; min-height: 0; font-size: 12px; }
+.rules-panel { margin-top: 18px; display: flex; flex-direction: column; gap: 6px; }
+.rule-row { display: flex; align-items: center; gap: 8px; padding: 6px 2px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.rule-row.off { opacity: 0.55; }
+.rule-row code, .rule-log-row code { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rule-log { margin-top: 6px; }
+.rule-log-row { display: grid; grid-template-columns: 90px minmax(80px, 160px) 1fr; gap: 8px; padding: 3px 0; }
+.permission-rule .row { background: none; padding: 0; margin: 0; box-shadow: none; }
