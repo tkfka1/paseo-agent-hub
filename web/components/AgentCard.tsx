@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../api";
 import { ProviderLogo } from "./ProviderLogo";
 import { workspaceMapKey } from "../boards";
@@ -25,29 +26,72 @@ export function GroupPicker({
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState("");
   const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!ref.current?.contains(t) && !menu.current?.contains(t)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    // The menu is fixed to the viewport, so it follows the button when the list scrolls.
+    const follow = (e: Event) => {
+      if (menu.current?.contains(e.target as Node)) return;
+      setTick((t) => t + 1);
     };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    window.addEventListener("resize", follow);
+    document.addEventListener("scroll", follow, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+      window.removeEventListener("resize", follow);
+      document.removeEventListener("scroll", follow, true);
+    };
   }, [open]);
+  const [tick, setTick] = useState(0);
+  // Opens below the button when it fits, otherwise above; never outside the window.
+  useLayoutEffect(() => {
+    if (!open || !button.current) return setPos(null);
+    const r = button.current.getBoundingClientRect();
+    const h = menu.current?.offsetHeight ?? 0;
+    const w = menu.current?.offsetWidth ?? 200;
+    const gap = 4;
+    const below = window.innerHeight - r.bottom - gap - 8;
+    const above = r.top - gap - 8;
+    const down = h <= below || below >= above;
+    const room = Math.max(120, down ? below : above);
+    const height = Math.min(h || room, room);
+    setPos({
+      top: down ? r.bottom + gap : r.top - gap - height,
+      left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)),
+      maxHeight: room,
+    });
+  }, [open, groups.length, current, tick]);
   const currentGroup = groups.find((g) => g.id === current);
   return (
     <div
-      className="picker"
+      className={`picker ${open ? "open" : ""}`}
       ref={ref}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
       }}
     >
-      <button className={`picker-button ${currentGroup ? `c-${currentGroup.color}` : ""}`} onClick={() => setOpen(!open)} title="그룹 지정">
+      <button ref={button} className={`picker-button ${currentGroup ? `c-${currentGroup.color}` : ""}`} onClick={() => setOpen(!open)} title="그룹 지정">
         {currentGroup ? currentGroup.name : inherited ? `${inherited} (자동)` : label} ▾
       </button>
-      {open ? (
-        <div className="picker-menu">
+      {open ? createPortal(
+        <div
+          ref={menu}
+          className="picker-menu floating"
+          style={pos ? { top: pos.top, left: pos.left, maxHeight: pos.maxHeight } : { visibility: "hidden", top: 0, left: 0 }}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
           {groups.map((g) => (
             <button
               key={g.id}
@@ -83,7 +127,8 @@ export function GroupPicker({
           >
             <input value={creating} onChange={(e) => setCreating(e.target.value)} placeholder="+ 새 그룹 이름" />
           </form>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

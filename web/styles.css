@@ -756,3 +756,9 @@ button.pane-icon { border: 0; background: none; cursor: pointer; font: inherit; 
 .agent-menu-list:has(.agent-info) { min-width: 240px; }
 .agent-info dd { white-space: normal; }
 .agent-info dd.mono { white-space: nowrap; }
+/* group picker floats above everything so cards and boards cannot clip it */
+.picker-menu.floating { position: fixed; z-index: 200; bottom: auto; right: auto; margin: 0; overflow-y: auto; min-width: 190px; }
+.agent-card-foot.hover-only:has(.picker.open) { opacity: 1; }
+@media (max-width: 640px) {
+  .picker-menu.floating { top: auto !important; left: 8px !important; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-height: 60dvh !important; }
+}
