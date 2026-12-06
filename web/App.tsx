@@ -3,6 +3,7 @@ import { api } from "./api";
 import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
+import { useAutoReload } from "./version";
 import { Usage } from "./pages/Usage";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
 import { useStored } from "./hooks";
@@ -18,6 +19,7 @@ import { bucketOf } from "./types";
 type AuthState = "checking" | "in" | "out";
 
 export function App() {
+  useAutoReload();
   const [auth, setAuth] = useState<AuthState>("checking");
 
   useEffect(() => {

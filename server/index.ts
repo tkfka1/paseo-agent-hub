@@ -55,7 +55,7 @@ if (generated) {
 const loginLimiter = new AttemptLimiter(10, 60_000);
 
 /** Static files and the login endpoint are public; everything else under /api needs a session. */
-const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout"]);
+const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout", "/api/version"]);
 app.addHook("onRequest", async (request, reply) => {
   const url = request.url.split("?")[0];
   if (!url.startsWith("/api/") || PUBLIC_API.has(url)) return;
@@ -210,6 +210,22 @@ const pushSub = z.object({
   endpoint: z.string().url().max(2048),
   keys: z.object({ p256dh: z.string().max(256), auth: z.string().max(128) }),
 });
+// Build id of the frontend being served, so open tabs can notice a deploy and reload.
+const webVersion = await (async () => {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const { createHash } = await import("node:crypto");
+    const html = await readFile(`${config.webDir}/index.html`, "utf8");
+    return createHash("sha256").update(html).digest("hex").slice(0, 12);
+  } catch {
+    return "dev";
+  }
+})();
+app.get("/api/version", async (_request, reply) => {
+  reply.header("cache-control", "no-store");
+  return { version: webVersion };
+});
+
 app.get("/api/push/key", async () => ({ publicKey: notifier.publicKey }));
 app.post("/api/push/status", async (request) => ({ subscribed: notifier.has(z.object({ endpoint: z.string() }).parse(request.body).endpoint) }));
 app.post("/api/push/subscribe", async (request) => {
@@ -556,7 +572,16 @@ app.get("/api/ws", { websocket: true }, (socket) => {
 
 // ---- web app -----------------------------------------------------------------
 if (existsSync(config.webDir)) {
-  await app.register(fastifyStatic, { root: config.webDir, wildcard: false });
+  await app.register(fastifyStatic, {
+    root: config.webDir,
+    wildcard: false,
+    // The page and the service worker must always be fresh; hashed assets can be cached for good.
+    setHeaders: (res, file) => {
+      if (/\.(html|webmanifest)$|sw\.js$/.test(file)) res.header("cache-control", "no-cache");
+      else if (/[\\/]assets[\\/]/.test(file)) res.header("cache-control", "public, max-age=31536000, immutable");
+    },
+    cacheControl: false,
+  });
   app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
     if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "Not found" });
     return reply.sendFile("index.html");
