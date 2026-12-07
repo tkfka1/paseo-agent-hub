@@ -324,7 +324,34 @@ function DropZone({
         e.preventDefault();
         setOver(false);
         const target = readDrop(e);
-        if (target) void api.assign({ kind: "agent", ...target }, groupId);
+        if (!target) return;
+        // Anywhere in the box counts: above the first card (header, top gap) puts it first,
+        // below the last one puts it last, otherwise between the cards around the pointer.
+        const moved = `${target.hostId}:${target.id}`;
+        const cards = [...e.currentTarget.querySelectorAll<HTMLElement>(".agent-card[data-agent]")];
+        const keys = cards.map((c) => c.dataset.agent!).filter((k) => k !== moved);
+        // Above the list (the header) is first, below it is last; inside it, only cards that are
+        // actually visible count, since a scrolled box has cards out of view above and below.
+        const list = e.currentTarget.querySelector<HTMLElement>(".card-list")?.getBoundingClientRect();
+        let at = keys.length;
+        if (!list || e.clientY < list.top) at = 0;
+        else if (e.clientY <= list.bottom) {
+          for (const c of cards) {
+            if (c.dataset.agent === moved) continue;
+            const r = c.getBoundingClientRect();
+            if (r.bottom < list.top || r.top > list.bottom) continue;
+            if (e.clientY < r.top + r.height / 2) {
+              at = keys.indexOf(c.dataset.agent!);
+              break;
+            }
+          }
+        }
+        void (async () => {
+          const inside = cards.some((c) => c.dataset.agent === moved);
+          if (!inside) await api.assign({ kind: "agent", ...target }, groupId);
+          keys.splice(at, 0, moved);
+          await api.setItemOrder(groupId ?? "unmapped", keys);
+        })();
       }}
     >
       {children}
