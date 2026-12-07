@@ -1063,3 +1063,8 @@ body.box-resizing .board.resizable { transition: none; }
 .dock-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-why { flex: none; font-size: 10.5px; padding: 0 5px; border-radius: 5px; color: color-mix(in srgb, var(--warn) 80%, var(--text)); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 @media (max-width: 899.98px) { .dock { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); width: 220px; } }
+/* the dock lives in the agent list column, at its bottom-right; never over the chat panes */
+.app-shell .hk-main { position: relative; }
+.hk-main > .dock { position: absolute; right: 12px; bottom: 12px; }
+.app-shell[data-panes] .hk-main > .dock { bottom: 12px; }
+@media (max-width: 899.98px) { .hk-main > .dock { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); } }

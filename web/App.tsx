@@ -267,10 +267,10 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "settings" ? <Settings /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
+        <Dock />
       </main>
 
       <Shortcuts open={paneOpen ? open : []} />
-      <Dock />
       {paneOpen ? (
         <Panes
           open={open}
