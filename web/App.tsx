@@ -11,6 +11,7 @@ import { useAutoReload } from "./version";
 import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
 import { Usage } from "./pages/Usage";
+import { FavoritesPage } from "./pages/Favorites";
 import { Settings } from "./pages/Settings";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
 import { useStored, usePrefs } from "./hooks";
@@ -101,6 +102,8 @@ function titleOf(route: Route): string {
       return "사용량";
     case "settings":
       return "설정";
+    case "favorites":
+      return "즐겨찾기 에이전트";
     default:
       return route.view === "workspaces" ? "워크스페이스" : "내 그룹";
   }
@@ -213,6 +216,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {navLink(href({ page: "dashboard", view: "groups" }), "내 그룹", "users", view === "groups", attention)}
             {navLink(href({ page: "dashboard", view: "workspaces" }), "워크스페이스", "folder", view === "workspaces")}
             {navLink(href({ page: "new" }), "새 에이전트", "plus", route.page === "new")}
+            {navLink(href({ page: "favorites" }), "즐겨찾기 에이전트", "star", route.page === "favorites")}
             {navLink(href({ page: "usage" }), "사용량", "gauge", route.page === "usage")}
             {navLink(href({ page: "hosts" }), "호스트", "server", route.page === "hosts", offline, true)}
             {navLink(href({ page: "settings" }), "설정", "gear", route.page === "settings")}
@@ -280,6 +284,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "hosts" ? <Hosts /> : null}
           {route.page === "new" ? <NewAgent /> : null}
           {route.page === "usage" ? <Usage /> : null}
+          {route.page === "favorites" ? <FavoritesPage /> : null}
           {route.page === "settings" ? <Settings /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>

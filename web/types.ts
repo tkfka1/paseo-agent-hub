@@ -94,6 +94,8 @@ export interface Boards {
   order?: Record<string, string[]>;
   /** Starred agents, `${hostId}:${agentId}` */
   favorites?: string[];
+  /** Agent whose chat sits beside the favorites list, `${hostId}:${agentId}` */
+  controller?: string | null;
 }
 
 export const GROUP_COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "gray"];

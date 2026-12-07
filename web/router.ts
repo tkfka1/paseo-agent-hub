@@ -22,6 +22,7 @@ export type Route =
   | { page: "new" }
   | { page: "usage" }
   | { page: "settings" }
+  | { page: "favorites" }
   | { page: "agent"; hostId: string; agentId: string };
 
 function parse(hash: string): Route {
@@ -31,6 +32,7 @@ function parse(hash: string): Route {
   if (parts[0] === "new") return { page: "new" };
   if (parts[0] === "usage") return { page: "usage" };
   if (parts[0] === "settings") return { page: "settings" };
+  if (parts[0] === "favorites") return { page: "favorites" };
   if (parts[0] === "agent" && parts[1] && parts[2]) return { page: "agent", hostId: parts[1], agentId: parts[2] };
   const open = (new URLSearchParams(query).get("open") ?? "")
     .split(",")
@@ -51,6 +53,8 @@ export function href(route: Route | { page: "dashboard"; view?: View; open?: Age
       return "#/usage";
     case "settings":
       return "#/settings";
+    case "favorites":
+      return "#/favorites";
     case "agent":
       return `#/agent/${encodeURIComponent(route.hostId)}/${encodeURIComponent(route.agentId)}`;
     default: {

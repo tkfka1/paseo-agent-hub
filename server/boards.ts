@@ -22,6 +22,8 @@ export interface Boards {
   order: Record<string, string[]>;
   /** Starred agents, `${hostId}:${agentId}`, in the order they were starred */
   favorites: string[];
+  /** The agent whose chat sits next to the favorites list and looks after them, `${hostId}:${agentId}` */
+  controller: string | null;
 }
 
 export type MapTarget = { kind: "agent" | "workspace"; hostId: string; id: string };
@@ -33,7 +35,7 @@ export function targetKey(target: MapTarget): string {
 }
 
 export class BoardStore {
-  private boards: Boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: [] };
+  private boards: Boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: [], controller: null };
   constructor(private readonly storage: Storage) {}
 
   async load(): Promise<Boards> {
@@ -44,6 +46,7 @@ export class BoardStore {
       notes: parsed.notes ?? {},
       order: parsed.order ?? {},
       favorites: parsed.favorites ?? [],
+      controller: parsed.controller ?? null,
     };
     return this.get();
   }
@@ -55,6 +58,7 @@ export class BoardStore {
       notes: { ...this.boards.notes },
       order: Object.fromEntries(Object.entries(this.boards.order).map(([k, v]) => [k, [...v]])),
       favorites: [...this.boards.favorites],
+      controller: this.boards.controller,
     };
   }
 
@@ -132,11 +136,17 @@ export class BoardStore {
     await this.save();
   }
 
+  async setController(key: string | null): Promise<void> {
+    this.boards.controller = key;
+    await this.save();
+  }
+
   /** Drops mappings for a removed host. */
   async forgetHost(hostId: string): Promise<void> {
     for (const key of Object.keys(this.boards.assign)) if (key.startsWith(`${hostId}:`)) delete this.boards.assign[key];
     for (const key of Object.keys(this.boards.notes)) if (key.startsWith(`${hostId}:`)) delete this.boards.notes[key];
     this.boards.favorites = this.boards.favorites.filter((k) => !k.startsWith(`${hostId}:`));
+    if (this.boards.controller?.startsWith(`${hostId}:`)) this.boards.controller = null;
     for (const [box, keys] of Object.entries(this.boards.order)) this.boards.order[box] = keys.filter((k) => !k.startsWith(`${hostId}:`));
     await this.save();
   }

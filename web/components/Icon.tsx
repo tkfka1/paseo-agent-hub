@@ -1,6 +1,7 @@
 /** Line icons from the hkaiservice sprite (24px grid, 1.75 stroke). */
 const PATHS: Record<string, string> = {
   menu: "M4 6h16M4 12h16M4 18h16",
+  star: "m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
   x: "M18 6 6 18M6 6l12 12",
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   plus: "M12 5v14M5 12h14",
