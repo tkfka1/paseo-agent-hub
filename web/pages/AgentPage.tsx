@@ -5,7 +5,7 @@ import { CopyButton } from "../components/Copy";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
-import { href, navigate } from "../router";
+import { href, navigate, backHref } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, noteOf, type Agent, type Cursor, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
 import { Markdown } from "../components/Markdown";
 import { TerminalPanel } from "../components/TerminalPanel";
@@ -154,7 +154,7 @@ export function AgentPage({
     <div className={`agent-page ${variant}`}>
       <header className="agent-head">
         {variant === "page" ? (
-          <a className="back" href={href({ page: "dashboard", open: [{ hostId, agentId }] })} aria-label="목록으로">
+          <a className="back" href={backHref({ hostId, agentId })} aria-label="목록으로">
             ←
           </a>
         ) : null}
@@ -599,7 +599,14 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
             void send();
           }
         }}
-        rows={3}
+        rows={matchMedia("(pointer: coarse)").matches ? 1 : 3}
+        onInput={(e) => {
+          // Grow with the text on phones, up to about six lines.
+          const t = e.currentTarget;
+          if (!matchMedia("(pointer: coarse)").matches) return;
+          t.style.height = "auto";
+          t.style.height = `${Math.min(t.scrollHeight, 160)}px`;
+        }}
         enterKeyHint="enter"
       />
       <div className="composer-actions">

@@ -69,6 +69,22 @@ export function useRoute(): Route {
 /** Below 900px there is no right pane; agents open on their own page. */
 export const COMPACT_QUERY = "(max-width: 899.98px)";
 
+const LIST_KEY = "agent-hub:last-list";
+/** Remembers which list view (groups or workspaces, with its query) the user came from. */
+export function rememberList(hash: string): void {
+  sessionStorage.setItem(LIST_KEY, hash.replace(/[?&]open=[^&]*/, "").replace(/\?$/, "") || "#/");
+}
+/**
+ * Where "←" on an agent page goes. On a phone that is just the list; on wider screens the list
+ * with this agent still open beside it.
+ */
+export function backHref(ref: AgentRef): string {
+  const list = sessionStorage.getItem(LIST_KEY) ?? "#/";
+  if (matchMedia(COMPACT_QUERY).matches) return list;
+  const view = list.startsWith("#/workspaces") ? "workspaces" : "groups";
+  return href({ page: "dashboard", view, open: [ref] });
+}
+
 export const MAX_PANES = 6;
 const same = (a: AgentRef, b: AgentRef) => a.hostId === b.hostId && a.agentId === b.agentId;
 

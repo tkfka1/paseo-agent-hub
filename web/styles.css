@@ -838,3 +838,34 @@ a.agent-card-title { align-items: center; }
 a.agent-card-title .plogo-mark { margin-top: 0; }
 .agent-avatar .plogo-mark { width: 22px !important; height: 22px !important; }
 .toolbar { flex-wrap: wrap; } .toolbar .search { flex: 1 1 180px; }
+/* phones */
+@media (pointer: coarse) {
+  /* iOS zooms the page when an input with text under 16px gets focus. */
+  input, select, textarea { font-size: 16px !important; }
+}
+@media (max-width: 899.98px) {
+  /* Agent chat fills the screen: no top bar or outer margins; the agent header has "←". */
+  .app-shell[data-route="agent"] .hk-main__header { display: none; }
+  .app-shell[data-route="agent"] .hk-main,
+  .app-shell[data-route="agent"] .hk-main__body { padding: 0 !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+  .app-shell[data-route="agent"] .hk-main__body > .agent-page { height: 100dvh; min-height: 0; border-radius: 0; }
+  .app-shell[data-route="agent"] .agent-page .agent-head { padding-top: max(10px, env(safe-area-inset-top)); }
+  .app-shell[data-route="agent"] .agent-page .composer { padding: 8px 10px max(8px, env(safe-area-inset-bottom)); flex-direction: row; align-items: flex-end; gap: 6px; }
+  .app-shell[data-route="agent"] .agent-page .composer textarea { flex: 1; min-height: 42px; max-height: 160px; padding: 9px 12px; resize: none; }
+  .app-shell[data-route="agent"] .agent-page .composer-actions { flex: none; gap: 4px; }
+  .app-shell[data-route="agent"] .agent-page .composer-actions .button.primary { min-height: 42px; padding: 0 14px; }
+  .app-shell[data-route="agent"] .agent-page .composer-images { order: -1; flex-basis: 100%; }
+  .app-shell[data-route="agent"] .agent-page .composer { flex-wrap: wrap; }
+}
+@media (max-width: 899.98px) {
+  .app-shell[data-route="agent"] .hk-main__body > .agent-page { padding: 0 !important; gap: 0 !important; }
+  .app-shell[data-route="agent"] .agent-page .agent-head { border-radius: 0; margin: 0; }
+  .app-shell[data-route="agent"] .agent-page .timeline { padding-left: 14px; padding-right: 14px; }
+  .app-shell[data-route="agent"] .agent-page .composer { border-radius: 0; margin: 0; }
+}
+@media (pointer: coarse) {
+  /* Phones: copy a whole reply with a small icon only, so it does not crowd every message. */
+  .msg.assistant > .msg-copy { opacity: 0.6; height: 26px; padding: 0 6px; box-shadow: none; background: none; }
+  .msg.assistant > .msg-copy .copy-label { display: none; }
+  .msg.assistant > .msg-copy.ok .copy-label { display: inline; }
+}

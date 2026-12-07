@@ -15,7 +15,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { Hosts } from "./pages/Hosts";
 import { Login } from "./pages/Login";
 import { NewAgent } from "./pages/NewAgent";
-import { COMPACT_QUERY, href, useRoute, type Route } from "./router";
+import { COMPACT_QUERY, href, rememberList, useRoute, type Route } from "./router";
 import { bucketOf } from "./types";
 
 type AuthState = "checking" | "in" | "out";
@@ -125,6 +125,10 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [drawer]);
 
+  useEffect(() => {
+    if (route.page === "dashboard") rememberList(location.hash || "#/");
+  }, [hash]);
+
   // Phones have no right pane: an agent opened there goes to its own page.
   const open = route.page === "dashboard" ? route.open : [];
   const last = open[open.length - 1];
@@ -153,6 +157,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       data-drawer={drawer && !wide ? "open" : undefined}
       data-chat="closed"
       data-panes={paneOpen ? (list.hidden ? "full" : "split") : undefined}
+      data-route={route.page}
       style={paneOpen && !list.hidden ? ({ "--list-w": `${list.width}px` } as React.CSSProperties) : undefined}
     >
       <div className="hk-sidebar" id="hk-sidebar" role={drawer && !wide ? "dialog" : undefined} aria-modal={drawer && !wide ? true : undefined}>
