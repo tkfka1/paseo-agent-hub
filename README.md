@@ -22,7 +22,7 @@ The UI is in Korean.
 - **Split panes**: click a card to open it on the right. Drop a card or a pane header on an edge of a pane to split left, right, above, or below; in the middle to swap or replace. Drag the gaps to resize. The layout lives in the URL. Up to six agents.
 - Live timeline with grouped tool calls, one-click copy for code and replies, and images you paste or drop.
 - Header: rename, permission mode, model and thinking level, provider switches such as Auto Accept, memo, files, terminal, and ⋯ (stop, archive, details).
-- **Files** and **terminal** open as panes of their own, right of the chat (on a phone or the full-page view, beside it). Files: browse the agent's working folder, preview text and images, copy, download; access stays inside that folder. Closing the chat closes its files and terminal panes too.
+- **Files** and **terminal** open as panes of their own, right of the chat (on a phone or the full-page view, beside it). Files: browse the agent's working folder, preview text and images, copy, download; access stays inside that folder. Closing the chat closes its files and terminal panes too. The terminal is a real one (xterm.js on Paseo's terminal stream): type straight into it, full-screen programs like top or vim work, and it follows the pane's size; on a phone a key row adds Esc, Tab, Ctrl+C/D and arrows.
 - **Sending while it works**: wait for the turn, join it, or stop it and start over. "Send when done" messages are handed over one turn at a time (or all together, if you prefer), and can be edited, deleted, or sent right away.
 
 **Permissions**

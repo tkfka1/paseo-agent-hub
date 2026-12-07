@@ -210,10 +210,6 @@ export const api = {
     request<Terminal[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/workspaces/${encodeURIComponent(workspaceId)}/terminals`),
   createTerminal: (hostId: string, workspaceId: string) =>
     request<Terminal>("POST", `/api/hosts/${encodeURIComponent(hostId)}/workspaces/${encodeURIComponent(workspaceId)}/terminals`),
-  capture: (hostId: string, terminalId: string) =>
-    request<{ lines: string[] }>("GET", `/api/hosts/${encodeURIComponent(hostId)}/terminals/${encodeURIComponent(terminalId)}/capture`),
-  terminalInput: (hostId: string, terminalId: string, body: { text?: string; keys?: string }) =>
-    request<void>("POST", `/api/hosts/${encodeURIComponent(hostId)}/terminals/${encodeURIComponent(terminalId)}/input`, body),
   killTerminal: (hostId: string, terminalId: string) =>
     request<void>("DELETE", `/api/hosts/${encodeURIComponent(hostId)}/terminals/${encodeURIComponent(terminalId)}`),
 };

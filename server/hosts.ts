@@ -457,6 +457,39 @@ export class HostConnection {
     return [...this.workspaces.values()].some((w) => /^[a-zA-Z]:[\\/]/.test(w.directory));
   }
 
+  /**
+   * Streams a terminal like a real one: the daemon replays the screen (ANSI) and then sends live
+   * output; `input` sends keystrokes as-is and `resize` follows the browser's terminal size.
+   */
+  openTerminal(
+    terminalId: string,
+    size: { rows: number; cols: number },
+    onData: (data: Uint8Array) => void,
+    onEnd: (reason: string) => void,
+  ): { input: (data: string) => void; resize: (rows: number, cols: number) => void; close: () => void } {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const c = this.client as Any;
+    const sub: Any = c.observeTerminal(
+      terminalId,
+      (event: Any) => {
+        if (event.type === "output") onData(event.data);
+        else if (event.type === "replay" && event.replay?.type === "data") onData(event.replay.data);
+      },
+      { restore: { mode: "full-snapshot", scrollbackLines: 2000, size } },
+    );
+    sub.subscribe({
+      snapshot: () => {},
+      update: (message: Any) => message?.type === "terminal_stream_exit" && onEnd(message.payload?.error ? "observe-failed" : "exited"),
+      error: () => onEnd("error"),
+    });
+    c.sendTerminalInput(terminalId, { type: "resize", rows: size.rows, cols: size.cols, intent: "claim" });
+    return {
+      input: (data) => c.sendTerminalInput(terminalId, { type: "input", data }),
+      resize: (rows, cols) => c.sendTerminalInput(terminalId, { type: "resize", rows, cols, intent: "update" }),
+      close: () => void sub.release().catch(() => {}),
+    };
+  }
+
   /** Hosts this daemon is connected to (its own fleet), by serverId. */
   async fleetServerIds(): Promise<Set<string>> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
