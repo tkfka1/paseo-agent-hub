@@ -8,7 +8,7 @@ import { workspaceMapKey } from "../boards";
 import { selection, useSelection } from "../selection";
 import { usePrefs } from "../hooks";
 import { agentHref, isOpen, openAgent, opensInTab } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, turnTiming, type Agent, type BoardGroup, type Boards, type Host } from "../types";
+import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
 
@@ -170,7 +170,7 @@ export function StatusPill({ agent }: { agent: Agent }) {
   return (
     <span className={`pill ${bucket}`}>
       <i className={`dot ${bucket}`} />
-      {agent.pendingPermissions.length ? `권한 요청 ${agent.pendingPermissions.length}` : BUCKET_LABEL[bucket]}
+      {statusLabel(agent)}
     </span>
   );
 }

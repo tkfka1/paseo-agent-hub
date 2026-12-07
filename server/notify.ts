@@ -11,6 +11,8 @@ export type AlertKind = "permission" | "finished" | "error";
 function attentionOf(agent: AgentView): string | null {
   if ((agent.pendingPermissions as unknown[]).length > 0) return "권한 요청";
   if (agent.status === "error") return "오류";
+  // The turn ended but its background work is still going: not finished yet (alert when it is).
+  if (agent.backgroundRunning > 0 && agent.attentionReason !== "permission") return null;
   if (agent.requiresAttention) return agent.attentionReason === "finished" ? "작업 완료" : "확인 필요";
   return null;
 }

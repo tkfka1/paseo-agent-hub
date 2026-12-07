@@ -56,6 +56,8 @@ export interface Agent {
   archivedAt: string | null;
   lastError: string | null;
   turnStartedAt?: string | null;
+  /** Background work still running after the turn (shells, sub-agents). */
+  backgroundRunning?: number;
   lastTurn?: { startedAt: string; endedAt: string } | null;
   toggles?: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   queued?: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean }>;
@@ -152,10 +154,22 @@ export interface Terminal {
 export type Bucket = "attention" | "running" | "error" | "idle";
 
 export function bucketOf(agent: Agent): Bucket {
-  if (agent.pendingPermissions.length > 0 || agent.attentionReason === "permission" || agent.requiresAttention) return "attention";
+  if (agent.pendingPermissions.length > 0 || agent.attentionReason === "permission") return "attention";
   if (agent.status === "running" || agent.status === "initializing") return "running";
+  // The turn ended but background work (a shell, a sub-agent) is still going: still working, not "finished".
+  if ((agent.backgroundRunning ?? 0) > 0 && agent.status !== "error") return "running";
+  if (agent.requiresAttention) return "attention";
   if (agent.status === "error") return "error";
   return "idle";
+}
+
+/** Status words for an agent: "백그라운드 실행 2" when only background work is going. */
+export function statusLabel(agent: Agent): string {
+  if (agent.pendingPermissions.length) return `권한 요청 ${agent.pendingPermissions.length}`;
+  const b = bucketOf(agent);
+  if (b === "running" && agent.status !== "running" && agent.status !== "initializing" && (agent.backgroundRunning ?? 0) > 0)
+    return `백그라운드 실행 ${agent.backgroundRunning}`;
+  return BUCKET_LABEL[b];
 }
 
 export const BUCKETS: Bucket[] = ["attention", "running", "error", "idle"];

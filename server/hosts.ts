@@ -44,6 +44,8 @@ export interface AgentView {
   parentAgentId: string | null;
   archivedAt: string | null;
   activeTurn: unknown;
+  /** Background work the agent left running after its turn (Paseo's backgroundWork: shells, sub-agents). */
+  backgroundRunning: number;
   /** When the running turn started (Paseo's activeTurn), null when not running. */
   turnStartedAt: string | null;
   /** The last finished turn, recorded by the hub when the agent stopped running. */
@@ -96,6 +98,7 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
     archivedAt: agent.archivedAt ?? null,
     activeTurn: agent.activeTurn ?? null,
     turnStartedAt: agent.status === "running" ? (agent.activeTurn?.startedAt ?? null) : null,
+    backgroundRunning: Number(agent.backgroundWork?.runningCount ?? agent.backgroundWork?.count ?? 0) || 0,
     lastTurn: null,
     lastError: agent.lastError ?? null,
     // Provider switches the agent offers (for example ACP "auto_accept") and their current values.

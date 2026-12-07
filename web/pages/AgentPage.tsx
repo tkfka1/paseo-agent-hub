@@ -71,7 +71,7 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate, backHref, isOpen, toolHref } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, formatClock, formatDuration, noteOf, turnTiming, type Agent, type Cursor, type ProviderInfo, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
+import { BUCKET_LABEL, bucketOf, statusLabel, formatAgo, formatClock, formatDuration, noteOf, turnTiming, type Agent, type Cursor, type ProviderInfo, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
 import { Markdown } from "../components/Markdown";
 import { TerminalPanel } from "../components/TerminalPanel";
 
@@ -261,7 +261,7 @@ export function AgentPage({
         <div className="agent-head-main">
           <AgentTitle hostId={hostId} agentId={agentId} title={agent?.title ?? null} />
           <div className="muted small">
-            <i className={`dot ${bucket}`} /> <span role="status">{BUCKET_LABEL[bucket]}</span>
+            <i className={`dot ${bucket}`} /> <span role="status">{agent ? statusLabel(agent) : BUCKET_LABEL[bucket]}</span>
             {agent ? (
               <>
                 {" · "}

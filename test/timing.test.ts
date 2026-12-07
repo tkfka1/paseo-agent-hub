@@ -17,3 +17,12 @@ test("running agents show minutes so far, finished ones how long the turn took",
   assert.equal(turnTiming(done, now)?.text, "3분 12초 걸림");
   assert.equal(turnTiming({ status: "idle" } as Agent, now), null);
 });
+
+test("an agent whose turn ended but whose background work runs is still running, not finished", async () => {
+  const { bucketOf, statusLabel } = await import("../web/types.ts");
+  const a = { status: "idle", pendingPermissions: [], requiresAttention: true, attentionReason: "finished", backgroundRunning: 2 } as unknown as Agent;
+  assert.equal(bucketOf(a), "running");
+  assert.equal(statusLabel(a), "백그라운드 실행 2");
+  assert.equal(bucketOf({ ...a, backgroundRunning: 0 }), "attention");
+  assert.equal(bucketOf({ ...a, pendingPermissions: [{}] } as Agent), "attention");
+});

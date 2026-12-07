@@ -23,7 +23,7 @@ export function Dock() {
     // What Paseo says the agent is waiting for, in words.
     const [why, tone] =
       bucketOf(a) === "running"
-        ? ["실행 중", "running"]
+        ? [a.status === "running" || a.status === "initializing" ? "실행 중" : `백그라운드 ${a.backgroundRunning ?? ""}`.trim(), "running"]
         : a.pendingPermissions.length || a.attentionReason === "permission"
           ? ["권한 요청", "attention"]
           : a.attentionReason === "error"
