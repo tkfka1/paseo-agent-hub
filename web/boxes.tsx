@@ -70,7 +70,12 @@ export function ResizeHandles({ id, box }: { id: string; box: React.RefObject<HT
     const step = (card?.getBoundingClientRect().height ?? 140) + 8;
     const x0 = e.clientX;
     const y0 = e.clientY;
-    const base = size;
+    // Start from what is on screen now (a box with one card is one card tall), not from the
+    // default, so a small drag never makes the box jump.
+    const list = el.querySelector<HTMLElement>(".card-list");
+    const shown = list ? Math.max(1, Math.round((list.getBoundingClientRect().height + 8) / step)) : 0;
+    const cols = Math.max(1, Math.round((el.getBoundingClientRect().width + grid.gap) / (grid.colWidth + grid.gap)));
+    const base = { w: Math.min(grid.cols, cols), h: Math.min(12, shown) };
     let next = base;
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - x0;
@@ -78,8 +83,10 @@ export function ResizeHandles({ id, box }: { id: string; box: React.RefObject<HT
       const sx = edge.includes("e") ? dx : edge.includes("w") ? -dx : 0;
       const sy = edge.includes("s") ? dy : edge.includes("n") ? -dy : 0;
       const w = Math.max(1, Math.min(grid.cols, base.w + Math.round(sx / (grid.colWidth + grid.gap))));
-      const h = Math.max(1, Math.min(12, base.h + Math.round(sy / step)));
-      if (w !== next.w || h !== next.h) {
+      const raw = base.h + Math.round(sy / step);
+      // An empty box (0 cards tall) only grows once the drag reaches a whole card.
+      const h = base.h === 0 && raw <= 0 ? next.h : Math.max(1, Math.min(12, raw));
+      if ((w !== next.w || h !== next.h) && !(base.h === 0 && h === 0)) {
         next = { w, h };
         setLive(next);
         setSize(next);

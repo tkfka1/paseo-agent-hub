@@ -834,7 +834,9 @@ function CardList({ children, visible: override, fill }: { children: React.React
     if (!el) return;
     const measure = () => {
       const cards = [...el.querySelectorAll<HTMLElement>(".agent-card")];
-      if (cards[0]) setStep(cards[0].getBoundingClientRect().height + 8);
+      // Same card height the resize handles use, also for an empty box.
+      const sample = cards[0] ?? document.querySelector<HTMLElement>(".board .agent-card");
+      if (sample) setStep(sample.getBoundingClientRect().height + 8);
       if (cards.length <= visible) return setMax(null);
       // Up to the top of the first hidden card's bundle (or the card itself), so `visible` cards show.
       const top = (e: HTMLElement) => e.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
