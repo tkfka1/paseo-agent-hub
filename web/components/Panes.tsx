@@ -1,53 +1,70 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DRAG_TYPE } from "./AgentCard";
 import { AgentPage } from "../pages/AgentPage";
-import { agentHref, closePaneHref, movePaneHref, type AgentRef } from "../router";
+import { agentHref, closePaneHref, dropHref, resizeHref, type AgentRef } from "../router";
+import type { LayoutNode, Zone } from "../layout";
 
 export const PANE_TYPE = "application/x-agent-hub-pane";
-const MIN_PANE = 380;
 const key = (r: AgentRef) => `${r.hostId}:${r.agentId}`;
 
-/** Columns for n panes in a given width: as many as fit, then balanced so rows are even. */
-function columnsFor(n: number, width: number): number {
-  const fit = Math.max(1, Math.floor(width / MIN_PANE));
-  const max = Math.min(n, fit, 3);
-  const rows = Math.ceil(n / max);
-  return Math.ceil(n / rows);
+/** Which part of a pane the pointer is over: an edge (split that way) or the middle (replace). */
+function zoneAt(rect: DOMRect, x: number, y: number): Zone {
+  const fx = (x - rect.left) / rect.width;
+  const fy = (y - rect.top) / rect.height;
+  const edges: Array<[Zone, number]> = [
+    ["left", fx],
+    ["right", 1 - fx],
+    ["top", fy],
+    ["bottom", 1 - fy],
+  ];
+  const [zone, d] = edges.sort((a, b) => a[1] - b[1])[0];
+  return d < 0.28 ? zone : "center";
 }
 
-type Drop = { index: number; target: string | null; side: "before" | "after" };
+const ZONE_HINT: Record<Zone, string> = {
+  left: "왼쪽에 나란히",
+  right: "오른쪽에 나란히",
+  top: "위에 쌓기",
+  bottom: "아래에 쌓기",
+  center: "이 창과 바꾸기",
+};
+
+function readDragged(e: React.DragEvent): AgentRef | null {
+  try {
+    const pane = e.dataTransfer.getData(PANE_TYPE);
+    if (pane) return JSON.parse(pane) as AgentRef;
+    const card = e.dataTransfer.getData(DRAG_TYPE);
+    if (card) {
+      const { hostId, id } = JSON.parse(card);
+      return { hostId, agentId: id };
+    }
+  } catch {
+    /* not ours */
+  }
+  return null;
+}
 
 /**
- * Open agents on the right, tiled by count. Everything moves by dragging:
- * a pane header reorders panes, a card dropped here opens at that spot,
- * a pane dropped on the list closes it, and the left edge resizes the list.
+ * Open agents on the right as a split layout. Drag a card or a pane header onto a pane:
+ * an edge splits that pane in that direction, the middle replaces it (two panes trade places).
+ * Dividers resize; a pane dropped on the list closes; the left edge resizes the list.
  */
 export function Panes({
   open,
+  layout,
   listHidden,
   onToggleList,
   onResizeList,
 }: {
   open: AgentRef[];
+  layout: LayoutNode;
   listHidden: boolean;
   onToggleList: () => void;
   onResizeList: (width: number) => void;
 }) {
-  const grid = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(1200);
-  const [drop, setDrop] = useState<Drop | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const previous = useRef<string[]>([]);
-
-  useLayoutEffect(() => {
-    const el = grid.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
-    ro.observe(el);
-    setWidth(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
 
   useEffect(() => {
     const keys = open.map(key);
@@ -89,16 +106,6 @@ export function Panes({
     };
   }, []);
 
-  /** Where something dropped at (x, y) goes: before or after the pane under the pointer. */
-  const dropAt = (x: number, y: number): Drop => {
-    const slot = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-pane]");
-    if (!slot) return { index: open.length, target: null, side: "after" };
-    const index = open.findIndex((r) => key(r) === slot.dataset.pane);
-    const r = slot.getBoundingClientRect();
-    const after = x > r.left + r.width / 2;
-    return { index: after ? index + 1 : index, target: slot.dataset.pane ?? null, side: after ? "after" : "before" };
-  };
-
   const startResize = (e: React.PointerEvent) => {
     if (listHidden) return;
     e.preventDefault();
@@ -114,39 +121,29 @@ export function Panes({
     document.addEventListener("pointerup", up);
   };
 
-  const columns = columnsFor(open.length, width);
+  const renderNode = (node: LayoutNode, path: number[]): React.ReactNode => {
+    if (node.t === "p") {
+      const ref = open[node.i];
+      if (!ref) return null;
+      return <PaneSlot key={key(ref)} ref_={ref} focus={focus === key(ref)} dragging={dragging === key(ref)} onDragging={setDragging} />;
+    }
+    return <SplitView key={path.join(".") || "root"} node={node} path={path} renderChild={(c, k) => renderNode(c, [...path, k])} />;
+  };
 
   return (
     <section
-      className={`panes ${drop ? "drop-over" : ""}`}
+      className="panes"
       aria-label="열린 에이전트"
       onDragOver={(e) => {
+        // Between panes (gaps, dividers) a card still opens, on the right.
         const types = e.dataTransfer.types;
-        if (!types.includes(DRAG_TYPE) && !types.includes(PANE_TYPE)) return;
-        e.preventDefault();
-        setDrop(dropAt(e.clientX, e.clientY));
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null);
+        if (types.includes(DRAG_TYPE)) e.preventDefault();
       }}
       onDrop={(e) => {
+        const dragged = readDragged(e);
+        if (!dragged || e.dataTransfer.types.includes(PANE_TYPE)) return;
         e.preventDefault();
-        const at = dropAt(e.clientX, e.clientY).index;
-        setDrop(null);
-        try {
-          const pane = e.dataTransfer.getData(PANE_TYPE);
-          if (pane) {
-            const ref = JSON.parse(pane) as AgentRef;
-            const from = open.findIndex((r) => key(r) === key(ref));
-            location.hash = movePaneHref(ref, at > from ? at - 1 : at);
-            return;
-          }
-          const { hostId, id } = JSON.parse(e.dataTransfer.getData(DRAG_TYPE));
-          location.hash = agentHref({ hostId, agentId: id });
-          location.hash = movePaneHref({ hostId, agentId: id }, at);
-        } catch {
-          /* not something we know */
-        }
+        location.hash = agentHref(dragged);
       }}
     >
       <div className="panes-handle" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="목록 폭 조절" />
@@ -171,43 +168,118 @@ export function Panes({
           </a>
         ) : null}
       </div>
-      <div className="panes-grid" ref={grid} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-        {open.map((ref, index) => {
-          const k = key(ref);
-          // The last pane fills what is left of its row, so no hole remains.
-          const remainder = open.length % columns;
-          const span = index === open.length - 1 && remainder ? columns - remainder + 1 : 1;
-          const marker = drop && drop.target === k ? `drop-${drop.side}` : "";
-          return (
-            <div
-              key={k}
-              data-pane={k}
-              style={span > 1 ? { gridColumn: `span ${span}` } : undefined}
-              className={`pane-slot ${focus === k ? "flash" : ""} ${dragging === k ? "dragging" : ""} ${marker}`}
-              // The header is the handle: dragging starts there, but not from its buttons or the name field.
-              onPointerDown={(e) => {
-                const t = e.target as HTMLElement;
-                const handle = t.closest(".agent-head") && !t.closest("button, a, input, textarea, select");
-                e.currentTarget.draggable = Boolean(handle);
-              }}
-              onDragStart={(e) => {
-                if (!(e.currentTarget.draggable && e.target === e.currentTarget)) return;
-                e.dataTransfer.setData(PANE_TYPE, JSON.stringify(ref));
-                e.dataTransfer.effectAllowed = "move";
-                setDragging(k);
-              }}
-              onDragEnd={(e) => {
-                e.currentTarget.draggable = false;
-                setDragging(null);
-                setDrop(null);
-                document.querySelector(".hk-main")?.classList.remove("close-target");
-              }}
-            >
-              <AgentPage hostId={ref.hostId} agentId={ref.agentId} variant="pane" closeHref={closePaneHref(ref)} />
-            </div>
-          );
-        })}
-      </div>
+      <div className="panes-root">{renderNode(layout, [])}</div>
     </section>
+  );
+}
+
+/** A row or column of children with draggable dividers between them. */
+function SplitView({ node, path, renderChild }: { node: Extract<LayoutNode, { t: "s" }>; path: number[]; renderChild: (c: LayoutNode, k: number) => React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [live, setLive] = useState<number[] | null>(null);
+  const sizes = live ?? node.w ?? node.c.map(() => 100 / node.c.length);
+  const row = node.d === "r";
+  const startDrag = (k: number) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    const el = box.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const total = row ? rect.width : rect.height;
+    const start = row ? e.clientX : e.clientY;
+    const base = [...sizes];
+    const pair = base[k] + base[k + 1];
+    const min = Math.min(pair / 2, (220 / total) * 100);
+    let next = base;
+    const move = (ev: PointerEvent) => {
+      const delta = (((row ? ev.clientX : ev.clientY) - start) / total) * 100;
+      const a = Math.max(min, Math.min(pair - min, base[k] + delta));
+      next = base.map((x, j) => (j === k ? a : j === k + 1 ? pair - a : x));
+      setLive(next);
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.body.classList.remove("resizing", "resizing-row");
+      setLive(null);
+      location.replace(resizeHref(path, next));
+    };
+    document.body.classList.add("resizing", row ? "resizing" : "resizing-row");
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+  };
+  return (
+    <div ref={box} className={`split ${row ? "split-row" : "split-col"}`}>
+      {node.c.map((child, k) => (
+        <div key={k} className="split-cell" style={{ flexGrow: sizes[k], flexBasis: 0 }}>
+          {renderChild(child, k)}
+          {k < node.c.length - 1 ? (
+            <div
+              className={`split-divider ${row ? "v" : "h"}`}
+              role="separator"
+              aria-orientation={row ? "vertical" : "horizontal"}
+              aria-label="창 크기 조절"
+              onPointerDown={startDrag(k)}
+              onDoubleClick={() => location.replace(resizeHref(path, node.c.map(() => 100 / node.c.length)))}
+            />
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PaneSlot({ ref_, focus, dragging, onDragging }: { ref_: AgentRef; focus: boolean; dragging: boolean; onDragging: (k: string | null) => void }) {
+  const [zone, setZone] = useState<Zone | null>(null);
+  const k = key(ref_);
+  return (
+    <div
+      data-pane={k}
+      className={`pane-slot ${focus ? "flash" : ""} ${dragging ? "dragging" : ""}`}
+      // The header is the handle: dragging starts there, but not from its buttons or the name field.
+      onPointerDown={(e) => {
+        const t = e.target as HTMLElement;
+        const handle = t.closest(".agent-head") && !t.closest("button, a, input, textarea, select");
+        e.currentTarget.draggable = Boolean(handle);
+      }}
+      onDragStart={(e) => {
+        if (!(e.currentTarget.draggable && e.target === e.currentTarget)) return;
+        e.dataTransfer.setData(PANE_TYPE, JSON.stringify(ref_));
+        e.dataTransfer.effectAllowed = "move";
+        onDragging(k);
+      }}
+      onDragEnd={(e) => {
+        e.currentTarget.draggable = false;
+        onDragging(null);
+        document.querySelector(".hk-main")?.classList.remove("close-target");
+      }}
+      onDragOver={(e) => {
+        const types = e.dataTransfer.types;
+        if (!types.includes(DRAG_TYPE) && !types.includes(PANE_TYPE)) return;
+        if (dragging) return; // over itself
+        e.preventDefault();
+        e.stopPropagation();
+        setZone(zoneAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY));
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setZone(null);
+      }}
+      onDrop={(e) => {
+        // Read the zone from the drop point itself; the last dragover may not have rendered yet.
+        const where = zoneAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
+        setZone(null);
+        const dragged = readDragged(e);
+        if (!dragged || dragging) return;
+        e.preventDefault();
+        e.stopPropagation();
+        location.hash = dropHref(dragged, ref_, where);
+      }}
+    >
+      <AgentPage hostId={ref_.hostId} agentId={ref_.agentId} variant="pane" closeHref={closePaneHref(ref_)} />
+      {zone ? (
+        <div className={`drop-zone zone-${zone}`} aria-hidden="true">
+          <span>{ZONE_HINT[zone]}</span>
+        </div>
+      ) : null}
+    </div>
   );
 }

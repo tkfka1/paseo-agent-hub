@@ -272,6 +272,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       {paneOpen ? (
         <Panes
           open={open}
+          layout={route.page === "dashboard" ? route.layout : { t: "p", i: 0 }}
           listHidden={list.hidden}
           onToggleList={() => setList({ ...list, hidden: !list.hidden })}
           onResizeList={(width) => setList({ hidden: false, width: Math.max(300, Math.min(width, window.innerWidth - 420)) })}

@@ -183,6 +183,7 @@ export function AgentCard({
   const go = () => (location.hash = agentHref(ref, undefined, "replace"));
   return (
     <div
+      data-agent={key}
       className={`agent-card b-${bucketOf(agent)} ${compact ? "compact" : ""} ${selected ? "selected" : ""} ${picked ? "picked" : ""}`}
       role="link"
       tabIndex={0}

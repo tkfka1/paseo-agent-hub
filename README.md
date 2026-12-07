@@ -11,7 +11,7 @@ The UI is in Korean.
 - **Card dashboard** with two views:
   - **My groups**: create your own groups and map agents into them by drag and drop or a picker. Mapping a whole workspace sends every agent in it, including future ones, to that group.
   - **Workspaces**: project → workspace (worktrees nested) → agent → sub-agent.
-- **Side-by-side panes**: click a card to open it on the right, drag cards in to tile up to six agents. Each pane has a live timeline with grouped tool calls, permission prompts (allow/deny), and a composer that accepts pasted or dropped images.
+- **Split panes**: click a card to open it on the right. Drag a card or a pane header onto a pane: an edge splits that pane left, right, above, or below; the middle swaps or replaces it. Drag the gaps between panes to resize (double-click to even out). The layout lives in the URL. Up to six agents. Each pane has a live timeline with grouped tool calls, permission prompts (allow/deny), and a composer that accepts pasted or dropped images.
 - **Model**: click the model name in an agent's header to switch its model or thinking level.
 - **Pane toolbar**: memo, terminal, and a ⋯ menu for mode, stop, and archive. Double-click a title to rename the agent.
 - **Permissions**: answer tool requests from the card or the pane, deny with a message (and optionally stop the turn), or apply the provider's own "always allow" suggestion. The pane header shows the permission mode; click it to switch.

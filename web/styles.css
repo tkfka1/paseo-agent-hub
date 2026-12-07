@@ -987,3 +987,30 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 @media (max-width: 640px) { .queued-now .agent-menu-list { position: fixed; left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); } }
 .queued { max-height: 42vh; overflow-y: auto; }
 @media (max-width: 640px) { .agent-menu-list.model-list { left: 8px; right: 8px; max-height: 70vh; } }
+/* split layout */
+.panes-root { flex: 1; min-height: 0; display: flex; }
+.panes-root > .pane-slot, .panes-root > .split { flex: 1; }
+.split { display: flex; flex: 1; min-width: 0; min-height: 0; gap: 0; }
+.split-row { flex-direction: row; }
+.split-col { flex-direction: column; }
+.split-cell { position: relative; display: flex; min-width: 0; min-height: 0; }
+.split-cell > .pane-slot, .split-cell > .split { flex: 1; }
+.split-row > .split-cell:not(:last-child) { margin-right: var(--hk-shell-gap); }
+.split-col > .split-cell:not(:last-child) { margin-bottom: var(--hk-shell-gap); }
+.split-divider { position: absolute; z-index: 5; }
+.split-divider.v { top: 0; bottom: 0; right: calc(-1 * var(--hk-shell-gap)); width: var(--hk-shell-gap); cursor: col-resize; }
+.split-divider.h { left: 0; right: 0; bottom: calc(-1 * var(--hk-shell-gap)); height: var(--hk-shell-gap); cursor: row-resize; }
+.split-divider::after { content: ""; position: absolute; border-radius: 2px; background: transparent; transition: background .12s; }
+.split-divider.v::after { top: 30%; bottom: 30%; left: calc(50% - 1.5px); width: 3px; }
+.split-divider.h::after { left: 30%; right: 30%; top: calc(50% - 1.5px); height: 3px; }
+.split-divider:hover::after, body.resizing .split-divider:active::after { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+body.resizing-row { cursor: row-resize; user-select: none; }
+.pane-slot { position: relative; }
+/* drop zones */
+.drop-zone { position: absolute; z-index: 20; pointer-events: none; display: grid; place-items: center; border-radius: var(--hk-radius-xl); background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 2px var(--accent); transition: all .1s; }
+.drop-zone span { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: #fff; background: var(--accent); }
+.drop-zone.zone-center { inset: 8px; }
+.drop-zone.zone-left { top: 0; bottom: 0; left: 0; width: 50%; }
+.drop-zone.zone-right { top: 0; bottom: 0; right: 0; width: 50%; }
+.drop-zone.zone-top { left: 0; right: 0; top: 0; height: 50%; }
+.drop-zone.zone-bottom { left: 0; right: 0; bottom: 0; height: 50%; }
