@@ -44,6 +44,10 @@ export interface AgentView {
   parentAgentId: string | null;
   archivedAt: string | null;
   activeTurn: unknown;
+  /** When the running turn started (Paseo's activeTurn), null when not running. */
+  turnStartedAt: string | null;
+  /** The last finished turn, recorded by the hub when the agent stopped running. */
+  lastTurn: { startedAt: string; endedAt: string } | null;
   lastError: string | null;
   toggles: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   /** Messages sent while the agent was busy that Paseo is holding until the turn ends (hub-tracked). */
@@ -91,6 +95,8 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
     parentAgentId: agent.labels?.["paseo.parent-agent-id"] ?? null,
     archivedAt: agent.archivedAt ?? null,
     activeTurn: agent.activeTurn ?? null,
+    turnStartedAt: agent.status === "running" ? (agent.activeTurn?.startedAt ?? null) : null,
+    lastTurn: null,
     lastError: agent.lastError ?? null,
     // Provider switches the agent offers (for example ACP "auto_accept") and their current values.
     toggles: ((agent.controls ?? []) as Any[])
@@ -152,6 +158,7 @@ export class HostConnection {
     public saved: SavedHost,
     private readonly emit: (event: string, payload: unknown) => void,
     private readonly held: HeldStore,
+    private readonly turns: TurnStore,
   ) {}
 
   view(): HostView {
@@ -256,7 +263,7 @@ export class HostConnection {
   private previewBusy = 0;
 
   private withPreview(view: AgentView): AgentView {
-    return { ...view, preview: this.previews.get(view.id)?.value ?? null, queued: this.queuedOf(view.id) };
+    return { ...view, preview: this.previews.get(view.id)?.value ?? null, queued: this.queuedOf(view.id), lastTurn: this.turns.get(this.saved.id, view.id) };
   }
 
   /**
@@ -769,6 +776,10 @@ export class HostConnection {
             this.emit("agent_rm", { hostId, agentId: view.id });
           } else {
             this.settleQueued(view);
+            const before = this.agents.get(view.id);
+            const started = before?.turnStartedAt ?? (before?.status === "running" ? before.lastUserMessageAt : null);
+            if (before?.status === "running" && view.status !== "running" && started)
+              this.turns.set(hostId, view.id, { startedAt: started, endedAt: new Date().toISOString() });
             const merged = this.withPreview(view);
             this.agents.set(view.id, merged);
             this.emit("agent", merged);
@@ -844,6 +855,31 @@ interface TimelineWatch {
 }
 
 /** Messages the hub holds back to hand over one turn at a time; persisted by the caller. */
+/** How long each agent's last turn took, kept across restarts (storage key `turns`). */
+export class TurnStore {
+  private items: Record<string, { startedAt: string; endedAt: string }> = {};
+  constructor(private readonly save: (items: TurnStore["items"]) => void) {}
+  load(items: TurnStore["items"] | undefined): void {
+    this.items = items ?? {};
+  }
+  get(hostId: string, agentId: string): { startedAt: string; endedAt: string } | null {
+    return this.items[`${hostId}:${agentId}`] ?? null;
+  }
+  set(hostId: string, agentId: string, turn: { startedAt: string; endedAt: string }): void {
+    if (!(Date.parse(turn.endedAt) >= Date.parse(turn.startedAt))) return;
+    this.items[`${hostId}:${agentId}`] = turn;
+    // Keep the newest 1000.
+    const keys = Object.keys(this.items);
+    if (keys.length > 1000)
+      for (const k of keys.sort((a, b) => this.items[a].endedAt.localeCompare(this.items[b].endedAt)).slice(0, keys.length - 1000)) delete this.items[k];
+    this.save(this.items);
+  }
+  forgetHost(hostId: string): void {
+    for (const k of Object.keys(this.items)) if (k.startsWith(`${hostId}:`)) delete this.items[k];
+    this.save(this.items);
+  }
+}
+
 export class HeldStore {
   private items: Record<string, Array<{ id: string; text: string; at: string }>> = {};
   constructor(private readonly save: (items: HeldStore["items"]) => void) {}
@@ -884,6 +920,7 @@ export class HeldStore {
 export class HostManager extends EventEmitter {
   private readonly connections = new Map<string, HostConnection>();
   readonly held = new HeldStore((items) => this.emit("held", items));
+  readonly turns = new TurnStore((items) => this.emit("turns", items));
   private readonly timelines = new Map<string, TimelineWatch>();
 
   constructor(private readonly store: HostStore) {
@@ -903,7 +940,7 @@ export class HostManager extends EventEmitter {
   }
 
   private spawn(saved: SavedHost): void {
-    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload), this.held);
+    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload), this.held, this.turns);
     this.connections.set(saved.id, connection);
     connection.start();
   }

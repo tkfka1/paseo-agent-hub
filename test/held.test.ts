@@ -24,3 +24,16 @@ test("held messages keep order, edit in place, and persist on every change", () 
   reloaded.load(saves.at(-1) as never);
   assert.deepEqual(reloaded.list("h1", "a1").map((q) => q.text), ["second, edited"], "survives a restart");
 });
+
+test("turn store keeps the last finished turn per agent and drops bad ranges", async () => {
+  const { TurnStore } = await import("../server/hosts.ts");
+  let saved = 0;
+  const t = new TurnStore(() => saved++);
+  t.set("h", "a", { startedAt: "2026-12-07T10:00:00Z", endedAt: "2026-12-07T10:03:12Z" });
+  t.set("h", "b", { startedAt: "2026-12-07T10:05:00Z", endedAt: "2026-12-07T10:04:00Z" });
+  assert.deepEqual(t.get("h", "a"), { startedAt: "2026-12-07T10:00:00Z", endedAt: "2026-12-07T10:03:12Z" });
+  assert.equal(t.get("h", "b"), null);
+  assert.equal(saved, 1);
+  t.forgetHost("h");
+  assert.equal(t.get("h", "a"), null);
+});

@@ -55,6 +55,8 @@ export interface Agent {
   parentAgentId: string | null;
   archivedAt: string | null;
   lastError: string | null;
+  turnStartedAt?: string | null;
+  lastTurn?: { startedAt: string; endedAt: string } | null;
   toggles?: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   queued?: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean }>;
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
@@ -168,6 +170,46 @@ export function agentKey(agent: { hostId: string; id: string }): string {
 
 export function lastActivity(agent: Agent): string {
   return agent.attentionTimestamp ?? agent.updatedAt ?? agent.createdAt;
+}
+
+/** 45초 · 3분 12초 · 48분 · 1시간 5분 */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}초`;
+  const m = Math.floor(s / 60);
+  if (m < 10) return s % 60 ? `${m}분 ${s % 60}초` : `${m}분`;
+  if (m < 60) return `${m}분`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h}시간 ${m % 60}분` : `${h}시간`;
+}
+
+/** "14:02" today, otherwise "12/7 14:02". */
+export function formatClock(iso: string, now = Date.now()): string {
+  const t = new Date(iso);
+  const hm = t.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return t.toDateString() === new Date(now).toDateString() ? hm : `${t.getMonth() + 1}/${t.getDate()} ${hm}`;
+}
+
+/**
+ * Timing for an agent: while running, when the turn started and how long it has been going;
+ * after it finished, how long the last turn took. Null when nothing is known.
+ */
+export function turnTiming(agent: Agent, now = Date.now()): { running: boolean; text: string; title: string } | null {
+  if (agent.status === "running" && agent.turnStartedAt) {
+    const start = Date.parse(agent.turnStartedAt);
+    if (Number.isNaN(start)) return null;
+    // Lists refresh their clock every ~30s, so the running time is shown in whole minutes.
+    const m = Math.floor(Math.max(0, now - start) / 60_000);
+    const text = m < 1 ? "방금 시작" : m < 60 ? `${m}분째` : `${Math.floor(m / 60)}시간 ${m % 60}분째`;
+    return { running: true, text, title: `${formatClock(agent.turnStartedAt, now)} 시작` };
+  }
+  const t = agent.lastTurn;
+  if (agent.status !== "running" && t) {
+    const took = Date.parse(t.endedAt) - Date.parse(t.startedAt);
+    if (!(took >= 0)) return null;
+    return { running: false, text: `${formatDuration(took)} 걸림`, title: `${formatClock(t.startedAt, now)} 시작 · ${formatClock(t.endedAt, now)} 끝남` };
+  }
+  return null;
 }
 
 export function formatAgo(iso: string | null | undefined, now = Date.now()): string {

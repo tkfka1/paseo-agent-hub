@@ -173,6 +173,7 @@ app.delete("/api/hosts/:hostId", async (request) => {
   await manager.remove(hostId);
   await boards.forgetHost(hostId);
   manager.held.forgetHost(hostId);
+  manager.turns.forgetHost(hostId);
   publishBoards();
   return { ok: true };
 });
@@ -788,6 +789,8 @@ if (existsSync(config.webDir)) {
 await boards.load();
 manager.held.load(await storage.get("held"));
 manager.on("held", (items) => void storage.set("held", items).catch(() => {}));
+manager.turns.load(await storage.get("turns"));
+manager.on("turns", (items) => void storage.set("turns", items).catch(() => {}));
 await manager.start();
 await notifier.start(manager);
 await autoApprover.start();

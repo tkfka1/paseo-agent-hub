@@ -7,7 +7,7 @@ import { workspaceMapKey } from "../boards";
 import { selection, useSelection } from "../selection";
 import { usePrefs } from "../hooks";
 import { agentHref, isOpen, openAgent, opensInTab } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, type Agent, type BoardGroup, type Boards, type Host } from "../types";
+import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, turnTiming, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
 
@@ -136,6 +136,18 @@ export function GroupPicker({
   );
 }
 
+/** Top-right of a card: how long it has been running, or how long the last turn took and when. */
+function CardTime({ agent, now }: { agent: Agent; now: number }) {
+  const t = turnTiming(agent, now);
+  const ago = formatAgo(lastActivity(agent), now);
+  if (!t) return <span className="muted small">{ago}</span>;
+  return (
+    <span className={`muted small card-time ${t.running ? "running" : ""}`} title={t.title}>
+      {t.running ? `${t.title} · ${t.text}` : `${t.text} · ${ago}`}
+    </span>
+  );
+}
+
 export function StatusPill({ agent }: { agent: Agent }) {
   const bucket = bucketOf(agent);
   return (
@@ -208,7 +220,7 @@ export function AgentCard({
         {sel.active ? <span className={`pick-box ${picked ? "on" : ""}`} aria-hidden="true" /> : null}
         <StatusPill agent={agent} />
         <span className="spacer" />
-        <span className="muted small">{formatAgo(lastActivity(agent), now)}</span>
+        <CardTime agent={agent} now={now} />
       </div>
       <a
         className="agent-card-title"

@@ -1133,3 +1133,7 @@ table.usage-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .q .pct.warn { color: color-mix(in srgb, var(--warn) 85%, var(--text)); }
 .q .rs { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .usage-tbl td.uw.muted { color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.card-time.running { color: var(--accent); }
+.dock-time { flex: none; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.turn-time { font-variant-numeric: tabular-nums; }
+.turn-time.running { color: var(--accent); }

@@ -66,7 +66,7 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate, backHref, isOpen, toolHref } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, noteOf, type Agent, type Cursor, type ProviderInfo, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
+import { BUCKET_LABEL, bucketOf, formatAgo, formatClock, formatDuration, noteOf, turnTiming, type Agent, type Cursor, type ProviderInfo, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
 import { Markdown } from "../components/Markdown";
 import { TerminalPanel } from "../components/TerminalPanel";
 
@@ -265,7 +265,7 @@ export function AgentPage({
             ) : null}
             {host ? ` · ${host.label}` : ""}
             {workspace ? ` · ${workspace.title ?? workspace.name}` : agent ? ` · ${agent.cwd}` : ""}
-            {agent ? ` · ${formatAgo(agent.updatedAt, now)}` : ""}
+            {agent ? <TurnTime agent={agent} fallback={formatAgo(agent.updatedAt, now)} /> : null}
           </div>
         </div>
         {variant === "pane" ? (
@@ -1278,6 +1278,24 @@ const catalogOf = (hostId: string) => {
   }
   return hit;
 };
+
+/** In the header: "14:02 시작 · 3분 12초째" while running (ticks every second), or how long the last turn took. */
+function TurnTime({ agent, fallback }: { agent: Agent; fallback: string }) {
+  const now = useNow(agent.status === "running" ? 1000 : 30_000);
+  const t = turnTiming(agent, now);
+  if (!t) return <>{` · ${fallback}`}</>;
+  if (t.running && agent.turnStartedAt)
+    return (
+      <span className="turn-time running" title={t.title}>
+        {` · ${formatClock(agent.turnStartedAt, now)} 시작 · ${formatDuration(now - Date.parse(agent.turnStartedAt))}째`}
+      </span>
+    );
+  return (
+    <span className="turn-time" title={t.title}>
+      {` · ${t.text} · ${fallback}`}
+    </span>
+  );
+}
 
 /** The model name in the header: click to switch model or thinking level. */
 function ModelPicker({ agent }: { agent: Agent }) {

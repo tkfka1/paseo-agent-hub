@@ -12,6 +12,7 @@ The UI is in Korean.
 - **My groups**: your own groups, filled by drag and drop or a picker. Mapping a workspace sends all of its agents (including future ones) to a group. Drag cards to order them inside a group; drag a group header to reorder groups.
 - **Workspaces**: one box per workspace (worktrees marked), newest first. Rename a workspace with ✎ or a double-click.
 - Boxes snap to a grid: drag any edge or corner to resize (whole columns, whole cards), double-click to reset. Each box shows a few cards and scrolls for the rest.
+- Running agents show when the turn started and for how long; finished ones how long the last turn took (cards, the bottom-right list, the pane header).
 - Filters for host, workspace, and provider; tiny status counters; a bottom-right list of agents that need attention or are running. Next to it, a small shared memo (kept on the hub, same on every device) that saves as you type.
 - **Memos** on any agent, **multi-select** for moving, archiving, or answering many at once, and **restore** for archived agents ("다시 시작").
 

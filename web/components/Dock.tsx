@@ -1,8 +1,8 @@
 import { useMemo } from "react";
-import { usePrefs, useStored } from "../hooks";
+import { useNow, usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
 import { agentHref, isOpen, openAgent, opensInTab, useRoute } from "../router";
-import { bucketOf, lastActivity, type Agent } from "../types";
+import { bucketOf, lastActivity, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 
 /** Bottom-right: agents that need attention, then the ones running. Click to open. */
@@ -11,6 +11,7 @@ export function Dock() {
   const [prefs] = usePrefs();
   const [state, setState] = useStored("dock", { collapsed: false });
   const route = useRoute();
+  const now = useNow(30_000);
   const label = useMemo(() => new Map(hosts.map((h) => [h.id, h.label])), [hosts]);
   const top = agents.filter((a) => !a.parentAgentId && !a.archivedAt);
   const byRecent = (x: Agent, y: Agent) => lastActivity(y).localeCompare(lastActivity(x));
@@ -40,6 +41,14 @@ export function Dock() {
       >
         <ProviderLogo provider={a.provider} size={14} />
         <span className="dock-title">{a.title || "(제목 없음)"}</span>
+        {(() => {
+          const t = turnTiming(a, now);
+          return t ? (
+            <span className="dock-time" title={t.title}>
+              {t.text}
+            </span>
+          ) : null;
+        })()}
         <span className={`dock-why ${tone}`}>{why}</span>
       </a>
     );

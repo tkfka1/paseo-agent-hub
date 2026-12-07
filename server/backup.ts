@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Sealer, Storage } from "./storage.js";
 
 /** Storage keys that hold user data. The login token is left out on purpose. */
-const KEYS = ["hosts", "boards", "vapid", "push", "autoApprove", "settings", "held", "scratch"] as const;
+const KEYS = ["hosts", "boards", "vapid", "push", "autoApprove", "settings", "held", "scratch", "turns"] as const;
 const FORMAT = "paseo-agent-hub-backup";
 const NAME = /^agent-hub-\d{4}-\d{2}-\d{2}\.json(\.enc)?$/;
 
