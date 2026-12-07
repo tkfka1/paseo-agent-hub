@@ -37,10 +37,16 @@ export function script(windows: boolean, now = Date.now()): { command: string; a
   const ps = periods(now);
   if (windows) {
     const oc = ps
-      .map((p) => `'__OC_${p.id}__'; $s = ((opencode stats --days ${p.days} --json 2>$null) -join '') -replace '\\s',''; $s.Substring(0, [Math]::Min(400, $s.Length))`)
+      .map(
+        (p) =>
+          `'__OC_${p.id}__'; $s = ((opencode stats --days ${p.days} --json 2>$null) -join '') -replace '\\s',''; ` +
+          `if ($s -notmatch '^\\{') { $s = ((opencode stats --days ${p.days} 2>$null) -join ' ') -replace '\\s+',' ' }; $s.Substring(0, [Math]::Min(1500, $s.Length))`,
+      )
       .join("; ");
     const body = [
       "$ErrorActionPreference = 'SilentlyContinue'",
+      // Box-drawing characters in CLI tables must not be mangled by the console code page.
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
       "if (Get-Command kiro-cli) { '__KIRO__'; kiro-cli whoami 2>&1 | Out-String -Width 400; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1 | Out-String -Width 400; '__KIRO_END__' }",
       `if (Get-Command opencode) { ${oc} }`,
       `'${DONE}'`,
@@ -48,7 +54,13 @@ export function script(windows: boolean, now = Date.now()): { command: string; a
     ].join("; ");
     return { command: "powershell.exe", args: ["-NoLogo", "-NoProfile", "-Command", body] };
   }
-  const oc = ps.map((p) => `echo __OC_${p.id}__; opencode stats --days ${p.days} --json 2>/dev/null | tr -d ' \\n\\t' | head -c 400; echo`).join("; ");
+  const oc = ps
+    .map(
+      (p) =>
+        `echo __OC_${p.id}__; s=$(opencode stats --days ${p.days} --json 2>/dev/null | tr -d ' \\n\\t' | head -c 400); ` +
+        `case "$s" in "{"*) echo "$s";; *) opencode stats --days ${p.days} 2>/dev/null | tr -s ' \\n\\t' ' ' | head -c 1500; echo;; esac`,
+    )
+    .join("; ");
   const body = [
     "if command -v kiro-cli >/dev/null 2>&1; then echo __KIRO__; kiro-cli whoami 2>&1; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1; echo __KIRO_END__; fi",
     `if command -v opencode >/dev/null 2>&1; then ${oc}; fi`,
@@ -71,17 +83,20 @@ const maskEmail = (e: string) => e.replace(/^(.{2}).*(@.*)$/, "$1…$2");
 /** `Estimated Usage | resets on 2027-01-01 | KIRO POWER` / `Credits (3243.50 of 10000 covered in plan), 32.4%` */
 export function parseKiro(block: string): LocalProvider {
   const head = block.match(/resets on (\d{4}-\d{2}-\d{2})\s*\|\s*([^\n|]+)/i);
+  const planOnly = block.match(/Plan:\s*([^|\n]+?)\s*\|/i);
   const credits = block.match(/Credits \(([\d.,]+) of ([\d.,]+)[^)]*\),\s*([\d.]+)%/i);
   const email = block.match(/Email:\s*(\S+@\S+)/)?.[1];
   const base: LocalProvider = {
     providerId: "kiro",
     displayName: email ? `Kiro (${maskEmail(email)})` : "Kiro",
     status: "ok",
-    planLabel: head ? head[2].trim() : null,
+    planLabel: head ? head[2].trim() : planOnly ? planOnly[1].trim() : null,
     windows: [],
     balances: [],
     details: [],
   };
+  if (!credits && planOnly)
+    return { ...base, status: "not_supported", error: "이 호스트의 kiro-cli는 플랜만 출력하고 크레딧 수치는 출력하지 않습니다." };
   if (!credits) {
     const last = block.split("\n").map((l) => l.trim()).filter((l) => l && !/warning|hide this/i.test(l)).pop();
     return { ...base, status: "error", error: last ? `사용량을 읽지 못했습니다: ${last.slice(0, 160)}` : "사용량을 읽지 못했습니다." };
@@ -95,6 +110,14 @@ export function parseKiro(block: string): LocalProvider {
   };
 }
 
+/** "1,234" / "1.2K" / "3.4M" -> number */
+function human(v: string | undefined): number {
+  if (!v) return 0;
+  const m = v.replace(/,/g, "").trim().match(/^([\d.]+)\s?([KMB])?$/i);
+  if (!m) return 0;
+  return Number(m[1]) * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[2] ?? "").toUpperCase() as "K"] ?? 1);
+}
+
 const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
 
 /** Head of `opencode stats --json` per period: prompts and tokens (cache reads left out, as in myai). */
@@ -105,9 +128,19 @@ export function parseOpenCode(text: string, now = Date.now()): LocalProvider | n
     if (raw == null) continue;
     const s = raw.replace(/\s+/g, "");
     const num = (re: RegExp) => Number(s.match(re)?.[1] ?? 0);
-    if (!/"tokens"/.test(s)) continue;
-    const prompts = num(/"prompts":(\d+)/);
-    const tokens = num(/"input":(\d+)/) + num(/"output":(\d+)/) + num(/"reasoning":(\d+)/);
+    let prompts: number;
+    let tokens: number;
+    if (/"tokens"/.test(s)) {
+      prompts = num(/"prompts":(\d+)/);
+      tokens = num(/"input":(\d+)/) + num(/"output":(\d+)/) + num(/"reasoning":(\d+)/);
+    } else {
+      // Older OpenCode: a text table ("Messages 12", "Input 1.2M", "Output 34K").
+      const t = raw.replace(/\s+/g, " ");
+      const cell = (name: string) => human(t.match(new RegExp(`\\b${name}\\s+([\\d.,]+\\s?[KMB]?)\\b`, "i"))?.[1]);
+      if (!/\bInput\b/i.test(t)) continue;
+      prompts = cell("Messages");
+      tokens = cell("Input") + cell("Output");
+    }
     details.push({ id: p.id, label: p.label, value: `${fmt(tokens)} 토큰 · 요청 ${prompts}` });
   }
   if (!details.length && !text.includes("__OC_")) return null;

@@ -49,3 +49,21 @@ test("Windows hosts get a PowerShell probe, others sh", () => {
   assert.equal(script(false, NOW).command, "sh");
   assert.match(script(false, NOW).args[1], /--days 6 --json/);
 });
+
+test("older CLIs: Kiro shows only the plan, OpenCode prints a table", () => {
+  const out = [
+    "__KIRO__",
+    "Plan: KIRO POWER | 1 usage breakdowns",
+    "__KIRO_END__",
+    "__OC_today__",
+    " OVERVIEW Sessions 0 Messages 0 Days 1 COST & TOKENS Total Cost $0.00 Input 0 Output 0 Cache Read 0",
+    "__OC_week__",
+    " OVERVIEW Sessions 3 Messages 42 Days 6 COST & TOKENS Total Cost $0.00 Input 1.2M Output 34K Cache Read 9.9M",
+    "__OC_month__",
+    "__HUB_DONE__",
+  ].join("\n");
+  const [kiro, oc] = parseProbe(out, NOW);
+  assert.equal(kiro.planLabel, "KIRO POWER");
+  assert.equal(kiro.status, "not_supported");
+  assert.deepEqual(oc.details.map((d) => d.value), ["0 토큰 · 요청 0", "1.2M 토큰 · 요청 42"]);
+});
