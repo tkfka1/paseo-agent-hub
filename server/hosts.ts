@@ -517,12 +517,17 @@ class HostConnection {
   }
 
   /** Low-level daemon calls the high-level SDK does not expose. */
-  async control(agentId: string | string[], action: { mode?: string; stop?: boolean; seen?: boolean }): Promise<void> {
+  async control(
+    agentId: string | string[],
+    action: { mode?: string; stop?: boolean; seen?: boolean; model?: string; thinking?: string | null },
+  ): Promise<void> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const c = this.client as Any;
     const one = Array.isArray(agentId) ? agentId[0] : agentId;
     if (action.mode) await c.setAgentMode(one, action.mode);
     if (action.stop) await c.cancelAgent(one);
+    if (action.model) await c.setAgentModel(one, action.model);
+    if (action.thinking !== undefined) await c.setAgentThinkingOption(one, action.thinking);
     // Same as opening the agent in the Paseo app: clears "finished"/"error" attention.
     if (action.seen) await c.clearAgentAttention(agentId);
   }
@@ -663,7 +668,11 @@ export class HostManager extends EventEmitter {
   }
 
   /** Returns a connected API for a host or throws a 503-style error. */
-  async controlAgent(hostId: string, agentId: string | string[], action: { mode?: string; stop?: boolean; seen?: boolean }): Promise<void> {
+  async controlAgent(
+    hostId: string,
+    agentId: string | string[],
+    action: { mode?: string; stop?: boolean; seen?: boolean; model?: string; thinking?: string | null },
+  ): Promise<void> {
     const connection = this.connections.get(hostId);
     if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
     await connection.control(agentId, action);

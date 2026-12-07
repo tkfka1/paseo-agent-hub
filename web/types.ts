@@ -50,6 +50,7 @@ export interface Agent {
   attentionTimestamp: string | null;
   pendingPermissions: PermissionRequest[];
   currentModeId: string | null;
+  thinkingOptionId?: string | null;
   availableModes?: Array<{ id: string; label?: string; name?: string }>;
   parentAgentId: string | null;
   archivedAt: string | null;

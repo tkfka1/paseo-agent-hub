@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { PermissionPrompt } from "../components/Permission";
@@ -64,7 +65,7 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate, backHref } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, noteOf, type Agent, type Cursor, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
+import { BUCKET_LABEL, bucketOf, formatAgo, noteOf, type Agent, type Cursor, type ProviderInfo, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
 import { Markdown } from "../components/Markdown";
 import { TerminalPanel } from "../components/TerminalPanel";
 
@@ -228,7 +229,7 @@ export function AgentPage({
             {agent ? (
               <>
                 {" · "}
-                {agent.model ?? agent.provider}
+                <ModelPicker agent={agent} />
               </>
             ) : null}
             {host ? ` · ${host.label}` : ""}
@@ -1136,5 +1137,109 @@ function QueuedMessages({ agent }: { agent: Agent }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/** Provider catalogs per host, fetched once per page load. */
+const catalogs = new Map<string, Promise<ProviderInfo[]>>();
+const catalogOf = (hostId: string) => {
+  let hit = catalogs.get(hostId);
+  if (!hit) {
+    hit = api.providers(hostId).catch((e) => (catalogs.delete(hostId), Promise.reject(e)));
+    catalogs.set(hostId, hit);
+  }
+  return hit;
+};
+
+/** The model name in the header: click to switch model or thinking level. */
+function ModelPicker({ agent }: { agent: Agent }) {
+  const [open, setOpen] = useState(false);
+  const [info, setInfo] = useState<ProviderInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLSpanElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const r = ref.current?.getBoundingClientRect();
+    setPos(r && !matchMedia("(max-width: 640px)").matches ? { top: r.bottom + 4, left: Math.min(r.left, window.innerWidth - 240) } : null);
+    catalogOf(agent.hostId)
+      .then((list) => setInfo(list.find((p) => p.provider === agent.provider) ?? null))
+      .catch((e) => setError((e as Error).message));
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && !menuRef.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open, agent.hostId, agent.provider]);
+  const current = info?.models.find((m) => m.id === agent.model);
+  const apply = (body: { modelId?: string; thinkingOptionId?: string | null }) => {
+    setBusy(true);
+    setError(null);
+    api
+      .setModel(agent.hostId, agent.id, body)
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <span className="agent-menu model-picker" ref={ref}>
+      <button type="button" className="model-btn" title="모델 바꾸기" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {current?.label ?? agent.model ?? agent.provider} ▾
+      </button>
+      {open ? createPortal(
+        <div
+          ref={menuRef}
+          className="agent-menu-list model-list"
+          role="menu"
+          style={pos ? { position: "fixed", top: pos.top, left: pos.left, right: "auto", maxHeight: `calc(100vh - ${pos.top + 12}px)` } : undefined}
+        >
+          <div className="agent-menu-label">모델</div>
+          {!info && !error ? <div className="muted small agent-menu-error">불러오는 중…</div> : null}
+          {info?.models.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={m.id === agent.model}
+              className={m.id === agent.model ? "active" : ""}
+              disabled={busy}
+              onClick={() => m.id !== agent.model && apply({ modelId: m.id })}
+            >
+              <span className="check">{m.id === agent.model ? "✓" : ""}</span>
+              {m.label ?? m.id}
+            </button>
+          ))}
+          {current?.thinkingOptions?.length ? (
+            <>
+              <div className="agent-menu-sep" />
+              <div className="agent-menu-label">생각 수준</div>
+              {[{ id: "", label: "기본" }, ...current.thinkingOptions].map((t) => {
+                const on = (agent.thinkingOptionId ?? "") === t.id;
+                return (
+                  <button
+                    key={t.id || "default"}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={on}
+                    className={on ? "active" : ""}
+                    disabled={busy}
+                    onClick={() => !on && apply({ thinkingOptionId: t.id || null })}
+                  >
+                    <span className="check">{on ? "✓" : ""}</span>
+                    {t.label}
+                  </button>
+                );
+              })}
+            </>
+          ) : null}
+          {error ? <div className="error small agent-menu-error">{error}</div> : null}
+        </div>,
+        document.body,
+      ) : null}
+    </span>
   );
 }

@@ -337,6 +337,15 @@ app.delete("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
   manager.connection(hostId).dismissQueued(agentId, id);
   return { ok: true };
 });
+app.post("/api/hosts/:hostId/agents/:agentId/model", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const body = z.object({ modelId: z.string().min(1).max(200).optional(), thinkingOptionId: z.string().max(100).nullable().optional() }).parse(request.body);
+  await manager.controlAgent(hostId, agentId, {
+    ...(body.modelId ? { model: body.modelId } : {}),
+    ...(body.thinkingOptionId !== undefined ? { thinking: body.thinkingOptionId } : {}),
+  });
+  return { ok: true };
+});
 app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {
   const { hostId, agentId } = request.params as Any;
   await manager.controlAgent(hostId, agentId, { stop: true });
