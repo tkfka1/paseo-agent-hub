@@ -1,34 +1,48 @@
-import { PROVIDER_ICONS } from "../providerIcons";
-
-/** Short labels for providers without a public mark; drawn in the same chip as the marks. */
-const LETTERS: Record<string, string> = {
-  codex: "Cx",
-  mcodex: "mC",
-  kiro: "K",
-  opencode: "OC",
-  pi: "Pi",
-  omp: "Pi",
-  muse: "M",
+/**
+ * Official provider marks (from LobeHub Icons, MIT; the marks are trademarks of their owners and
+ * are shown only to identify the provider). Multi-color marks are drawn as images; single-color
+ * marks are drawn as a mask in the current text color, so they stay visible in dark mode.
+ */
+const MARKS: Record<string, { file: string; mono?: boolean }> = {
+  claude: { file: "claude" },
+  codex: { file: "codex" },
+  mcodex: { file: "codex" },
+  openai: { file: "openai", mono: true },
+  kiro: { file: "kiro" },
+  opencode: { file: "opencode", mono: true },
+  grok: { file: "grok", mono: true },
+  gemini: { file: "gemini" },
+  antigravity: { file: "antigravity" },
+  "qwen-code": { file: "qwen" },
+  qwen: { file: "qwen" },
+  copilot: { file: "githubcopilot", mono: true },
+  pi: { file: "pi", mono: true },
+  omp: { file: "pi", mono: true },
+  muse: { file: "muse" },
 };
 
-/**
- * Provider mark in a small neutral chip. All providers share one shape and one ink color,
- * so the list reads calmly; the provider name is the tooltip and accessible label.
- */
 export function ProviderLogo({ provider, size = 18 }: { provider: string; size?: number }) {
-  const icon = PROVIDER_ICONS[provider];
-  const text = LETTERS[provider] ?? provider.slice(0, 1).toUpperCase();
+  const mark = MARKS[provider];
+  const box = { width: size, height: size };
+  if (mark?.mono)
+    return (
+      <span
+        className="plogo-mark mono"
+        style={{ ...box, WebkitMaskImage: `url(./providers/${mark.file}.svg)`, maskImage: `url(./providers/${mark.file}.svg)` }}
+        title={provider}
+        role="img"
+        aria-label={provider}
+      />
+    );
+  if (mark)
+    return (
+      <img className="plogo-mark" src={`./providers/${mark.file}.svg`} style={box} width={size} height={size} alt={provider} title={provider} draggable={false} />
+    );
   return (
-    <span className="plogo" style={{ width: size, height: size }} title={provider} role="img" aria-label={provider}>
-      {icon ? (
-        <svg width={Math.round(size * 0.66)} height={Math.round(size * 0.66)} viewBox="0 0 24 24" aria-hidden="true">
-          <path d={icon.path} fill="currentColor" />
-        </svg>
-      ) : (
-        <span className="plogo-text" style={{ fontSize: Math.max(9, size * (text.length > 1 ? 0.5 : 0.6)) }}>
-          {text}
-        </span>
-      )}
+    <span className="plogo" style={box} title={provider} role="img" aria-label={provider}>
+      <span className="plogo-text" style={{ fontSize: Math.max(9, size * 0.6) }}>
+        {provider.slice(0, 1).toUpperCase()}
+      </span>
     </span>
   );
 }
