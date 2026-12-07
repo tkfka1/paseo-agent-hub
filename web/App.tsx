@@ -4,6 +4,7 @@ import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
 import { useAutoReload } from "./version";
+import { installDragScroll } from "./dragScroll";
 import { Usage } from "./pages/Usage";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
 import { useStored } from "./hooks";
@@ -20,6 +21,7 @@ type AuthState = "checking" | "in" | "out";
 
 export function App() {
   useAutoReload();
+  useEffect(() => installDragScroll(), []);
   const [auth, setAuth] = useState<AuthState>("checking");
 
   useEffect(() => {

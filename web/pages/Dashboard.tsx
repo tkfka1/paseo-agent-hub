@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { selection, useSelection } from "../selection";
 import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "../boards";
@@ -216,15 +216,36 @@ function GroupsView({
       );
     });
 
+  // Columns that fit the list; a group with many cards spans several so it does not become one long column.
+  const flowRef = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(1);
+  useEffect(() => {
+    const el = flowRef.current;
+    if (!el) return;
+    const measure = () => setCols(Math.max(1, Math.floor((el.clientWidth + 10) / (280 + 10))));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const spanFor = (count: number) => Math.min(cols, Math.max(1, Math.ceil(count / 3)));
+
   return (
-    <div className="board-flow">
+    <div className="board-flow" ref={flowRef} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
       {boards.groups.map((group, index) => (
-        <GroupBoard key={group.id} group={group} index={index} groups={boards.groups} count={(buckets.get(group.id) ?? []).length}>
+        <GroupBoard
+          key={group.id}
+          group={group}
+          index={index}
+          groups={boards.groups}
+          count={(buckets.get(group.id) ?? []).length}
+          span={spanFor((buckets.get(group.id) ?? []).length)}
+        >
           {renderCards(buckets.get(group.id) ?? [])}
         </GroupBoard>
       ))}
 
-      <DropZone groupId={null} className="board unmapped">
+      <DropZone groupId={null} className="board unmapped" span={spanFor(unmapped.length)}>
         <div className="board-head">
           <strong>미분류</strong>
           <span className="muted">{unmapped.length}</span>
@@ -238,11 +259,12 @@ function GroupsView({
   );
 }
 
-function DropZone({ groupId, className, children }: { groupId: string | null; className: string; children: React.ReactNode }) {
+function DropZone({ groupId, className, children, span = 1 }: { groupId: string | null; className: string; children: React.ReactNode; span?: number }) {
   const [over, setOver] = useState(false);
   return (
     <section
       className={`${className} ${over ? "drop-over" : ""}`}
+      style={span > 1 ? { gridColumn: `span ${span}` } : undefined}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
         e.preventDefault();
@@ -270,12 +292,14 @@ function GroupBoard({
   index,
   groups,
   count,
+  span,
   children,
 }: {
   group: BoardGroup;
   index: number;
   groups: BoardGroup[];
   count: number;
+  span: number;
   children: React.ReactNode[];
 }) {
   const [editing, setEditing] = useState(false);
@@ -291,7 +315,7 @@ function GroupBoard({
   };
   const nextColor = GROUP_COLORS[(GROUP_COLORS.indexOf(group.color) + 1) % GROUP_COLORS.length];
   return (
-    <DropZone groupId={group.id} className={`board c-${group.color} ${dropSide ? `group-drop-${dropSide}` : ""}`}>
+    <DropZone groupId={group.id} span={span} className={`board c-${group.color} ${dropSide ? `group-drop-${dropSide}` : ""}`}>
       <div
         className="board-head"
         draggable={!editing}

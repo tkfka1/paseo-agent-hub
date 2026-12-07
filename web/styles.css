@@ -795,3 +795,6 @@ button.pane-icon { border: 0; background: none; cursor: pointer; font: inherit; 
 a.edge-tab { height: 22px; }
 .hk-main.close-target { outline: 2px dashed color-mix(in srgb, var(--danger) 55%, transparent); outline-offset: -6px; }
 @media (pointer: coarse) { .edge-tab { width: 28px; height: 44px; border-radius: 14px; opacity: 0.9; } a.edge-tab { height: 28px; } }
+/* group columns: wide groups span several columns, small ones fill the gaps */
+.board-flow { grid-auto-flow: row dense; }
+.board-flow > .board .card-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
