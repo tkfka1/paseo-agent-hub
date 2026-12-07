@@ -3,7 +3,7 @@ import { api } from "../../api";
 import { CopyButton } from "../../components/Copy";
 import { Modal } from "../../components/Modal";
 import { type TimelineItem } from "../../types";
-import { Markdown } from "../../components/Markdown";
+import { Linkify, Markdown } from "../../components/Markdown";
 
 export interface Row {
   key: string;
@@ -133,7 +133,11 @@ export function TimelineRow({ item }: { item: TimelineItem }) {
       return (
         <div className="msg user">
           {item.images?.length ? <MessageImages images={item.images} /> : item.messageId ? <HubThumbs messageId={item.messageId} /> : null}
-          {item.text ? <div className="bubble">{item.text}</div> : null}
+          {item.text ? (
+            <div className="bubble">
+              <Linkify text={item.text} />
+            </div>
+          ) : null}
         </div>
       );
     case "assistant_message":

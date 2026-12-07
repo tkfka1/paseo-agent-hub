@@ -112,17 +112,61 @@ export function Markdown({ text }: { text: string }) {
   return <div className="md">{blocks}</div>;
 }
 
-function inlineNodes(text: string, newTab: boolean): ReactNode[] {
-  const target = newTab ? { target: "_blank", rel: "noreferrer noopener" } : { rel: "noreferrer" };
+/** URL characters (ASCII only, so Korean right after a URL is not part of it). */
+const URL_CHARS = "[A-Za-z0-9\\-._~:/?#\\[\\]@!$&'*+,;=%()]";
+const BARE_URL = new RegExp(`https?:\\/\\/${URL_CHARS}+`, "g");
+
+/** Drops sentence punctuation and an unmatched closing parenthesis from the end of a bare URL. */
+export function trimUrl(url: string): string {
+  let u = url.replace(/[.,;:!?'"]+$/, "");
+  while (u.endsWith(")") && (u.match(/\(/g) ?? []).length < (u.match(/\)/g) ?? []).length) u = u.slice(0, -1).replace(/[.,;:!?'"]+$/, "");
+  return u;
+}
+
+const linkProps = (newTab: boolean) => (newTab ? { target: "_blank", rel: "noreferrer noopener" } : { rel: "noreferrer" });
+
+/** Plain text with its URLs as links (user messages). */
+export function Linkify({ text }: { text: string }) {
+  const [{ linksNewTab }] = usePrefs();
   const out: ReactNode[] = [];
-  const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)|(\*[^*\s][^*]*\*)/g;
+  let last = 0;
+  let key = 0;
+  for (const m of text.matchAll(BARE_URL)) {
+    const url = trimUrl(m[0]);
+    if (m.index! > last) out.push(text.slice(last, m.index));
+    out.push(
+      <a key={key++} href={url} {...linkProps(linksNewTab)}>
+        {url}
+      </a>,
+    );
+    last = m.index! + url.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return <>{out}</>;
+}
+
+function inlineNodes(text: string, newTab: boolean): ReactNode[] {
+  const target = linkProps(newTab);
+  const out: ReactNode[] = [];
+  const pattern = new RegExp(
+    `(\`[^\`]+\`)|(\\*\\*[^*]+\\*\\*)|(\\[[^\\]]+\\]\\((https?:\\/\\/[^)\\s]+)\\))|(https?:\\/\\/${URL_CHARS}+)|(\\*[^*\\s][^*]*\\*)`,
+    "g",
+  );
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
   while ((match = pattern.exec(text))) {
     if (match.index > last) out.push(text.slice(last, match.index));
     const token = match[0];
-    if (match[1]) out.push(<InlineCode key={key++} text={token.slice(1, -1)} />);
+    const code = match[1] ? token.slice(1, -1) : "";
+    // A URL in backticks is still a link people want to open.
+    if (match[1] && /^https?:\/\/\S+$/.test(code))
+      out.push(
+        <a key={key++} href={code} {...target}>
+          <code>{code}</code>
+        </a>,
+      );
+    else if (match[1]) out.push(<InlineCode key={key++} text={code} />);
     else if (match[2]) out.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     else if (match[3]) {
       const label = token.slice(1, token.indexOf("]("));
@@ -131,12 +175,17 @@ function inlineNodes(text: string, newTab: boolean): ReactNode[] {
           {label}
         </a>,
       );
-    } else if (match[5])
+    } else if (match[5]) {
+      const url = trimUrl(token);
       out.push(
-        <a key={key++} href={token} {...target}>
-          {token}
+        <a key={key++} href={url} {...target}>
+          {url}
         </a>,
       );
+      last = match.index + url.length;
+      pattern.lastIndex = last;
+      continue;
+    }
     else if (match[6]) out.push(<em key={key++}>{token.slice(1, -1)}</em>);
     last = match.index + token.length;
   }
