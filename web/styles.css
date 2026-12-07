@@ -922,3 +922,5 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 .card-slot.drop-after::after { bottom: -5px; }
 .order-reset { opacity: 0.7; }
 .order-reset:hover { opacity: 1; }
+.send-behavior { width: auto; padding: 5px 8px; font-size: 12.5px; min-height: 0; }
+@media (pointer: coarse) { .send-behavior { font-size: 16px !important; padding: 6px 8px; max-width: 46vw; } }

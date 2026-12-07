@@ -50,7 +50,9 @@ export interface Prefs {
   cardsVisible: number;
   showPreview: boolean;
   scale: number;
+  /** What sending does while the agent is working. */
+  sendWhileRunning: "queue" | "steer" | "interrupt";
   newAgent: { hostId: string; provider: string; model: string; modeId: string };
 }
-export const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
+export const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
 export const usePrefs = () => useStored<Prefs>("prefs", DEFAULT_PREFS);

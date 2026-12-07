@@ -115,8 +115,19 @@ export const api = {
       "GET",
       `${agentPath(hostId, agentId)}/timeline?limit=150${cursor ? `&cursor=${encodeURIComponent(JSON.stringify(cursor))}` : ""}`,
     ),
-  send: (hostId: string, agentId: string, text: string, images?: Array<{ mimeType: string; data: string }>, thumbs?: string[]) =>
-    request<void>("POST", `${agentPath(hostId, agentId)}/send`, { text, ...(images?.length ? { images, thumbs } : {}) }),
+  send: (
+    hostId: string,
+    agentId: string,
+    text: string,
+    images?: Array<{ mimeType: string; data: string }>,
+    thumbs?: string[],
+    behavior?: SendBehavior,
+  ) =>
+    request<void>("POST", `${agentPath(hostId, agentId)}/send`, {
+      text,
+      ...(images?.length ? { images, thumbs } : {}),
+      ...(behavior ? { behavior } : {}),
+    }),
   thumbs: (ids: string[]) => request<{ thumbs: Record<string, string[]> }>("POST", "/api/thumbs", { ids }),
   providerModes: (hostId: string, provider: string, cwd?: string) =>
     request<{ modes: Array<{ id: string; label?: string; name?: string }> }>(
@@ -216,3 +227,6 @@ export interface HostInfo {
 export interface HubSettings {
   notify: { permission: boolean; finished: boolean; error: boolean };
 }
+
+/** While the agent is busy: wait for its turn to end, join the running turn, or stop it and start over. */
+export type SendBehavior = "queue" | "steer" | "interrupt";

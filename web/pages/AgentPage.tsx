@@ -2,6 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api } from "../api";
 import { PermissionPrompt } from "../components/Permission";
 import { CopyButton } from "../components/Copy";
+import { usePrefs } from "../hooks";
+import type { SendBehavior } from "../api";
+
+const BEHAVIOR_HINT: Record<SendBehavior, string> = {
+  queue: "작업 중 · 지금 작업이 끝나면 전달",
+  steer: "작업 중 · 지금 작업에 바로 끼워 넣기",
+  interrupt: "작업 중 · 지금 작업을 멈추고 새로 시작",
+};
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
@@ -509,6 +517,9 @@ function ToolCall({ item }: { item: Extract<TimelineItem, { type: "tool_call" }>
 function Composer({ hostId, agentId, running }: { hostId: string; agentId: string; running: boolean }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Array<{ mimeType: string; data: string; url: string; thumb: string }>>([]);
+  const [prefs] = usePrefs();
+  const [behavior, setBehavior] = useState<SendBehavior>(prefs.sendWhileRunning);
+  useEffect(() => setBehavior(prefs.sendWhileRunning), [prefs.sendWhileRunning, running]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addFiles = (files: Iterable<File>) => {
@@ -543,6 +554,7 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
         value,
         images.map(({ mimeType, data }) => ({ mimeType, data })),
         images.map((i) => i.thumb).filter(Boolean),
+        running ? behavior : undefined,
       );
       setText("");
       setImages([]);
@@ -587,7 +599,7 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
           }
         }}
         value={text}
-        placeholder={running ? "작업 중 · 다음 차례에 전달" : "메시지"}
+        placeholder={running ? BEHAVIOR_HINT[behavior] : "메시지"}
         onChange={(e) => {
           setText(e.target.value);
           sessionStorage.setItem(draftKey, e.target.value);
@@ -611,6 +623,13 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
       />
       <div className="composer-actions">
         {error ? <span className="error small">{error}</span> : null}
+        {running ? (
+          <select className="send-behavior" value={behavior} onChange={(e) => setBehavior(e.target.value as SendBehavior)} aria-label="작업 중일 때 보내기 방식" title={BEHAVIOR_HINT[behavior]}>
+            <option value="queue">기다렸다 보내기</option>
+            <option value="steer">지금 끼어들기</option>
+            <option value="interrupt">멈추고 보내기</option>
+          </select>
+        ) : null}
         <label className="pane-icon composer-attach" title="이미지" aria-label="이미지">
           <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => (addFiles(e.target.files ?? []), (e.target.value = ""))} />
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

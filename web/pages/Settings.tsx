@@ -70,6 +70,17 @@ export function Settings() {
             onChange={(cardsVisible) => setPrefs({ ...prefs, cardsVisible })}
           />
         </Row>
+        <Row label="작업 중에 보낼 때" hint="대화 화면에서 그때그때 바꿀 수도 있습니다">
+          <Segmented
+            value={prefs.sendWhileRunning}
+            options={[
+              ["queue", "기다렸다 보내기"],
+              ["steer", "지금 끼어들기"],
+              ["interrupt", "멈추고 보내기"],
+            ]}
+            onChange={(sendWhileRunning) => setPrefs({ ...prefs, sendWhileRunning })}
+          />
+        </Row>
         <Row label="카드에 마지막 메시지">
           <Segmented
             value={prefs.showPreview ? "on" : "off"}

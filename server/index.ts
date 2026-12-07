@@ -359,16 +359,21 @@ const imageSchema = z.object({
 });
 app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 1024 }, async (request) => {
   const { hostId, agentId } = request.params as Any;
-  const { text, images, thumbs: previews } = z
+  const { text, images, thumbs: previews, behavior } = z
     .object({
       text: z.string().max(200_000),
+      // What happens when the agent is busy: wait for the turn, join it, or stop it and start over.
+      behavior: z.enum(["queue", "steer", "interrupt"]).optional(),
       images: z.array(imageSchema).max(6).optional(),
       thumbs: z.array(z.string().max(120_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(6).optional(),
     })
     .refine((b) => b.text.trim() || b.images?.length, "empty message")
     .parse(request.body);
   const messageId = images?.length ? randomUUID() : undefined;
-  await manager.api(hostId).agents.ref(agentId).send(text, images?.length ? { images, messageId } : undefined);
+  const options: Any = {};
+  if (images?.length) Object.assign(options, { images, messageId });
+  if (behavior) options.activeTurnBehavior = behavior;
+  await manager.api(hostId).agents.ref(agentId).send(text, Object.keys(options).length ? options : undefined);
   if (messageId && previews?.length) await thumbs.put(messageId, previews);
   return { ok: true, messageId: messageId ?? null };
 });
