@@ -228,7 +228,8 @@ function GroupsView({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const spanFor = (count: number) => Math.min(cols, Math.max(1, Math.ceil(count / 3)));
+  // A box holds about four cards before it scrolls; wider only when a group has many more than that.
+  const spanFor = (count: number) => Math.min(cols, Math.max(1, Math.ceil(count / 4)));
 
   return (
     <div className="board-flow" ref={flowRef} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>

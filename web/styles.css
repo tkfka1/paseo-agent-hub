@@ -798,3 +798,9 @@ a.edge-tab { height: 22px; }
 /* group columns: wide groups span several columns, small ones fill the gaps */
 .board-flow { grid-auto-flow: row dense; }
 .board-flow > .board .card-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+/* each group box has a height limit; its cards scroll inside */
+.board-flow > .board .card-grid { max-height: min(64vh, 620px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent; padding: 2px 4px 2px 2px; margin: -2px -4px -2px -2px; }
+.board-flow > .board .card-grid::-webkit-scrollbar { width: 6px; }
+.board-flow > .board .card-grid::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 22%, transparent); border-radius: 3px; }
+@container hk-main (max-width: 640px) { .board-flow > .board .card-grid { max-height: 70vh; } }
+.toolbar .button, .toolbar select { white-space: nowrap; flex: none; } .toolbar .search { min-width: 0; flex: 1 1 120px; }
