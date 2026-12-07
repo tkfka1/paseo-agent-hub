@@ -76,6 +76,8 @@ export function Dashboard({ view }: { view: View }) {
   const [filters, setFilters] = useStored("dashboard2", DEFAULT_FILTERS);
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const [showHidden, setShowHidden] = useStored("groups-show-hidden", { on: false });
+  const hiddenGroups = boards.groups.filter((g) => g.hidden).length;
   const set = (patch: Partial<Filters>) => setFilters({ ...filters, ...patch });
 
   const hostById = useMemo(() => new Map(hosts.map((h) => [h.id, h])), [hosts]);
@@ -121,11 +123,21 @@ export function Dashboard({ view }: { view: View }) {
     <div className={`page wide ${sel.active ? "bulk-on" : ""}`}>
       <div className="page-header">
         <div>
-          <h1>{view === "groups" ? "내 그룹" : "워크스페이스"}</h1>
+          <h1>{view === "groups" ? "그룹" : "워크스페이스"}</h1>
           <p className="muted">
             호스트 {hosts.length}개 · 에이전트 {scoped.length}개
           </p>
         </div>
+        {view === "groups" ? (
+          <div className="page-actions">
+            {hiddenGroups ? (
+              <button type="button" className="link-btn small" aria-pressed={showHidden.on} onClick={() => setShowHidden({ on: !showHidden.on })}>
+                {showHidden.on ? "숨긴 그룹 가리기" : `숨긴 그룹 ${hiddenGroups}개 보기`}
+              </button>
+            ) : null}
+            <NewGroupCard />
+          </div>
+        ) : null}
       </div>
 
       <div className="cards">
@@ -181,7 +193,7 @@ export function Dashboard({ view }: { view: View }) {
       {!connected ? <p className="muted">서버에 연결하는 중…</p> : null}
 
       {view === "groups" ? (
-        <GroupsView nodes={nodes} boards={boards} byKey={byKey} wsById={wsById} hostById={hostById} cardProps={cardProps} />
+        <GroupsView showHidden={showHidden.on} nodes={nodes} boards={boards} byKey={byKey} wsById={wsById} hostById={hostById} cardProps={cardProps} />
       ) : (
         <WorkspacesView nodes={nodes} boards={boards} workspaces={workspaces} hosts={hosts} hostFilter={filters.host} cardProps={cardProps} />
       )}
@@ -201,6 +213,7 @@ type CardProps = { now: number; boards: Boards; showHost: boolean };
 // ---- 내 그룹 ----------------------------------------------------------------
 
 function GroupsView({
+  showHidden,
   nodes,
   boards,
   byKey,
@@ -208,6 +221,7 @@ function GroupsView({
   hostById,
   cardProps,
 }: {
+  showHidden: boolean;
   nodes: AgentNode[];
   boards: Boards;
   byKey: Map<string, Agent>;
@@ -261,7 +275,7 @@ function GroupsView({
 
   return (
     <BoxGrid className="board-flow">
-      {boards.groups.map((group, index) => (
+      {boards.groups.filter((g) => showHidden || !g.hidden).map((group, index) => (
         <GroupBoard
           key={group.id}
           group={group}
@@ -283,8 +297,6 @@ function GroupsView({
         </div>
         <BoxCards boxId="g:unmapped">{renderCards(unmapped, null)}</BoxCards>
       </DropZone>
-
-      <NewGroupCard />
     </BoxGrid>
   );
 }
@@ -381,7 +393,7 @@ function GroupBoard({
   };
   const nextColor = GROUP_COLORS[(GROUP_COLORS.indexOf(group.color) + 1) % GROUP_COLORS.length];
   return (
-    <DropZone groupId={group.id} boxId={`g:${group.id}`} className={`board c-${group.color} ${dropSide ? `group-drop-${dropSide}` : ""}`}>
+    <DropZone groupId={group.id} boxId={`g:${group.id}`} className={`board c-${group.color} ${group.hidden ? "is-hidden" : ""} ${dropSide ? `group-drop-${dropSide}` : ""}`}>
       <div
         className="board-head"
         draggable={!editing}
@@ -429,6 +441,21 @@ function GroupBoard({
             +
           </a>
           <button
+            className={`icon ${group.hidden ? "on" : ""}`}
+            onClick={() => void api.updateGroup(group.id, { hidden: !group.hidden })}
+            title={group.hidden ? "다시 보이기" : "그룹 숨기기 (에이전트도 함께 숨김)"}
+            aria-label={group.hidden ? "다시 보이기" : "그룹 숨기기"}
+            aria-pressed={!!group.hidden}
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {group.hidden ? (
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />
+              ) : (
+                <path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+              )}
+            </svg>
+          </button>
+          <button
             className="icon"
             onClick={() => {
               setName(group.name);
@@ -464,7 +491,7 @@ function NewGroupCard() {
   const [open, setOpen] = useState(false);
   if (!open)
     return (
-      <button type="button" className="new-group-btn" onClick={() => setOpen(true)}>
+      <button type="button" className="button" onClick={() => setOpen(true)}>
         + 그룹
       </button>
     );

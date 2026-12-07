@@ -6,6 +6,8 @@ export interface BoardGroup {
   id: string;
   name: string;
   color: string;
+  /** Hidden from the groups view (its agents too) until shown again. */
+  hidden?: boolean;
 }
 
 /**
@@ -79,10 +81,14 @@ export class BoardStore {
     return group;
   }
 
-  async updateGroup(id: string, patch: { name?: string; color?: string }): Promise<void> {
+  async updateGroup(id: string, patch: { name?: string; color?: string; hidden?: boolean }): Promise<void> {
     const group = this.find(id);
     if (patch.name !== undefined) group.name = patch.name.trim() || group.name;
     if (patch.color !== undefined && COLORS.includes(patch.color)) group.color = patch.color;
+    if (patch.hidden !== undefined) {
+      if (patch.hidden) group.hidden = true;
+      else delete group.hidden;
+    }
     await this.save();
   }
 

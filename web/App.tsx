@@ -105,7 +105,7 @@ function titleOf(route: Route): string {
     case "favorites":
       return "즐겨찾기 에이전트";
     default:
-      return route.view === "workspaces" ? "워크스페이스" : "내 그룹";
+      return route.view === "workspaces" ? "워크스페이스" : "그룹";
   }
 }
 
@@ -213,7 +213,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </div>
         <nav className="hk-sidebar__body" aria-label="주 메뉴">
           <ul className="hk-nav">
-            {navLink(href({ page: "dashboard", view: "groups" }), "내 그룹", "users", view === "groups", attention)}
+            {navLink(href({ page: "dashboard", view: "groups" }), "그룹", "users", view === "groups", attention)}
             {navLink(href({ page: "dashboard", view: "workspaces" }), "워크스페이스", "folder", view === "workspaces")}
             {navLink(href({ page: "new" }), "새 에이전트", "plus", route.page === "new")}
             {navLink(href({ page: "favorites" }), "즐겨찾기 에이전트", "star", route.page === "favorites")}
@@ -272,11 +272,6 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             >
               <kbd>{navigator.platform.toLowerCase().includes("mac") ? "⌘K" : "Ctrl K"}</kbd>
             </button>
-            {route.page === "dashboard" || route.page === "hosts" ? (
-              <a className="hk-btn hk-btn--primary hk-btn--sm" href={href({ page: "new" })}>
-                새 에이전트
-              </a>
-            ) : null}
           </div>
         </header>
         <div className="hk-main__body">

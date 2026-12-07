@@ -6,7 +6,7 @@ export type Placement = { groupId: string; via: "agent" | "workspace" | "parent"
 export const agentMapKey = (hostId: string, agentId: string) => `${hostId}:a:${agentId}`;
 export const workspaceMapKey = (hostId: string, workspaceId: string) => `${hostId}:w:${workspaceId}`;
 
-/** Where an agent shows up on "내 그룹": its own mapping, then its workspace's, then its parent's. */
+/** Where an agent shows up on "그룹": its own mapping, then its workspace's, then its parent's. */
 export function placementOf(agent: Agent, boards: Boards, byKey: Map<string, Agent>, depth = 0): Placement {
   const valid = (id: string | undefined) => (id && boards.groups.some((g) => g.id === id) ? id : undefined);
   const own = valid(boards.assign[agentMapKey(agent.hostId, agent.id)]);

@@ -286,7 +286,7 @@ app.post("/api/boards/groups", async (request) => {
   return group;
 });
 app.patch("/api/boards/groups/:groupId", async (request) => {
-  const body = z.object({ name: z.string().max(60).optional(), color: colorInput.optional() }).parse(request.body);
+  const body = z.object({ name: z.string().max(60).optional(), color: colorInput.optional(), hidden: z.boolean().optional() }).parse(request.body);
   await boards.updateGroup((request.params as Any).groupId, body);
   publishBoards();
   return boards.get();

@@ -82,6 +82,8 @@ export interface BoardGroup {
   id: string;
   name: string;
   color: string;
+  /** Hidden from the groups view (its agents too). */
+  hidden?: boolean;
 }
 
 export interface Boards {

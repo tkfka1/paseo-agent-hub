@@ -117,7 +117,7 @@ export const api = {
   pushUnsubscribe: (endpoint: string) => request<void>("POST", "/api/push/unsubscribe", { endpoint }),
   pushTest: () => request<{ delivered: number }>("POST", "/api/push/test"),
   addGroup: (name: string, color?: string) => request<BoardGroup>("POST", "/api/boards/groups", { name, color }),
-  updateGroup: (id: string, patch: { name?: string; color?: string }) =>
+  updateGroup: (id: string, patch: { name?: string; color?: string; hidden?: boolean }) =>
     request<Boards>("PATCH", `/api/boards/groups/${encodeURIComponent(id)}`, patch),
   removeGroup: (id: string) => request<Boards>("DELETE", `/api/boards/groups/${encodeURIComponent(id)}`),
   orderGroups: (ids: string[]) => request<Boards>("POST", "/api/boards/order", { ids }),
