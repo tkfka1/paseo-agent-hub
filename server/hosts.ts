@@ -527,13 +527,49 @@ class HostConnection {
   }
 
   private usageCache: { at: number; value: unknown } | null = null;
-  /** Provider plan limits reported by the daemon (Claude, Codex, Copilot…). Cached 2 minutes. */
+  /**
+   * Provider plan limits from the daemon's usage reports (one per signed-in account), including the
+   * ones that have no numbers and why. Older daemons only have the legacy list. Cached 2 minutes.
+   */
   async providerUsage(force = false): Promise<unknown> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     if (!force && this.usageCache && Date.now() - this.usageCache.at < 120_000) return this.usageCache.value;
-    const payload: Any = await (this.client as Any).listProviderUsage();
-    this.usageCache = { at: Date.now(), value: payload?.providers ?? [] };
-    return this.usageCache.value;
+    const c = this.client as Any;
+    let value: unknown;
+    if (typeof c.listUsageReports === "function") {
+      const r: Any = await c.listUsageReports({ forceRefresh: force });
+      value = ((r?.reports ?? []) as Any[]).map((rep) => {
+        const body = rep.report ?? {};
+        const account = rep.account?.label ? ` (${rep.account.label})` : "";
+        return {
+          providerId: rep.sourceId,
+          displayName: `${rep.sourceLabel ?? rep.sourceId}${account}`,
+          status: body.status ?? "unknown",
+          planLabel: body.planLabel ?? null,
+          windows: body.windows ?? rep.lastSuccessful?.report?.windows ?? [],
+          balances: body.balances ?? rep.lastSuccessful?.report?.balances ?? [],
+          details: body.details ?? [],
+          error:
+            body.status === "available"
+              ? null
+              : body.status === "unavailable"
+                ? body.problem?.kind === "expired"
+                  ? "로그인 만료"
+                  : body.problem?.kind === "no_quota"
+                    ? `한도 정보 없음${body.problem.detail ? ` (${body.problem.detail})` : ""}`
+                    : "조회 거부됨"
+                : body.status === "not_fetched"
+                  ? "아직 조회 안 됨"
+                  : (body.error ?? "조회 실패"),
+          fetchedAt: rep.successfulAt ?? rep.fetchedAt ?? null,
+        };
+      });
+    } else {
+      const payload: Any = await c.listProviderUsage();
+      value = payload?.providers ?? [];
+    }
+    this.usageCache = { at: Date.now(), value };
+    return value;
   }
 
   /** Counts from the last 500 timeline items. */

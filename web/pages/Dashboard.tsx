@@ -5,6 +5,7 @@ import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "..
 import { ProviderLogo } from "../components/ProviderLogo";
 import { AgentCard, DRAG_TYPE, WorkspaceGroupPicker } from "../components/AgentCard";
 import { useNow, usePrefs, useStored } from "../hooks";
+import { BoxGrid, ResizeHandles, useBoxSize } from "../boxes";
 import { useLive } from "../live";
 import { href, type View } from "../router";
 import {
@@ -260,7 +261,7 @@ function GroupsView({
   const spanFor = (_count: number) => 1;
 
   return (
-    <div className="board-flow">
+    <BoxGrid className="board-flow">
       {boards.groups.map((group, index) => (
         <GroupBoard
           key={group.id}
@@ -275,27 +276,42 @@ function GroupsView({
         </GroupBoard>
       ))}
 
-      <DropZone groupId={null} className="board unmapped" span={spanFor(unmapped.length)}>
+      <DropZone groupId={null} className="board unmapped" boxId="g:unmapped">
         <div className="board-head">
           <strong>미분류</strong>
           <span className="muted">{unmapped.length}</span>
           <span className="spacer" />
           {boards.order?.unmapped?.length ? <ResetOrder box="unmapped" /> : null}
         </div>
-        {unmapped.length ? <CardList>{renderCards(unmapped, null)}</CardList> : null}
+        {unmapped.length ? <BoxCards boxId="g:unmapped">{renderCards(unmapped, null)}</BoxCards> : null}
       </DropZone>
 
       <NewGroupCard />
-    </div>
+    </BoxGrid>
   );
 }
 
-function DropZone({ groupId, className, children, span = 1 }: { groupId: string | null; className: string; children: React.ReactNode; span?: number }) {
+function DropZone({
+  groupId,
+  className,
+  children,
+  boxId,
+}: {
+  groupId: string | null;
+  className: string;
+  children: React.ReactNode;
+  span?: number;
+  boxId: string;
+}) {
   const [over, setOver] = useState(false);
+  const [size] = useBoxSize(boxId);
+  const box = useRef<HTMLElement>(null);
   return (
     <section
-      className={`${className} ${over ? "drop-over" : ""}`}
-      style={span > 1 ? { gridColumn: `span ${span}` } : undefined}
+      ref={box}
+      className={`${className} ${over ? "drop-over" : ""} resizable`}
+      style={size.w > 1 ? { gridColumn: `span ${size.w}` } : undefined}
+      data-box={boxId}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
         e.preventDefault();
@@ -312,6 +328,7 @@ function DropZone({ groupId, className, children, span = 1 }: { groupId: string 
       }}
     >
       {children}
+      <ResizeHandles id={boxId} box={box} />
     </section>
   );
 }
@@ -348,7 +365,7 @@ function GroupBoard({
   };
   const nextColor = GROUP_COLORS[(GROUP_COLORS.indexOf(group.color) + 1) % GROUP_COLORS.length];
   return (
-    <DropZone groupId={group.id} span={span} className={`board c-${group.color} ${dropSide ? `group-drop-${dropSide}` : ""}`}>
+    <DropZone groupId={group.id} boxId={`g:${group.id}`} className={`board c-${group.color} ${dropSide ? `group-drop-${dropSide}` : ""}`}>
       <div
         className="board-head"
         draggable={!editing}
@@ -421,7 +438,7 @@ function GroupBoard({
           )}
         </div>
       </div>
-      {children.length ? <CardList>{children}</CardList> : null}
+      {children.length ? <BoxCards boxId={`g:${group.id}`}>{children}</BoxCards> : null}
     </DropZone>
   );
 }
@@ -548,13 +565,13 @@ function WorkspacesView({
             </h2>
           ) : null}
           {/* Every workspace of the host side by side, newest first; the project is a small label on each box. */}
-          <div className="board-flow ws-flow">
+          <BoxGrid className="board-flow ws-flow">
             {projects
               .flatMap((project) => project.boxes.map((box) => ({ box, project: project.name })))
               .map(({ box, project }) => (
                 <WorkspaceCard key={box.key} box={box} project={project} boards={boards} cardProps={cardProps} />
               ))}
-          </div>
+          </BoxGrid>
         </div>
       ))}
     </>
@@ -564,8 +581,16 @@ function WorkspacesView({
 function WorkspaceCard({ box, project, boards, cardProps }: { box: WorkspaceBox; project: string; boards: Boards; cardProps: CardProps }) {
   const running = box.nodes.filter((n) => bucketOf(n.agent) === "running").length;
   const attention = box.nodes.filter((n) => bucketOf(n.agent) === "attention").length;
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [size] = useBoxSize(`w:${box.key}`);
   return (
-    <div className={`board ws-card ${box.depth ? "worktree" : ""}`}>
+    <div
+      ref={boxRef}
+      className={`board ws-card resizable ${box.depth ? "worktree" : ""}`}
+      style={size.w > 1 ? { gridColumn: `span ${size.w}` } : undefined}
+      data-box={`w:${box.key}`}
+    >
+      <ResizeHandles id={`w:${box.key}`} box={boxRef} />
       <div className="ws-card-head">
         <div className="ws-card-title">
           {box.ws ? <WorkspaceTitle hostId={box.hostId} workspaceId={box.ws.id} title={box.title} /> : <strong>{box.title}</strong>}
@@ -585,7 +610,7 @@ function WorkspaceCard({ box, project, boards, cardProps }: { box: WorkspaceBox;
         </div>
       </div>
       {box.nodes.length ? (
-        <CardList>
+        <CardList visible={size.h}>
           {[...box.nodes]
             .sort((x, y) => lastActivity(y.agent).localeCompare(lastActivity(x.agent)))
             .map((node) => (
@@ -798,8 +823,9 @@ function WorkspaceTitle({ hostId, workspaceId, title }: { hostId: string; worksp
 }
 
 /** A box's cards in one column, tall enough for `visible` cards; the rest scroll inside. */
-function CardList({ children }: { children: React.ReactNode[] }) {
-  const [{ cardsVisible: visible }] = usePrefs();
+function CardList({ children, visible: override }: { children: React.ReactNode[]; visible?: number }) {
+  const [{ cardsVisible }] = usePrefs();
+  const visible = override ?? cardsVisible;
   const ref = useRef<HTMLDivElement>(null);
   const [max, setMax] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -888,4 +914,10 @@ function CardSlot({
       {children}
     </div>
   );
+}
+
+/** A box's card list, as tall as the box's chosen number of cards. */
+function BoxCards({ boxId, children }: { boxId: string; children: React.ReactNode[] }) {
+  const [size] = useBoxSize(boxId);
+  return <CardList visible={size.h}>{children}</CardList>;
 }
