@@ -52,7 +52,11 @@ export interface Prefs {
   scale: number;
   /** What sending does while the agent is working. */
   sendWhileRunning: "queue" | "steer" | "interrupt";
+  /** "Send when done": one message per turn (hub hands them over one by one) or all together. */
+  queueOneByOne: boolean;
+  /** The bottom-right list of agents that need attention or are running. */
+  dock: boolean;
   newAgent: { hostId: string; provider: string; model: string; modeId: string };
 }
-export const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
+export const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, dock: true, newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
 export const usePrefs = () => useStored<Prefs>("prefs", DEFAULT_PREFS);

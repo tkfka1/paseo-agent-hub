@@ -56,7 +56,7 @@ export interface Agent {
   archivedAt: string | null;
   lastError: string | null;
   toggles?: Array<{ key: string; label: string; description: string | null; on: boolean }>;
-  queued?: Array<{ id: string; text: string; at: string; held?: boolean }>;
+  queued?: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean }>;
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
 

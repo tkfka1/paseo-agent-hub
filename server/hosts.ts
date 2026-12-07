@@ -47,7 +47,7 @@ export interface AgentView {
   lastError: string | null;
   toggles: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   /** Messages sent while the agent was busy that Paseo is holding until the turn ends (hub-tracked). */
-  queued: Array<{ id: string; text: string; at: string; held?: boolean }>;
+  queued: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean }>;
   /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
@@ -151,6 +151,7 @@ class HostConnection {
   constructor(
     public saved: SavedHost,
     private readonly emit: (event: string, payload: unknown) => void,
+    private readonly held: HeldStore,
   ) {}
 
   view(): HostView {
@@ -255,7 +256,7 @@ class HostConnection {
   private previewBusy = 0;
 
   private withPreview(view: AgentView): AgentView {
-    return { ...view, preview: this.previews.get(view.id)?.value ?? null, queued: this.queued.get(view.id) ?? [] };
+    return { ...view, preview: this.previews.get(view.id)?.value ?? null, queued: this.queuedOf(view.id) };
   }
 
   /**
@@ -319,18 +320,65 @@ class HostConnection {
   private refreshQueued(agentId: string): void {
     const view = this.agents.get(agentId);
     if (!view) return;
-    const next = { ...view, queued: [...(this.queued.get(agentId) ?? [])] };
+    const next = { ...view, queued: this.queuedOf(agentId) };
     this.agents.set(agentId, next);
     this.emit("agent", next);
   }
 
+  /** Paseo's own queue first (it goes in next), then what the hub is holding back. */
+  private queuedOf(agentId: string): AgentView["queued"] {
+    const hub = this.held.list(this.saved.id, agentId).map((q) => ({ ...q, hub: true }));
+    return [...(this.queued.get(agentId) ?? []), ...hub];
+  }
+
+  /**
+   * "One at a time" queueing: the hub keeps messages and hands Paseo the next one only after the
+   * agent has finished the previous turn, so each message gets its own turn (Paseo would deliver
+   * everything it holds together).
+   */
+  hold(agentId: string, text: string): void {
+    this.held.add(this.saved.id, agentId, text);
+    this.refreshQueued(agentId);
+  }
+
+  private readonly dispatching = new Map<string, number>();
+  private dispatchNext(view: AgentView): void {
+    const next = this.held.list(this.saved.id, view.id)[0];
+    if (!next || !this.client) return;
+    const idle = view.status === "idle" && !(view.pendingPermissions as unknown[]).length && !this.queued.get(view.id)?.length;
+    const since = this.dispatching.get(view.id);
+    if (!idle || (since && Date.now() - since < 20_000)) return;
+    this.dispatching.set(view.id, Date.now());
+    (this.client as Any)
+      .sendAgentMessage(view.id, next.text, { activeTurnBehavior: "queue" })
+      .then(() => {
+        this.held.remove(this.saved.id, view.id, next.id);
+        this.refreshQueued(view.id);
+      })
+      .catch(() => this.dispatching.delete(view.id));
+  }
+
   /** Follow the queue of every busy agent; idle ones are only checked when something was queued. */
   private settleQueued(view: AgentView): void {
-    if (view.status === "running" || view.status === "initializing") this.watchQueue(view.id);
-    else this.maybeUnwatch(view.id);
+    if (view.status === "running" || view.status === "initializing") {
+      this.dispatching.delete(view.id);
+      this.watchQueue(view.id);
+    } else {
+      this.maybeUnwatch(view.id);
+      this.dispatchNext(view);
+    }
+  }
+
+  /** On connect, hand over anything held for agents that are already idle. */
+  private resumeHeld(): void {
+    for (const view of this.agents.values()) if (this.held.list(this.saved.id, view.id).length) this.dispatchNext(view);
   }
 
   async withdrawQueued(agentId: string, id: string): Promise<boolean> {
+    if (this.held.remove(this.saved.id, agentId, id)) {
+      this.refreshQueued(agentId);
+      return true;
+    }
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const r: Any = await (this.client as Any).withdrawAgentQueueItem(agentId, id);
     return Boolean(r?.withdrawn);
@@ -339,6 +387,13 @@ class HostConnection {
   /** Send a held message right away: join the running turn, or stop it and start with this one. */
   async promoteQueued(agentId: string, id: string, behavior: "steer" | "interrupt"): Promise<boolean> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const mine = this.held.list(this.saved.id, agentId).find((q) => q.id === id);
+    if (mine) {
+      await (this.client as Any).sendAgentMessage(agentId, mine.text, { activeTurnBehavior: behavior });
+      this.held.remove(this.saved.id, agentId, id);
+      this.refreshQueued(agentId);
+      return true;
+    }
     const r: Any = await (this.client as Any).promoteAgentQueueItem(agentId, id, behavior);
     return Boolean(r?.promoted);
   }
@@ -348,6 +403,10 @@ class HostConnection {
    * text and the rest again in the same order (Paseo has no edit call).
    */
   async editQueued(agentId: string, id: string, text: string): Promise<void> {
+    if (this.held.edit(this.saved.id, agentId, id, text)) {
+      this.refreshQueued(agentId);
+      return;
+    }
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const list = this.queued.get(agentId) ?? [];
     const at = list.findIndex((q) => q.id === id);
@@ -629,6 +688,7 @@ class HostConnection {
       this.emit("host", this.view());
     };
     applyAgents(agents.entries);
+    this.resumeHeld();
     agents.subscription.subscribe({
       snapshot: ({ entries }: Any) => applyAgents(entries),
       update: (message: Any) => {
@@ -715,8 +775,47 @@ interface TimelineWatch {
   release: () => unknown;
 }
 
+/** Messages the hub holds back to hand over one turn at a time; persisted by the caller. */
+export class HeldStore {
+  private items: Record<string, Array<{ id: string; text: string; at: string }>> = {};
+  constructor(private readonly save: (items: HeldStore["items"]) => void) {}
+  load(items: HeldStore["items"] | undefined): void {
+    this.items = items ?? {};
+  }
+  private key = (hostId: string, agentId: string) => `${hostId}:${agentId}`;
+  list(hostId: string, agentId: string) {
+    return this.items[this.key(hostId, agentId)] ?? [];
+  }
+  add(hostId: string, agentId: string, text: string): void {
+    const k = this.key(hostId, agentId);
+    (this.items[k] ??= []).push({ id: `h_${Math.random().toString(36).slice(2, 10)}`, text, at: new Date().toISOString() });
+    this.save(this.items);
+  }
+  remove(hostId: string, agentId: string, id: string): boolean {
+    const k = this.key(hostId, agentId);
+    const before = this.items[k]?.length ?? 0;
+    this.items[k] = (this.items[k] ?? []).filter((q) => q.id !== id);
+    if (!this.items[k].length) delete this.items[k];
+    const changed = (this.items[k]?.length ?? 0) !== before;
+    if (changed) this.save(this.items);
+    return changed;
+  }
+  edit(hostId: string, agentId: string, id: string, text: string): boolean {
+    const item = this.items[this.key(hostId, agentId)]?.find((q) => q.id === id);
+    if (!item) return false;
+    item.text = text;
+    this.save(this.items);
+    return true;
+  }
+  forgetHost(hostId: string): void {
+    for (const k of Object.keys(this.items)) if (k.startsWith(`${hostId}:`)) delete this.items[k];
+    this.save(this.items);
+  }
+}
+
 export class HostManager extends EventEmitter {
   private readonly connections = new Map<string, HostConnection>();
+  readonly held = new HeldStore((items) => this.emit("held", items));
   private readonly timelines = new Map<string, TimelineWatch>();
 
   constructor(private readonly store: HostStore) {
@@ -736,7 +835,7 @@ export class HostManager extends EventEmitter {
   }
 
   private spawn(saved: SavedHost): void {
-    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload));
+    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload), this.held);
     this.connections.set(saved.id, connection);
     connection.start();
   }

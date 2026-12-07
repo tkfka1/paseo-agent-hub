@@ -3,6 +3,7 @@ import { api } from "./api";
 import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
+import { Dock } from "./components/Dock";
 import { useAutoReload } from "./version";
 import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
@@ -269,6 +270,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       </main>
 
       <Shortcuts open={paneOpen ? open : []} />
+      <Dock />
       {paneOpen ? (
         <Panes
           open={open}

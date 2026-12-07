@@ -368,7 +368,7 @@ export function AgentPage({
       {agent?.pendingPermissions.map((request) => (
         <PermissionPrompt key={request.id} agent={agent} request={request} />
       ))}
-      {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} /> : null}
+      {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} agentQueued={agent.queued?.length ?? 0} /> : null}
       {agent?.archivedAt ? <div className="composer muted">보관됨</div> : null}
     </div>
     </AgentCtx.Provider>
@@ -568,7 +568,7 @@ function ToolCall({ item }: { item: Extract<TimelineItem, { type: "tool_call" }>
 }
 
 
-function Composer({ hostId, agentId, running }: { hostId: string; agentId: string; running: boolean }) {
+function Composer({ hostId, agentId, running, agentQueued }: { hostId: string; agentId: string; running: boolean; agentQueued?: number }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Array<{ mimeType: string; data: string; url: string; thumb: string }>>([]);
   const [prefs] = usePrefs();
@@ -608,7 +608,8 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
         value,
         images.map(({ mimeType, data }) => ({ mimeType, data })),
         images.map((i) => i.thumb).filter(Boolean),
-        running ? behavior : undefined,
+        running || (agentQueued ?? 0) > 0 ? behavior : undefined,
+        prefs.queueOneByOne,
       );
       setText("");
       setImages([]);
@@ -1109,7 +1110,7 @@ function QueuedMessages({ agent }: { agent: Agent }) {
     <div className="queued">
       <div className="queued-head small">
         <span className="queued-dot" aria-hidden="true" />
-        대기 중 {list.length}개 · {running ? "지금 작업이 끝나면 차례로 전달" : "다음 작업 때 전달"}
+        대기 중 {list.length}개 · {list.some((q) => q.hub) ? "작업이 하나 끝날 때마다 하나씩 전달" : running ? "지금 작업이 끝나면 한꺼번에 전달" : "곧 전달"}
       </div>
       {list.map((q, i) => (
         <QueuedItem key={q.id} agent={agent} item={q} index={i} running={running} />

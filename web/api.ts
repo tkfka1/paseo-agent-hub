@@ -127,11 +127,13 @@ export const api = {
     images?: Array<{ mimeType: string; data: string }>,
     thumbs?: string[],
     behavior?: SendBehavior,
+    oneByOne?: boolean,
   ) =>
     request<void>("POST", `${agentPath(hostId, agentId)}/send`, {
       text,
       ...(images?.length ? { images, thumbs } : {}),
       ...(behavior ? { behavior } : {}),
+      ...(behavior === "queue" && oneByOne ? { oneByOne: true } : {}),
     }),
   thumbs: (ids: string[]) => request<{ thumbs: Record<string, string[]> }>("POST", "/api/thumbs", { ids }),
   providerModes: (hostId: string, provider: string, cwd?: string) =>

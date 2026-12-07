@@ -1,0 +1,56 @@
+import { useMemo } from "react";
+import { usePrefs, useStored } from "../hooks";
+import { useLive } from "../live";
+import { agentHref, isOpen, useRoute } from "../router";
+import { bucketOf, lastActivity, type Agent } from "../types";
+import { ProviderLogo } from "./ProviderLogo";
+
+/** Bottom-right: agents that need attention, then the ones running. Click to open. */
+export function Dock() {
+  const { agents, hosts } = useLive();
+  const [prefs] = usePrefs();
+  const [state, setState] = useStored("dock", { collapsed: false });
+  const route = useRoute();
+  const label = useMemo(() => new Map(hosts.map((h) => [h.id, h.label])), [hosts]);
+  const top = agents.filter((a) => !a.parentAgentId && !a.archivedAt);
+  const byRecent = (x: Agent, y: Agent) => lastActivity(y).localeCompare(lastActivity(x));
+  const attention = top.filter((a) => bucketOf(a) === "attention").sort(byRecent);
+  const running = top.filter((a) => bucketOf(a) === "running").sort(byRecent);
+  if (!prefs.dock || route.page === "agent" || (!attention.length && !running.length)) return null;
+  const row = (a: Agent) => {
+    const ref = { hostId: a.hostId, agentId: a.id };
+    const why = a.pendingPermissions.length ? "권한" : a.attentionReason === "finished" ? "끝남" : bucketOf(a) === "running" ? "" : "확인";
+    return (
+      <a key={`${a.hostId}:${a.id}`} className={`dock-row ${isOpen(ref) ? "open" : ""}`} href={agentHref(ref, undefined, "replace")} title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}`}>
+        <ProviderLogo provider={a.provider} size={14} />
+        <span className="dock-title">{a.title || "(제목 없음)"}</span>
+        {why ? <span className="dock-why">{why}</span> : null}
+      </a>
+    );
+  };
+  return (
+    <aside className={`dock ${state.collapsed ? "collapsed" : ""}`} aria-label="확인 필요·실행 중">
+      <button type="button" className="dock-head" onClick={() => setState({ collapsed: !state.collapsed })} aria-expanded={!state.collapsed}>
+        {attention.length ? (
+          <span className="dock-count attention">
+            <i className="dot attention" />
+            확인 {attention.length}
+          </span>
+        ) : null}
+        {running.length ? (
+          <span className="dock-count running">
+            <i className="dot running" />
+            실행 {running.length}
+          </span>
+        ) : null}
+        <span className="dock-caret">{state.collapsed ? "▴" : "▾"}</span>
+      </button>
+      {state.collapsed ? null : (
+        <div className="dock-list">
+          {attention.length ? <div className="dock-section">{attention.map(row)}</div> : null}
+          {running.length ? <div className="dock-section running">{running.map(row)}</div> : null}
+        </div>
+      )}
+    </aside>
+  );
+}

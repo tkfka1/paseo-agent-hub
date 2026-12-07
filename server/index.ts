@@ -139,6 +139,7 @@ app.delete("/api/hosts/:hostId", async (request) => {
   const { hostId } = request.params as Any;
   await manager.remove(hostId);
   await boards.forgetHost(hostId);
+  manager.held.forgetHost(hostId);
   publishBoards();
   return { ok: true };
 });
@@ -380,9 +381,11 @@ const imageSchema = z.object({
 });
 app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 1024 }, async (request) => {
   const { hostId, agentId } = request.params as Any;
-  const { text, images, thumbs: previews, behavior } = z
+  const { text, images, thumbs: previews, behavior, oneByOne } = z
     .object({
       text: z.string().max(200_000),
+      // With "queue": hold it in the hub and hand it over after the agent finishes the turn before.
+      oneByOne: z.boolean().optional(),
       // What happens when the agent is busy: wait for the turn, join it, or stop it and start over.
       behavior: z.enum(["queue", "steer", "interrupt"]).optional(),
       images: z.array(imageSchema).max(6).optional(),
@@ -390,6 +393,12 @@ app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 102
     })
     .refine((b) => b.text.trim() || b.images?.length, "empty message")
     .parse(request.body);
+  const view = manager.agents().find((a) => a.hostId === hostId && a.id === agentId);
+  const busy = view && (view.status === "running" || view.status === "initializing" || (view.queued?.length ?? 0) > 0);
+  if (behavior === "queue" && oneByOne && busy && !images?.length) {
+    manager.connection(hostId).hold(agentId, text);
+    return { ok: true, messageId: null, queued: true };
+  }
   const messageId = images?.length ? randomUUID() : undefined;
   const options: Any = {};
   if (images?.length) Object.assign(options, { images, messageId });
@@ -673,6 +682,8 @@ if (existsSync(config.webDir)) {
 }
 
 await boards.load();
+manager.held.load(await storage.get("held"));
+manager.on("held", (items) => void storage.set("held", items).catch(() => {}));
 await manager.start();
 await notifier.start(manager);
 await autoApprover.start();

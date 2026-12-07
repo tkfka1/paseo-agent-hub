@@ -81,6 +81,26 @@ export function Settings() {
             onChange={(sendWhileRunning) => setPrefs({ ...prefs, sendWhileRunning })}
           />
         </Row>
+        <Row label="끝나면 보내기를 여러 개 걸면" hint="Paseo는 원래 한꺼번에 넣습니다">
+          <Segmented
+            value={prefs.queueOneByOne ? "one" : "all"}
+            options={[
+              ["one", "하나씩 차례로"],
+              ["all", "한꺼번에"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, queueOneByOne: v === "one" })}
+          />
+        </Row>
+        <Row label="오른쪽 아래 목록" hint="확인 필요, 실행 중인 에이전트">
+          <Segmented
+            value={prefs.dock ? "on" : "off"}
+            options={[
+              ["on", "보기"],
+              ["off", "숨기기"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, dock: v === "on" })}
+          />
+        </Row>
         <Row label="카드에 마지막 메시지">
           <Segmented
             value={prefs.showPreview ? "on" : "off"}
