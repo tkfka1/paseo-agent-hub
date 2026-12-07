@@ -1110,10 +1110,12 @@ body.box-resizing .board.resizable { transition: none; }
 .scratch-head > span:first-child { margin-right: auto; }
 .scratch-close { all: unset; cursor: pointer; color: var(--muted); font-size: 10px; padding: 0 2px; }
 .dock.scratch textarea { flex: 1; min-height: 0; resize: none; margin: 0 6px 6px; width: auto; border: 0; border-radius: 8px; padding: 7px 9px; font-size: 12.5px; line-height: 1.5; color: var(--text); background: color-mix(in srgb, #eab308 9%, var(--panel)); outline: none; }
-/* not enough room side by side next to open panes: stack, memo at the bottom */
-.app-shell[data-panes] .hk-main > .dock-area { flex-direction: column-reverse; align-items: flex-end; }
-.app-shell[data-panes] .dock.scratch { width: min(250px, calc(100% - 4px)); }
+/* always side by side: in a narrow list both shrink to share the width */
+.hk-main > .dock-area { left: 12px; justify-content: flex-end; }
+.dock-area > .dock:not(.scratch-chip) { flex: 0 1 240px; min-width: 0; width: auto; }
+.dock-area > .dock.scratch { flex-basis: 250px; }
+.dock-area > .dock.collapsed { flex: none; }
 @media (max-width: 899.98px) {
-  .hk-main > .dock-area { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); flex-direction: column-reverse; align-items: flex-end; }
-  .dock.scratch { width: min(260px, calc(100vw - 20px)); height: min(220px, 40vh); }
+  .hk-main > .dock-area { left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); gap: 6px; }
+  .dock.scratch { height: min(220px, 40vh); }
 }
