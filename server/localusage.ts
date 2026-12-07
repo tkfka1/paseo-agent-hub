@@ -1,0 +1,170 @@
+/**
+ * Usage that Paseo does not report, read on each host with the tools' own CLIs (read-only, no model calls):
+ * - Kiro: `kiro-cli chat --agent-engine=v2 --no-interactive /usage` (monthly credits).
+ * - OpenCode: `opencode stats --days N --json` (tokens and prompts; OpenCode has no plan limit).
+ * Same commands as the myai dashboard. Results are cached; a host is asked at most every 30 minutes.
+ */
+import type { HostConnection } from "./hosts.js";
+
+export interface LocalWindow { id: string; label: string; usedPct: number | null; resetsAt: string | null }
+export interface LocalProvider {
+  providerId: string;
+  displayName: string;
+  status: string;
+  planLabel: string | null;
+  windows: LocalWindow[];
+  balances: [];
+  details: Array<{ id: string; label: string; value: string }>;
+  error?: string | null;
+}
+export interface LocalHost { hostId: string; label: string; at: string | null; providers: LocalProvider[]; error?: string }
+
+const DONE = "__HUB_DONE__";
+const KST = 9 * 3600_000;
+
+/** Days back for "today", "this week" (Monday start) and "this month", in Korean time. */
+export function periods(now = Date.now()): Array<{ id: string; label: string; days: number }> {
+  const d = new Date(now + KST);
+  const dow = (d.getUTCDay() + 6) % 7;
+  return [
+    { id: "today", label: "오늘", days: 0 },
+    { id: "week", label: "이번 주", days: dow },
+    { id: "month", label: "이번 달", days: d.getUTCDate() - 1 },
+  ];
+}
+
+export function script(windows: boolean, now = Date.now()): { command: string; args: string[] } {
+  const ps = periods(now);
+  if (windows) {
+    const oc = ps
+      .map((p) => `'__OC_${p.id}__'; $s = ((opencode stats --days ${p.days} --json 2>$null) -join '') -replace '\\s',''; $s.Substring(0, [Math]::Min(400, $s.Length))`)
+      .join("; ");
+    const body = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      "if (Get-Command kiro-cli) { '__KIRO__'; kiro-cli whoami 2>&1 | Out-String -Width 400; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1 | Out-String -Width 400; '__KIRO_END__' }",
+      `if (Get-Command opencode) { ${oc} }`,
+      `'${DONE}'`,
+      "Start-Sleep 300",
+    ].join("; ");
+    return { command: "powershell.exe", args: ["-NoLogo", "-NoProfile", "-Command", body] };
+  }
+  const oc = ps.map((p) => `echo __OC_${p.id}__; opencode stats --days ${p.days} --json 2>/dev/null | tr -d ' \\n\\t' | head -c 400; echo`).join("; ");
+  const body = [
+    "if command -v kiro-cli >/dev/null 2>&1; then echo __KIRO__; kiro-cli whoami 2>&1; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1; echo __KIRO_END__; fi",
+    `if command -v opencode >/dev/null 2>&1; then ${oc}; fi`,
+    `echo ${DONE}`,
+    "sleep 300",
+  ].join("; ");
+  return { command: "sh", args: ["-c", body] };
+}
+
+const between = (text: string, a: string, b: string | RegExp): string | null => {
+  const i = text.lastIndexOf(a);
+  if (i < 0) return null;
+  const rest = text.slice(i + a.length);
+  const j = typeof b === "string" ? rest.indexOf(b) : rest.search(b);
+  return j < 0 ? rest : rest.slice(0, j);
+};
+
+const maskEmail = (e: string) => e.replace(/^(.{2}).*(@.*)$/, "$1…$2");
+
+/** `Estimated Usage | resets on 2027-01-01 | KIRO POWER` / `Credits (3243.50 of 10000 covered in plan), 32.4%` */
+export function parseKiro(block: string): LocalProvider {
+  const head = block.match(/resets on (\d{4}-\d{2}-\d{2})\s*\|\s*([^\n|]+)/i);
+  const credits = block.match(/Credits \(([\d.,]+) of ([\d.,]+)[^)]*\),\s*([\d.]+)%/i);
+  const email = block.match(/Email:\s*(\S+@\S+)/)?.[1];
+  const base: LocalProvider = {
+    providerId: "kiro",
+    displayName: email ? `Kiro (${maskEmail(email)})` : "Kiro",
+    status: "ok",
+    planLabel: head ? head[2].trim() : null,
+    windows: [],
+    balances: [],
+    details: [],
+  };
+  if (!credits) {
+    const last = block.split("\n").map((l) => l.trim()).filter((l) => l && !/warning|hide this/i.test(l)).pop();
+    return { ...base, status: "error", error: last ? `사용량을 읽지 못했습니다: ${last.slice(0, 160)}` : "사용량을 읽지 못했습니다." };
+  }
+  const used = Number(credits[1].replace(/,/g, ""));
+  const total = Number(credits[2].replace(/,/g, ""));
+  return {
+    ...base,
+    windows: [{ id: "monthly", label: "월간 크레딧", usedPct: Math.min(100, Number(credits[3])), resetsAt: head ? `${head[1]}T00:00:00+09:00` : null }],
+    details: [{ id: "left", label: "남은 크레딧", value: `${Math.round(total - used).toLocaleString("ko-KR")} / ${Math.round(total).toLocaleString("ko-KR")}` }],
+  };
+}
+
+const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
+
+/** Head of `opencode stats --json` per period: prompts and tokens (cache reads left out, as in myai). */
+export function parseOpenCode(text: string, now = Date.now()): LocalProvider | null {
+  const details: LocalProvider["details"] = [];
+  for (const p of periods(now)) {
+    const raw = between(text, `__OC_${p.id}__`, /__OC_|__HUB_DONE__/);
+    if (raw == null) continue;
+    const s = raw.replace(/\s+/g, "");
+    const num = (re: RegExp) => Number(s.match(re)?.[1] ?? 0);
+    if (!/"tokens"/.test(s)) continue;
+    const prompts = num(/"prompts":(\d+)/);
+    const tokens = num(/"input":(\d+)/) + num(/"output":(\d+)/) + num(/"reasoning":(\d+)/);
+    details.push({ id: p.id, label: p.label, value: `${fmt(tokens)} 토큰 · 요청 ${prompts}` });
+  }
+  if (!details.length && !text.includes("__OC_")) return null;
+  return {
+    providerId: "opencode",
+    displayName: "OpenCode",
+    status: details.length ? "ok" : "error",
+    planLabel: "한도 없음",
+    windows: [],
+    balances: [],
+    details,
+    error: details.length ? null : "opencode stats 결과를 읽지 못했습니다.",
+  };
+}
+
+export function parseProbe(text: string, now = Date.now()): LocalProvider[] {
+  const out: LocalProvider[] = [];
+  const kiro = between(text, "__KIRO__", "__KIRO_END__");
+  if (kiro != null) out.push(parseKiro(kiro));
+  const oc = parseOpenCode(text, now);
+  if (oc) out.push(oc);
+  return out;
+}
+
+const EVERY = 30 * 60_000;
+const MIN_REFRESH = 2 * 60_000;
+
+export class LocalUsage {
+  private readonly cache = new Map<string, { at: number; providers: LocalProvider[]; error?: string }>();
+  private readonly running = new Map<string, Promise<void>>();
+
+  private refresh(hostId: string, conn: HostConnection): Promise<void> {
+    const running = this.running.get(hostId);
+    if (running) return running;
+    const { command, args } = script(conn.isWindows);
+    const job: Promise<void> = conn
+      .runProbe(command, args, DONE)
+      .then((text: string) => void this.cache.set(hostId, { at: Date.now(), providers: parseProbe(text) }))
+      .catch((error: unknown) => {
+        const prev = this.cache.get(hostId);
+        this.cache.set(hostId, { at: Date.now(), providers: prev?.providers ?? [], error: (error as Error).message });
+      })
+      .finally(() => this.running.delete(hostId));
+    this.running.set(hostId, job);
+    return job;
+  }
+
+  /** Cached result; asks the host when there is none yet, when it is old, or on a manual refresh (at most every 2 minutes). */
+  async get(hostId: string, label: string, conn: HostConnection, force: boolean): Promise<LocalHost> {
+    const hit = this.cache.get(hostId);
+    const age = hit ? Date.now() - hit.at : Infinity;
+    if (!hit) await this.refresh(hostId, conn);
+    else if (age > EVERY || (force && age > MIN_REFRESH)) {
+      if (force) await this.refresh(hostId, conn);
+      else void this.refresh(hostId, conn);
+    }
+    const now = this.cache.get(hostId);
+    return { hostId, label, at: now ? new Date(now.at).toISOString() : null, providers: now?.providers ?? [], ...(now?.error ? { error: now.error } : {}) };
+  }
+}

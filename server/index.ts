@@ -9,6 +9,7 @@ import { HostManager, toAgentView } from "./hosts.js";
 import { BoardStore, COLORS } from "./boards.js";
 import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } from "./backup.js";
 import { Sealer } from "./storage.js";
+import { LocalUsage } from "./localusage.js";
 import { AutoApprover } from "./autoapprove.js";
 import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
@@ -31,6 +32,7 @@ app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }
 const manager = new HostManager(new HostStore(storage));
 const boards = new BoardStore(storage);
 const thumbs = new ThumbStore(storage);
+const localUsage = new LocalUsage();
 const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg));
 const notifier = new Notifier(
   storage,
@@ -519,6 +521,13 @@ app.get("/api/usage", async (request) => {
       }),
     ),
   };
+});
+
+// Usage Paseo does not report (Kiro credits, OpenCode tokens), read on each host with the tools' own CLIs.
+app.get("/api/usage/local", async (request) => {
+  const force = (request.query as Any)?.refresh === "1";
+  const hosts = manager.hosts().filter((h) => h.status === "online");
+  return { hosts: await Promise.all(hosts.map((h) => localUsage.get(h.id, h.label, manager.connection(h.id), force))) };
 });
 
 app.get("/api/hosts/:hostId/providers/:provider/toggles", async (request) => {

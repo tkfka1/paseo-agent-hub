@@ -82,6 +82,7 @@ export const api = {
   backupRun: () => request<{ name: string; targets: string[] }>("POST", "/api/backup/run"),
   setWorkspaceTitle: (hostId: string, workspaceId: string, title: string) =>
     request<void>("POST", `/api/hosts/${encodeURIComponent(hostId)}/workspaces/${encodeURIComponent(workspaceId)}/title`, { title }),
+  localUsage: (refresh = false) => request<{ hosts: Array<UsageHost & { at: string | null }> }>("GET", `/api/usage/local${refresh ? "?refresh=1" : ""}`),
   usage: (refresh = false) => request<{ hosts: UsageHost[] }>("GET", `/api/usage${refresh ? "?refresh=1" : ""}`),
   stats: (hostId: string, agentId: string) =>
     request<{ messages: number; replies: number; tools: number; since: string | null; partial: boolean }>("GET", `${agentPath(hostId, agentId)}/stats`),

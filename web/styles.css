@@ -1108,3 +1108,5 @@ body.box-resizing .board.resizable { transition: none; }
 .usage-prov { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; }
 .usage-prov + .usage-prov { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .usage-prov.empty { opacity: 0.7; }
+.usage-section { margin: 18px 0 8px; font-size: 15px; font-weight: 700; }
+.usage-section:first-of-type { margin-top: 4px; }

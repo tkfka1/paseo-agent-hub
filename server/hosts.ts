@@ -132,7 +132,7 @@ function plain(text: string): string {
     .trim();
 }
 
-class HostConnection {
+export class HostConnection {
   status: HostStatus = "connecting";
   error: string | null = null;
   authFailure: AuthFailure | null = null;
@@ -537,6 +537,42 @@ class HostConnection {
   }
 
   /** Daemon facts for the Hosts page: version, uptime, providers with installed versions. */
+  /**
+   * Runs a short read-only command on the host in a throwaway Paseo terminal and returns what it printed.
+   * The command prints `done` when finished, then sleeps so the output can be captured; the terminal is killed after.
+   */
+  async runProbe(command: string, args: string[], done: string, timeoutMs = 90_000): Promise<string> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const c = this.client as Any;
+    const ws = [...this.workspaces.values()].find((w) => w.directory) ?? null;
+    if (!ws) throw new Error("이 호스트에 워크스페이스가 없어 조회할 수 없습니다.");
+    const r: Any = await c.createTerminal(ws.directory, "agent-hub usage", undefined, {
+      workspaceId: ws.id,
+      command,
+      args,
+      size: { rows: 60, cols: 400 },
+    });
+    const id = r?.terminal?.id;
+    if (!id) throw new Error(r?.error || "터미널을 열지 못했습니다.");
+    try {
+      const until = Date.now() + timeoutMs;
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 1500));
+        const cap: Any = await c.captureTerminal(id, { start: 0, stripAnsi: true });
+        const text = ((cap?.lines ?? []) as string[]).join("\n");
+        if (text.includes(done)) return text;
+        if (Date.now() > until) throw new Error("조회 시간이 초과됐습니다.");
+      }
+    } finally {
+      await c.killTerminal(id).catch(() => {});
+    }
+  }
+
+  /** True when the host's folders look like Windows paths. */
+  get isWindows(): boolean {
+    return [...this.workspaces.values()].some((w) => /^[a-zA-Z]:[\\/]/.test(w.directory));
+  }
+
   async daemonInfo(): Promise<unknown> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const c = this.client as Any;
