@@ -274,6 +274,12 @@ app.put("/api/hosts/:hostId/agents/:agentId/note", async (request) => {
   publishBoards();
   return { ok: true };
 });
+app.post("/api/boards/item-order", async (request) => {
+  const body = z.object({ box: z.string().min(1).max(100), keys: z.array(z.string().min(1).max(300)).max(1000) }).parse(request.body);
+  await boards.setOrder(body.box, body.keys);
+  publishBoards();
+  return { ok: true };
+});
 app.post("/api/boards/assign", async (request) => {
   const body = z
     .object({

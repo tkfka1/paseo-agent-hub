@@ -221,14 +221,27 @@ function GroupsView({
     list.push({ node, inherited: placement && placement.via !== "agent" ? groupName(boards.groups, placement.groupId) : null });
     buckets.set(key, list);
   }
-  // Inside a group box the most recently active agent comes first.
-  for (const list of buckets.values()) list.sort((a, b) => lastActivity(b.node.agent).localeCompare(lastActivity(a.node.agent)));
+  // Inside a box: cards the user placed keep their order; others (new ones) go on top, newest first.
+  for (const [groupId, list] of buckets) {
+    const order = boards.order?.[groupId ?? "unmapped"] ?? [];
+    const rank = new Map(order.map((k, i) => [k, i]));
+    list.sort((a, b) => {
+      const ra = rank.get(agentKey(a.node.agent));
+      const rb = rank.get(agentKey(b.node.agent));
+      if (ra === undefined && rb === undefined) return lastActivity(b.node.agent).localeCompare(lastActivity(a.node.agent));
+      if (ra === undefined) return -1;
+      if (rb === undefined) return 1;
+      return ra - rb;
+    });
+  }
   const unmapped = buckets.get(null) ?? [];
 
-  const renderCards = (items: Array<{ node: AgentNode; inherited: string | null }>) =>
+  const renderCards = (items: Array<{ node: AgentNode; inherited: string | null }>, groupId: string | null) =>
     items.map(({ node, inherited }) => {
       const ws = node.agent.workspaceId ? wsById.get(`${node.agent.hostId}:${node.agent.workspaceId}`) : undefined;
+      const key = agentKey(node.agent);
       return (
+        <CardSlot key={key} cardKey={key} groupId={groupId} keys={items.map((i) => agentKey(i.node.agent))} byKey={byKey} boards={boards}>
         <AgentCard
           key={agentKey(node.agent)}
           agent={node.agent}
@@ -239,6 +252,7 @@ function GroupsView({
           inheritedGroup={inherited}
           {...cardProps}
         />
+        </CardSlot>
       );
     });
 
@@ -255,8 +269,9 @@ function GroupsView({
           groups={boards.groups}
           count={(buckets.get(group.id) ?? []).length}
           span={spanFor((buckets.get(group.id) ?? []).length)}
+          orderSet={Boolean(boards.order?.[group.id]?.length)}
         >
-          {renderCards(buckets.get(group.id) ?? [])}
+          {renderCards(buckets.get(group.id) ?? [], group.id)}
         </GroupBoard>
       ))}
 
@@ -265,8 +280,9 @@ function GroupsView({
           <strong>미분류</strong>
           <span className="muted">{unmapped.length}</span>
           <span className="spacer" />
+          {boards.order?.unmapped?.length ? <ResetOrder box="unmapped" /> : null}
         </div>
-        {unmapped.length ? <CardList>{renderCards(unmapped)}</CardList> : null}
+        {unmapped.length ? <CardList>{renderCards(unmapped, null)}</CardList> : null}
       </DropZone>
 
       <NewGroupCard />
@@ -308,8 +324,10 @@ function GroupBoard({
   groups,
   count,
   span,
+  orderSet,
   children,
 }: {
+  orderSet?: boolean;
   group: BoardGroup;
   index: number;
   groups: BoardGroup[];
@@ -372,6 +390,7 @@ function GroupBoard({
         )}
         <span className="muted">{count}</span>
         <span className="spacer" />
+        {orderSet ? <ResetOrder box={group.id} /> : null}
         <div className="board-actions">
           <a className="icon" href={`#/new?group=${encodeURIComponent(group.id)}`} title="이 그룹에 새 에이전트" draggable={false}>
             +
@@ -800,6 +819,72 @@ function CardList({ children }: { children: React.ReactNode[] }) {
   }, [children.length, visible]);
   return (
     <div className="card-grid card-list" ref={ref} style={max ? { maxHeight: max } : undefined}>
+      {children}
+    </div>
+  );
+}
+
+function ResetOrder({ box }: { box: string }) {
+  return (
+    <button type="button" className="button small order-reset" title="직접 정한 순서를 지우고 최근순으로" onClick={() => void api.setItemOrder(box, [])}>
+      최근순
+    </button>
+  );
+}
+
+/**
+ * Drop target around one card: dropping another card above or below it places it there,
+ * moving it into this box first when it came from another group.
+ */
+function CardSlot({
+  cardKey,
+  groupId,
+  keys,
+  byKey,
+  boards,
+  children,
+}: {
+  cardKey: string;
+  groupId: string | null;
+  keys: string[];
+  byKey: Map<string, Agent>;
+  boards: Boards;
+  children: React.ReactNode;
+}) {
+  const [side, setSide] = useState<"before" | "after" | null>(null);
+  return (
+    <div
+      className={`card-slot ${side ? `drop-${side}` : ""}`}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        setSide(e.clientY < r.top + r.height / 2 ? "before" : "after");
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setSide(null);
+      }}
+      onDrop={(e) => {
+        const where = side;
+        setSide(null);
+        const dropped = readDrop(e);
+        if (!dropped) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const moved = `${dropped.hostId}:${dropped.id}`;
+        if (moved === cardKey) return;
+        const rest = keys.filter((k) => k !== moved);
+        const at = rest.indexOf(cardKey) + (where === "after" ? 1 : 0);
+        rest.splice(Math.max(0, at), 0, moved);
+        void (async () => {
+          const agent = byKey.get(moved);
+          const current = agent ? (placementOf(agent, boards, byKey)?.groupId ?? null) : null;
+          if (current !== groupId) await api.assign({ kind: "agent", hostId: dropped.hostId, id: dropped.id }, groupId);
+          await api.setItemOrder(groupId ?? "unmapped", rest);
+        })();
+      }}
+    >
       {children}
     </div>
   );

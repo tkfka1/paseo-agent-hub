@@ -83,6 +83,8 @@ export interface Boards {
   assign: Record<string, string>;
   /** `${hostId}:${agentId}` → memo */
   notes?: Record<string, string>;
+  /** Manual card order per box (group id or "unmapped") */
+  order?: Record<string, string[]>;
 }
 
 export const GROUP_COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "gray"];

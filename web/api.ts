@@ -94,6 +94,7 @@ export const api = {
     request<{ result: Record<string, unknown> | null }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/maintain`, { action, provider }),
   settings: () => request<HubSettings>("GET", "/api/settings"),
   setSettings: (patch: Partial<{ notify: Partial<HubSettings["notify"]> }>) => request<HubSettings>("PATCH", "/api/settings", patch),
+  setItemOrder: (box: string, keys: string[]) => request<void>("POST", "/api/boards/item-order", { box, keys }),
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
   pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
   pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>

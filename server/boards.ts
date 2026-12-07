@@ -18,6 +18,8 @@ export interface Boards {
   assign: Record<string, string>;
   /** `${hostId}:${agentId}` → free-text memo */
   notes: Record<string, string>;
+  /** Manual card order per box: group id (or "unmapped") → `${hostId}:${agentId}` keys */
+  order: Record<string, string[]>;
 }
 
 export type MapTarget = { kind: "agent" | "workspace"; hostId: string; id: string };
@@ -29,17 +31,22 @@ export function targetKey(target: MapTarget): string {
 }
 
 export class BoardStore {
-  private boards: Boards = { groups: [], assign: {}, notes: {} };
+  private boards: Boards = { groups: [], assign: {}, notes: {}, order: {} };
   constructor(private readonly storage: Storage) {}
 
   async load(): Promise<Boards> {
     const parsed = (await this.storage.get<Partial<Boards>>("boards")) ?? {};
-    this.boards = { groups: parsed.groups ?? [], assign: parsed.assign ?? {}, notes: parsed.notes ?? {} };
+    this.boards = { groups: parsed.groups ?? [], assign: parsed.assign ?? {}, notes: parsed.notes ?? {}, order: parsed.order ?? {} };
     return this.get();
   }
 
   get(): Boards {
-    return { groups: this.boards.groups.map((g) => ({ ...g })), assign: { ...this.boards.assign }, notes: { ...this.boards.notes } };
+    return {
+      groups: this.boards.groups.map((g) => ({ ...g })),
+      assign: { ...this.boards.assign },
+      notes: { ...this.boards.notes },
+      order: Object.fromEntries(Object.entries(this.boards.order).map(([k, v]) => [k, [...v]])),
+    };
   }
 
   private find(id: string): BoardGroup {
@@ -69,6 +76,7 @@ export class BoardStore {
   async removeGroup(id: string): Promise<void> {
     this.find(id);
     this.boards.groups = this.boards.groups.filter((g) => g.id !== id);
+    delete this.boards.order[id];
     for (const [key, groupId] of Object.entries(this.boards.assign)) if (groupId === id) delete this.boards.assign[key];
     await this.save();
   }
@@ -91,6 +99,15 @@ export class BoardStore {
     await this.save();
   }
 
+  /** Sets (or with an empty list clears) the manual card order of one box. */
+  async setOrder(box: string, keys: string[]): Promise<void> {
+    if (box !== "unmapped") this.find(box);
+    const unique = [...new Set(keys)].slice(0, 1000);
+    if (unique.length) this.boards.order[box] = unique;
+    else delete this.boards.order[box];
+    await this.save();
+  }
+
   async setNote(hostId: string, agentId: string, text: string): Promise<void> {
     const key = `${hostId}:${agentId}`;
     const clean = text.replace(/\r\n/g, "\n").trim();
@@ -103,6 +120,7 @@ export class BoardStore {
   async forgetHost(hostId: string): Promise<void> {
     for (const key of Object.keys(this.boards.assign)) if (key.startsWith(`${hostId}:`)) delete this.boards.assign[key];
     for (const key of Object.keys(this.boards.notes)) if (key.startsWith(`${hostId}:`)) delete this.boards.notes[key];
+    for (const [box, keys] of Object.entries(this.boards.order)) this.boards.order[box] = keys.filter((k) => !k.startsWith(`${hostId}:`));
     await this.save();
   }
 

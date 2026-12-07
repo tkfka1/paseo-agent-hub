@@ -26,3 +26,17 @@ test("groups, assignments and memos", async () => {
   const reloaded = new BoardStore(storage);
   assert.deepEqual((await reloaded.load()).groups, []);
 });
+
+test("manual card order per box", async () => {
+  const boards = new BoardStore(memoryStorage());
+  await boards.load();
+  const g = await boards.addGroup("a");
+  await boards.setOrder(g.id, ["h1:x", "h1:y", "h1:x", "h2:z"]);
+  assert.deepEqual(boards.get().order[g.id], ["h1:x", "h1:y", "h2:z"], "duplicates dropped");
+  await boards.setOrder("unmapped", ["h2:q"]);
+  await boards.forgetHost("h2");
+  assert.deepEqual(boards.get().order[g.id], ["h1:x", "h1:y"]);
+  await boards.setOrder(g.id, []);
+  assert.equal(boards.get().order[g.id], undefined, "empty list resets to recent order");
+  await assert.rejects(boards.setOrder("g_missing", ["h1:x"]));
+});

@@ -915,3 +915,10 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 .ws-card .ws-card-head { display: flex; flex-direction: column; gap: 4px; }
 .ws-card .ws-card-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ws-card .ws-card-title .ws-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* card reordering */
+.card-slot { position: relative; }
+.card-slot.drop-before::before, .card-slot.drop-after::after { content: ""; position: absolute; left: 4px; right: 4px; height: 3px; border-radius: 2px; background: var(--accent); z-index: 2; }
+.card-slot.drop-before::before { top: -5px; }
+.card-slot.drop-after::after { bottom: -5px; }
+.order-reset { opacity: 0.7; }
+.order-reset:hover { opacity: 1; }
