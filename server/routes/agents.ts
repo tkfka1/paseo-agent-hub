@@ -128,7 +128,9 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs }: Ct
     if (images?.length) Object.assign(options, { images, messageId });
     if (behavior) options.activeTurnBehavior = behavior;
     const result = await manager.connection(hostId).send(agentId, text, options);
-    if (messageId && previews?.length) await thumbs.put(messageId, previews);
+    // The message is already sent; a failed preview save must not report the send as failed.
+    if (messageId && previews?.length)
+      await thumbs.put(messageId, previews).catch((error) => request.log.warn({ error: (error as Error).message.split("\n")[0] }, "thumbnail not saved"));
     return { ok: true, messageId: messageId ?? null, queued: result.queued };
   });
 

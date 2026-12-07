@@ -144,6 +144,8 @@ class OracleStorage implements Storage {
   private constructor(
     private readonly pool: any,
     private readonly sealer: Sealer,
+    /** The oracledb module, for bind types. */
+    private readonly db: any,
   ) {}
 
   static async open(options: OracleOptions, sealer: Sealer, log: (msg: string, extra?: object) => void): Promise<OracleStorage> {
@@ -174,7 +176,7 @@ class OracleStorage implements Storage {
         await new Promise((r) => setTimeout(r, delay));
       }
     }
-    const storage = new OracleStorage(pool, sealer);
+    const storage = new OracleStorage(pool, sealer, oracledb);
     await storage.run(async (c) => {
       try {
         await c.execute(`CREATE TABLE ${TABLE} (k VARCHAR2(64) PRIMARY KEY, v CLOB NOT NULL, updated_at TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL)`);
@@ -224,7 +226,8 @@ class OracleStorage implements Storage {
         `MERGE INTO ${TABLE} t USING (SELECT :k AS k FROM dual) s ON (t.k = s.k)
          WHEN MATCHED THEN UPDATE SET t.v = :v, t.updated_at = SYSTIMESTAMP
          WHEN NOT MATCHED THEN INSERT (k, v) VALUES (:k, :v)`,
-        { k: key, v },
+        // Bound as a CLOB: a plain string bind fails past ~32 KB (ORA-03146), e.g. image thumbnails.
+        { k: key, v: { val: v, type: this.db.CLOB } },
         { autoCommit: true },
       );
     });
