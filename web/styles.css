@@ -1183,3 +1183,4 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .board.is-hidden { opacity: 0.6; }
 .board-actions .icon.on { color: var(--accent); }
 .terminal-keys .chip { flex: none; }
+.agent-info .agent-id code { font-size: 11px; word-break: break-all; white-space: normal; }

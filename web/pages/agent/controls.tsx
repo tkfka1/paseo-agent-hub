@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
+import { InlineCode } from "../../components/Copy";
 import { useDismiss, useMenu, useMenuKeys } from "../../a11y";
 import { type Agent, type ProviderInfo } from "../../types";
 import { PaneIcon } from "../../components/PaneIcon";
@@ -104,6 +105,10 @@ export function AgentMenu({
           {error ? <div className="error small agent-menu-error">{error}</div> : null}
           <div className="agent-menu-sep" />
           <dl className="agent-info">
+            <dt>에이전트 ID</dt>
+            <dd className="mono agent-id">
+              <InlineCode text={agent.id} />
+            </dd>
             <dt>만든 때</dt>
             <dd>{when(agent.createdAt)}</dd>
             <dt>마지막 메시지</dt>

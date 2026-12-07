@@ -78,7 +78,7 @@ function Palette({ onClose }: { onClose: () => void }) {
     const needle = q.trim().toLowerCase();
     return agents
       .filter((a) => !a.parentAgentId)
-      .filter((a) => !needle || [a.title, a.provider, a.model, a.cwd, hostLabel.get(a.hostId), boards.notes?.[`${a.hostId}:${a.id}`]].some((v) => v?.toLowerCase().includes(needle)))
+      .filter((a) => !needle || [a.title, a.provider, a.model, a.cwd, a.id, hostLabel.get(a.hostId), boards.notes?.[`${a.hostId}:${a.id}`]].some((v) => v?.toLowerCase().includes(needle)))
       .sort((a, b) => BUCKETS.indexOf(bucketOf(a)) - BUCKETS.indexOf(bucketOf(b)) || lastActivity(b).localeCompare(lastActivity(a)))
       .slice(0, 40);
   }, [agents, q, hostLabel, boards]);

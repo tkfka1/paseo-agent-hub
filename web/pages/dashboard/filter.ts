@@ -4,7 +4,7 @@ import { BUCKETS, bucketOf, lastActivity, type Agent, type Bucket } from "../../
 export function matches(agent: Agent, search: string, notes: Record<string, string>): boolean {
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
-  return [agent.title, agent.provider, agent.model, agent.cwd, notes[`${agent.hostId}:${agent.id}`]].some((v) =>
+  return [agent.title, agent.provider, agent.model, agent.cwd, agent.id, notes[`${agent.hostId}:${agent.id}`]].some((v) =>
     v?.toLowerCase().includes(needle),
   );
 }
