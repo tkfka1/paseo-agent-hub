@@ -19,12 +19,22 @@ export function Dock() {
   if (!prefs.dock || route.page === "agent" || (!attention.length && !running.length)) return null;
   const row = (a: Agent) => {
     const ref = { hostId: a.hostId, agentId: a.id };
-    const why = a.pendingPermissions.length ? "권한" : a.attentionReason === "finished" ? "끝남" : bucketOf(a) === "running" ? "" : "확인";
+    // What Paseo says the agent is waiting for, in words.
+    const [why, tone] =
+      bucketOf(a) === "running"
+        ? ["실행 중", "running"]
+        : a.pendingPermissions.length || a.attentionReason === "permission"
+          ? ["권한 요청", "attention"]
+          : a.attentionReason === "error"
+            ? ["오류", "error"]
+            : a.attentionReason === "finished"
+              ? ["작업 끝남", "attention"]
+              : ["확인 필요", "attention"];
     return (
       <a key={`${a.hostId}:${a.id}`} className={`dock-row ${isOpen(ref) ? "open" : ""}`} href={agentHref(ref, undefined, "replace")} title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}`}>
         <ProviderLogo provider={a.provider} size={14} />
         <span className="dock-title">{a.title || "(제목 없음)"}</span>
-        {why ? <span className="dock-why">{why}</span> : null}
+        <span className={`dock-why ${tone}`}>{why}</span>
       </a>
     );
   };

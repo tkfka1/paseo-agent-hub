@@ -1068,3 +1068,5 @@ body.box-resizing .board.resizable { transition: none; }
 .hk-main > .dock { position: absolute; right: 12px; bottom: 12px; }
 .app-shell[data-panes] .hk-main > .dock { bottom: 12px; }
 @media (max-width: 899.98px) { .hk-main > .dock { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); } }
+.dock-why.running { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.dock-why.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
