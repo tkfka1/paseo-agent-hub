@@ -632,6 +632,9 @@ function BulkBar({ boards }: { boards: Boards }) {
   const pending = agents
     .filter((a) => sel.keys.has(`${a.hostId}:${a.id}`))
     .flatMap((a) => a.pendingPermissions.filter((p) => p.kind === "tool" && !p.actions?.length).map((p) => ({ a, p })));
+  const seenable = agents
+    .filter((a) => sel.keys.has(`${a.hostId}:${a.id}`) && a.requiresAttention && !a.pendingPermissions.length && a.attentionReason !== "permission")
+    .map((a) => ({ hostId: a.hostId, agentId: a.id }));
   const answerAll = async (behavior: "allow" | "deny") => {
     setBusy(true);
     setError(null);
@@ -674,6 +677,24 @@ function BulkBar({ boards }: { boards: Boards }) {
           보관
         </button>
       )}
+      {seenable.length ? (
+        <button
+          type="button"
+          className="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            api
+              .seenMany(seenable)
+              .then(selection.clear)
+              .catch((e) => setError((e as Error).message))
+              .finally(() => setBusy(false));
+          }}
+        >
+          확인함 {seenable.length}
+        </button>
+      ) : null}
       {pending.length ? (
         <>
           <button type="button" className="button primary" disabled={busy} onClick={() => void answerAll("allow")}>

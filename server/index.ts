@@ -308,6 +308,18 @@ app.post("/api/hosts/:hostId/agents/:agentId/mode", async (request) => {
   await manager.controlAgent(hostId, agentId, { mode: modeId });
   return { ok: true };
 });
+app.post("/api/hosts/:hostId/agents/:agentId/seen", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  await manager.controlAgent(hostId, agentId, { seen: true });
+  return { ok: true };
+});
+app.post("/api/seen", async (request) => {
+  const { agents } = z.object({ agents: z.array(z.object({ hostId: z.string().min(1), agentId: z.string().min(1) })).max(500) }).parse(request.body);
+  const byHost = new Map<string, string[]>();
+  for (const a of agents) byHost.set(a.hostId, [...(byHost.get(a.hostId) ?? []), a.agentId]);
+  await Promise.all([...byHost].map(([hostId, ids]) => manager.controlAgent(hostId, ids, { seen: true })));
+  return { ok: true };
+});
 app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {
   const { hostId, agentId } = request.params as Any;
   await manager.controlAgent(hostId, agentId, { stop: true });

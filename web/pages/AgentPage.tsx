@@ -60,6 +60,20 @@ export function AgentPage({
   const live = agents.find((a) => a.hostId === hostId && a.id === agentId);
   const [fetched, setFetched] = useState<typeof live | null>(null);
   const agent = live ?? fetched ?? null;
+  // Looking at a finished (or failed) agent counts as seeing it, like opening it in the Paseo app.
+  // Permission requests stay until they are answered.
+  const seenKey = agent?.requiresAttention && !agent.pendingPermissions.length && agent.attentionReason !== "permission" ? `${agent.attentionTimestamp ?? agent.updatedAt}` : null;
+  useEffect(() => {
+    if (!seenKey) return;
+    const mark = () => document.visibilityState === "visible" && void api.seen(hostId, agentId).catch(() => {});
+    const t = setTimeout(mark, 1200);
+    const onShow = () => document.visibilityState === "visible" && mark();
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+  }, [seenKey, hostId, agentId]);
   const host = hosts.find((h) => h.id === hostId);
   const workspace = agent?.workspaceId ? workspaces.find((w) => w.hostId === hostId && w.id === agent.workspaceId) : undefined;
 
