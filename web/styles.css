@@ -1070,3 +1070,22 @@ body.box-resizing .board.resizable { transition: none; }
 @media (max-width: 899.98px) { .hk-main > .dock { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); } }
 .dock-why.running { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .dock-why.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+/* light theme: controls that sit on the page background need their own edge */
+:root[data-theme="light"] :is(.toolbar, .bulk-bar) :is(input, select),
+:root[data-theme="light"] .toolbar .button:not(.primary) {
+  background-color: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+}
+:root[data-theme="light"] :is(.toolbar, .bulk-bar) :is(input, select):hover { border-color: color-mix(in srgb, var(--text) 28%, transparent); }
+:root[data-theme="light"] :is(.toolbar, .bulk-bar) :is(input, select):focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) :is(.toolbar, .bulk-bar) :is(input, select),
+  :root:not([data-theme="dark"]) .toolbar .button:not(.primary) {
+    background-color: var(--panel);
+    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  }
+  :root:not([data-theme="dark"]) :is(.toolbar, .bulk-bar) :is(input, select):hover { border-color: color-mix(in srgb, var(--text) 28%, transparent); }
+  :root:not([data-theme="dark"]) :is(.toolbar, .bulk-bar) :is(input, select):focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+}
