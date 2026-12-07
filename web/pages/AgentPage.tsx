@@ -4,6 +4,8 @@ import { api } from "../api";
 import { PermissionPrompt } from "../components/Permission";
 import { CopyButton } from "../components/Copy";
 import { FilesPanel } from "../components/FilesPanel";
+import { Modal } from "../components/Modal";
+import { useMenuKeys } from "../a11y";
 import { usePrefs } from "../hooks";
 import type { SendBehavior } from "../api";
 
@@ -29,14 +31,17 @@ function SendModeLine({ value, onChange }: { value: SendBehavior; onChange: (v: 
     };
   }, [open]);
   const current = SEND_MODES.find((m) => m.id === value) ?? SEND_MODES[0];
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useMenuKeys(open, list, btn, () => setOpen(false));
   return (
     <div className="send-mode agent-menu" ref={ref}>
-      <button type="button" className={`send-mode-btn mode-${value}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={btn} type="button" className={`send-mode-btn mode-${value}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="send-mode-dot" aria-hidden="true" />
         작업 중 · <strong>{current.label}</strong> ▾
       </button>
       {open ? (
-        <div className="agent-menu-list send-mode-list" role="menu">
+        <div ref={list} className="agent-menu-list send-mode-list" role="menu" aria-label="작업 중에 보내면">
           <div className="agent-menu-label">작업 중에 보내면</div>
           {SEND_MODES.map((m) => (
             <button
@@ -256,7 +261,7 @@ export function AgentPage({
         <div className="agent-head-main">
           <AgentTitle hostId={hostId} agentId={agentId} title={agent?.title ?? null} />
           <div className="muted small">
-            <i className={`dot ${bucket}`} /> {BUCKET_LABEL[bucket]}
+            <i className={`dot ${bucket}`} /> <span role="status">{BUCKET_LABEL[bucket]}</span>
             {agent ? (
               <>
                 {" · "}
@@ -311,6 +316,7 @@ export function AgentPage({
                 </svg>
               </a>
             ) : null}
+            {agent ? <StarButton hostId={hostId} agentId={agentId} on={(boards.favorites ?? []).includes(`${hostId}:${agentId}`)} /> : null}
             {agent ? (
               <AgentMenu
                 hostId={hostId}
@@ -375,6 +381,7 @@ export function AgentPage({
                   </svg>
                 </button>
               ) : null}
+            {agent ? <StarButton hostId={hostId} agentId={agentId} on={(boards.favorites ?? []).includes(`${hostId}:${agentId}`)} /> : null}
             {agent ? <AgentMenu hostId={hostId} agentId={agentId} agent={agent} onArchived={() => navigate({ page: "dashboard" })} /> : null}
           </div>
         ) : null}
@@ -498,9 +505,9 @@ function HubThumbs({ messageId }: { messageId: string }) {
         </button>
       ))}
       {zoom ? (
-        <div className="overlay image-zoom" role="dialog" aria-modal="true" onClick={() => setZoom(null)}>
+        <Modal className="image-zoom" label="이미지 크게 보기" closeOnClick onClose={() => setZoom(null)}>
           <img src={zoom} alt="" />
-        </div>
+        </Modal>
       ) : null}
     </div>
   );
@@ -523,9 +530,9 @@ function MessageImages({ images }: { images: Array<{ path: string; fileName?: st
         </button>
       ))}
       {zoom ? (
-        <div className="overlay image-zoom" role="dialog" aria-modal="true" onClick={() => setZoom(null)}>
+        <Modal className="image-zoom" label="이미지 크게 보기" closeOnClick onClose={() => setZoom(null)}>
           <img src={zoom} alt="" />
-        </div>
+        </Modal>
       ) : null}
     </div>
   );
@@ -911,9 +918,12 @@ function AgentMenu({
   const when = (iso: string | null | undefined) =>
     iso ? new Date(iso).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
   const running = agent.status === "running" || agent.status === "initializing";
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useMenuKeys(open, list, btn, () => setOpen(false));
   return (
     <div className="agent-menu" ref={ref}>
-      <button type="button" className="pane-icon" aria-label="더 보기" title="더 보기" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={btn} type="button" className="pane-icon" aria-label="더 보기" title="더 보기" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
           <circle cx="5" cy="12" r="1.8" />
           <circle cx="12" cy="12" r="1.8" />
@@ -921,7 +931,7 @@ function AgentMenu({
         </svg>
       </button>
       {open ? (
-        <div className="agent-menu-list" role="menu">
+        <div ref={list} className="agent-menu-list" role="menu" aria-label="더 보기">
           {(agent.toggles ?? []).filter((t) => t.key !== "auto_accept").length ? (
             <>
               <div className="agent-menu-label">옵션</div>
@@ -1095,13 +1105,47 @@ function ModeChip({ hostId, agent }: { hostId: string; agent: Agent }) {
   if (!modes.length && !agent.currentModeId) return null;
   const label = current?.label ?? current?.name ?? agent.currentModeId ?? "모드";
   const risky = /bypass|yolo|full|danger|auto/i.test(agent.currentModeId ?? "");
+  return <ModeMenu hostId={hostId} agent={agent} modes={modes} open={open} setOpen={setOpen} busy={busy} setBusy={setBusy} error={error} setError={setError} label={label} risky={risky} wrap={ref} />;
+}
+
+function ModeMenu({
+  hostId,
+  agent,
+  modes,
+  open,
+  setOpen,
+  busy,
+  setBusy,
+  error,
+  setError,
+  label,
+  risky,
+  wrap,
+}: {
+  hostId: string;
+  agent: Agent;
+  modes: Array<{ id: string; label?: string; name?: string }>;
+  open: boolean;
+  setOpen: (v: boolean) => void;
+  busy: boolean;
+  setBusy: (v: boolean) => void;
+  error: string | null;
+  setError: (v: string | null) => void;
+  label: string;
+  risky: boolean;
+  wrap: React.RefObject<HTMLDivElement | null>;
+}) {
+  const ref = wrap;
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useMenuKeys(open, list, btn, () => setOpen(false));
   return (
     <div className="agent-menu mode-chip-wrap" ref={ref}>
-      <button type="button" className={`mode-chip ${risky ? "risky" : ""}`} title="권한 모드" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={btn} type="button" className={`mode-chip ${risky ? "risky" : ""}`} title="권한 모드" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         {label} ▾
       </button>
       {open ? (
-        <div className="agent-menu-list" role="menu">
+        <div ref={list} className="agent-menu-list" role="menu" aria-label="권한 모드">
           <div className="agent-menu-label">권한 모드</div>
           {modes.map((m) => (
             <button
@@ -1187,6 +1231,9 @@ function QueuedItem({ agent, item, index, running }: { agent: Agent; item: { id:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const nowBtn = useRef<HTMLButtonElement>(null);
+  const nowList = useRef<HTMLDivElement>(null);
+  useMenuKeys(menu, nowList, nowBtn, () => setMenu(false));
   const act = (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -1238,11 +1285,11 @@ function QueuedItem({ agent, item, index, running }: { agent: Agent; item: { id:
           삭제
         </button>
         <span className="agent-menu queued-now">
-          <button type="button" className="link-btn" disabled={busy} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          <button ref={nowBtn} type="button" className="link-btn" disabled={busy} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             지금 보내기 ▾
           </button>
           {menu ? (
-            <div className="agent-menu-list" role="menu">
+            <div ref={nowList} className="agent-menu-list" role="menu" aria-label="지금 보내기">
               {running ? (
                 <button type="button" role="menuitem" onClick={() => act(() => api.promoteQueued(agent.hostId, agent.id, item.id, "steer"))}>
                   <span className="check" />
@@ -1278,6 +1325,32 @@ const catalogOf = (hostId: string) => {
   }
   return hit;
 };
+
+/** ★ in the header: adds the agent to (or removes it from) the favorites next to the dock. */
+function StarButton({ hostId, agentId, on }: { hostId: string; agentId: string; on: boolean }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className={`pane-icon star ${on ? "on" : ""}`}
+      title={on ? "즐겨찾기에서 빼기" : "즐겨찾기"}
+      aria-label="즐겨찾기"
+      aria-pressed={on}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        api
+          .setFavorite(hostId, agentId, !on)
+          .catch(() => {})
+          .finally(() => setBusy(false));
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="15" height="15" fill={on ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
+      </svg>
+    </button>
+  );
+}
 
 /** In the header: "14:02 시작 · 3분 12초째" while running (ticks every second), or how long the last turn took. */
 function TurnTime({ agent, fallback }: { agent: Agent; fallback: string }) {
@@ -1327,6 +1400,8 @@ function ModelPicker({ agent }: { agent: Agent }) {
     void catalogOf(agent.hostId).catch(() => {});
   }, [agent.hostId]);
   const current = info?.models.find((m) => m.id === agent.model);
+  const btn = useRef<HTMLButtonElement>(null);
+  useMenuKeys(open && !!info, menuRef, btn, () => setOpen(false));
   const apply = (body: { modelId?: string; thinkingOptionId?: string | null }) => {
     setBusy(true);
     setError(null);
@@ -1337,7 +1412,7 @@ function ModelPicker({ agent }: { agent: Agent }) {
   };
   return (
     <span className="agent-menu model-picker" ref={ref}>
-      <button type="button" className="model-btn" title="모델 바꾸기" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={btn} type="button" className="model-btn" title="모델 바꾸기" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         {current?.label ?? agent.model ?? agent.provider} ▾
       </button>
       {open ? createPortal(

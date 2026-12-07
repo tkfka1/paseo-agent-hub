@@ -20,6 +20,8 @@ export interface Boards {
   notes: Record<string, string>;
   /** Manual card order per box: group id (or "unmapped") → `${hostId}:${agentId}` keys */
   order: Record<string, string[]>;
+  /** Starred agents, `${hostId}:${agentId}`, in the order they were starred */
+  favorites: string[];
 }
 
 export type MapTarget = { kind: "agent" | "workspace"; hostId: string; id: string };
@@ -31,12 +33,18 @@ export function targetKey(target: MapTarget): string {
 }
 
 export class BoardStore {
-  private boards: Boards = { groups: [], assign: {}, notes: {}, order: {} };
+  private boards: Boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: [] };
   constructor(private readonly storage: Storage) {}
 
   async load(): Promise<Boards> {
     const parsed = (await this.storage.get<Partial<Boards>>("boards")) ?? {};
-    this.boards = { groups: parsed.groups ?? [], assign: parsed.assign ?? {}, notes: parsed.notes ?? {}, order: parsed.order ?? {} };
+    this.boards = {
+      groups: parsed.groups ?? [],
+      assign: parsed.assign ?? {},
+      notes: parsed.notes ?? {},
+      order: parsed.order ?? {},
+      favorites: parsed.favorites ?? [],
+    };
     return this.get();
   }
 
@@ -46,6 +54,7 @@ export class BoardStore {
       assign: { ...this.boards.assign },
       notes: { ...this.boards.notes },
       order: Object.fromEntries(Object.entries(this.boards.order).map(([k, v]) => [k, [...v]])),
+      favorites: [...this.boards.favorites],
     };
   }
 
@@ -116,10 +125,18 @@ export class BoardStore {
     await this.save();
   }
 
+  async setFavorite(hostId: string, agentId: string, on: boolean): Promise<void> {
+    const key = `${hostId}:${agentId}`;
+    const list = this.boards.favorites.filter((k) => k !== key);
+    this.boards.favorites = on ? [...list, key].slice(-200) : list;
+    await this.save();
+  }
+
   /** Drops mappings for a removed host. */
   async forgetHost(hostId: string): Promise<void> {
     for (const key of Object.keys(this.boards.assign)) if (key.startsWith(`${hostId}:`)) delete this.boards.assign[key];
     for (const key of Object.keys(this.boards.notes)) if (key.startsWith(`${hostId}:`)) delete this.boards.notes[key];
+    this.boards.favorites = this.boards.favorites.filter((k) => !k.startsWith(`${hostId}:`));
     for (const [box, keys] of Object.entries(this.boards.order)) this.boards.order[box] = keys.filter((k) => !k.startsWith(`${hostId}:`));
     await this.save();
   }

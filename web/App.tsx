@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "./a11y";
 import { api } from "./api";
 import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
 import { Dock } from "./components/Dock";
 import { ScratchPad } from "./components/ScratchPad";
+import { Favorites } from "./components/Favorites";
 import { useAutoReload } from "./version";
 import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
@@ -112,6 +114,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const compact = useMedia(COMPACT_QUERY);
   const [sidebar, setSidebar] = useStored("shell-sidebar", { collapsed: false });
   const [drawer, setDrawer] = useState(false);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const navButton = useRef<HTMLButtonElement>(null);
   const [theme, setTheme] = useStored<{ mode: "auto" | "light" | "dark" }>("theme", { mode: "auto" });
   const [prefs] = usePrefs();
   useEffect(() => {
@@ -152,6 +156,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const [list, setList] = useStored("shell-list", { width: 420, hidden: false });
 
   const view = route.page === "dashboard" ? route.view : null;
+  // The phone drawer is modal: focus goes in, Tab stays in, Esc closes, focus returns to the menu button.
+  useFocusTrap(drawer && !wide, sidebarRef, navButton);
   const toggleNav = () => (wide ? setSidebar({ collapsed: !sidebar.collapsed }) : setDrawer(!drawer));
   const navLink = (to: string, label: string, icon: string, current: boolean, badge?: number, warn?: boolean) => (
     <li>
@@ -173,7 +179,15 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       data-route={route.page}
       style={paneOpen && !list.hidden ? ({ "--list-w": `${list.width}px` } as React.CSSProperties) : undefined}
     >
-      <div className="hk-sidebar" id="hk-sidebar" role={drawer && !wide ? "dialog" : undefined} aria-modal={drawer && !wide ? true : undefined}>
+      <div
+        ref={sidebarRef}
+        className="hk-sidebar"
+        id="hk-sidebar"
+        role={drawer && !wide ? "dialog" : undefined}
+        aria-modal={drawer && !wide ? true : undefined}
+        aria-label={drawer && !wide ? "메뉴" : undefined}
+        tabIndex={-1}
+      >
         <div className="hk-sidebar__header">
           <a className="hk-sidebar__brand" href={href({ page: "dashboard" })}>
             <img className="brand-mark" src="./icon.svg" alt="" width={26} height={26} />
@@ -206,7 +220,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </nav>
         <div className="hk-sidebar__footer">
           <div className="shell-status">
-            <span className={`conn ${connected ? "on" : "off"}`}>{connected ? "실시간 연결됨" : "다시 연결하는 중"}</span>
+            <span className={`conn ${connected ? "on" : "off"}`} role="status">{connected ? "실시간 연결됨" : "다시 연결하는 중"}</span>
           </div>
           <PushToggle />
           <button
@@ -233,6 +247,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <main className="hk-main" id="main" inert={drawer && !wide ? true : undefined}>
         <header className="hk-main__header">
           <button
+            ref={navButton}
             className="hk-btn hk-btn--icon"
             type="button"
             data-hk-action="nav-toggle"
@@ -272,6 +287,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         {route.page !== "dashboard" ? null : (
           <div className="dock-area">
             <ScratchPad />
+            <Favorites />
             <Dock />
           </div>
         )}

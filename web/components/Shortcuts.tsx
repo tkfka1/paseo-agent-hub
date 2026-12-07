@@ -5,6 +5,7 @@ import { useLive } from "../live";
 import { agentHref, closePaneHref, openAgent, opensInTab, type AgentRef } from "../router";
 import { bucketOf, BUCKET_LABEL, BUCKETS, lastActivity } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
+import { Modal } from "./Modal";
 
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
@@ -36,6 +37,8 @@ export function Shortcuts({ open }: { open: AgentRef[] }) {
         }
         return;
       }
+      // Something closer already handled it (an open menu), or a modal (image zoom) is open.
+      if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (typing(e.target) || palette || help) return;
       if (e.key === "Escape" && getSelection().active) {
         e.preventDefault();
@@ -62,14 +65,6 @@ export function Shortcuts({ open }: { open: AgentRef[] }) {
       {palette ? <Palette onClose={() => setPalette(false)} /> : null}
       {help ? <Help onClose={() => setHelp(false)} /> : null}
     </>
-  );
-}
-
-function Overlay({ onClose, children, label }: { onClose: () => void; children: React.ReactNode; label: string }) {
-  return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-label={label} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      {children}
-    </div>
   );
 }
 
@@ -123,7 +118,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Overlay onClose={onClose} label="에이전트 찾기">
+    <Modal onClose={onClose} label="에이전트 찾기">
       <div className="palette">
         <input
           autoFocus
@@ -161,13 +156,13 @@ function Palette({ onClose }: { onClose: () => void }) {
           })}
         </div>
       </div>
-    </Overlay>
+    </Modal>
   );
 }
 
 function Help({ onClose }: { onClose: () => void }) {
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => (e.key === "Escape" || e.key === "?") && onClose();
+    const esc = (e: KeyboardEvent) => e.key === "?" && onClose();
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [onClose]);
@@ -180,7 +175,7 @@ function Help({ onClose }: { onClose: () => void }) {
     ["?", "단축키"],
   ];
   return (
-    <Overlay onClose={onClose} label="단축키">
+    <Modal onClose={onClose} label="단축키">
       <div className="palette help">
         <h2>단축키</h2>
         {rows.map(([k, v]) => (
@@ -190,6 +185,6 @@ function Help({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </div>
-    </Overlay>
+    </Modal>
   );
 }

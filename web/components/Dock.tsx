@@ -55,7 +55,13 @@ export function Dock() {
   };
   return (
     <aside className={`dock ${state.collapsed ? "collapsed" : ""}`} aria-label="확인 필요·실행 중">
-      <button type="button" className="dock-head" onClick={() => setState({ collapsed: !state.collapsed })} aria-expanded={!state.collapsed}>
+      <button
+        type="button"
+        className="dock-head"
+        onClick={() => setState({ collapsed: !state.collapsed })}
+        aria-expanded={!state.collapsed}
+      >
+        <span className="hk-visually-hidden" role="status">{`확인 필요 ${attention.length}, 실행 중 ${running.length}`}</span>
         {attention.length ? (
           <span className="dock-count attention">
             <i className="dot attention" />

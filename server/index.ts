@@ -310,6 +310,13 @@ app.put("/api/scratch", async (request) => {
   await storage.set("scratch", value);
   return value;
 });
+app.put("/api/hosts/:hostId/agents/:agentId/favorite", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const { on } = z.object({ on: z.boolean() }).parse(request.body);
+  await boards.setFavorite(hostId, agentId, on);
+  publishBoards();
+  return { ok: true };
+});
 app.put("/api/hosts/:hostId/agents/:agentId/note", async (request) => {
   const { hostId, agentId } = request.params as Any;
   const { text } = z.object({ text: z.string().max(4000) }).parse(request.body);

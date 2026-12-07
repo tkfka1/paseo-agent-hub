@@ -13,6 +13,7 @@ The UI is in Korean.
 - **Workspaces**: one box per workspace (worktrees marked), newest first. Rename a workspace with ✎ or a double-click.
 - Boxes snap to a grid: drag any edge or corner to resize (whole columns, whole cards), double-click to reset. Each box shows a few cards and scrolls for the rest.
 - Running agents show when the turn started and for how long; finished ones how long the last turn took (cards, the bottom-right list, the pane header).
+- **Favorites**: ★ in an agent's header stars it; starred agents are listed bottom-right, between the memo and the status list (kept on the hub).
 - Filters for host, workspace, and provider; tiny status counters; a bottom-right list of agents that need attention or are running. Next to it, a small shared memo (kept on the hub, same on every device) that saves as you type.
 - **Memos** on any agent, **multi-select** for moving, archiving, or answering many at once, and **restore** for archived agents ("다시 시작").
 
@@ -35,6 +36,7 @@ The UI is in Korean.
 - **Settings**: theme, text size, cards per box, previews, send behaviour, where agents and links open, notification kinds, new-agent defaults, auto-approve rules, backup.
 - **Backup**: download or restore; optional daily encrypted backups to a folder or an S3-compatible bucket.
 - Light and dark themes, phone layout, home-screen install, and the UI reloads itself after a deploy.
+- Keyboard and screen readers: menus take arrow keys, Home/End and Esc and give focus back; the phone menu drawer, the ⌘K palette, shortcuts and image zoom are modal dialogs that keep focus inside; connection, agent status and the status list are announced politely.
 
 ### Keyboard
 

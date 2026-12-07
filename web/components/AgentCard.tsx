@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useMenuKeys } from "../a11y";
 import { api } from "../api";
 import { ProviderLogo } from "./ProviderLogo";
 import { requestSummary } from "./Permission";
@@ -74,6 +75,7 @@ export function GroupPicker({
     });
   }, [open, groups.length, current, tick]);
   const currentGroup = groups.find((g) => g.id === current);
+  useMenuKeys(open, menu, button, () => setOpen(false));
   return (
     <div
       className={`picker ${open ? "open" : ""}`}
@@ -83,13 +85,23 @@ export function GroupPicker({
         e.stopPropagation();
       }}
     >
-      <button ref={button} className={`picker-button ${currentGroup ? `c-${currentGroup.color}` : ""}`} onClick={() => setOpen(!open)} title="그룹 지정">
+      <button
+        ref={button}
+        type="button"
+        className={`picker-button ${currentGroup ? `c-${currentGroup.color}` : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        title="그룹 지정"
+      >
         {currentGroup ? currentGroup.name : inherited ? `${inherited} (자동)` : label} ▾
       </button>
       {open ? createPortal(
         <div
           ref={menu}
           className="picker-menu floating"
+          role="menu"
+          aria-label={label}
           style={pos ? { top: pos.top, left: pos.left, maxHeight: pos.maxHeight } : { visibility: "hidden", top: 0, left: 0 }}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
@@ -97,6 +109,9 @@ export function GroupPicker({
           {groups.map((g) => (
             <button
               key={g.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={g.id === current}
               className={g.id === current ? "active" : ""}
               onClick={() => {
                 onPick(g.id);
@@ -108,6 +123,8 @@ export function GroupPicker({
           ))}
           {current ? (
             <button
+              type="button"
+              role="menuitem"
               className="muted"
               onClick={() => {
                 onPick(null);
@@ -127,7 +144,7 @@ export function GroupPicker({
               setOpen(false);
             }}
           >
-            <input value={creating} onChange={(e) => setCreating(e.target.value)} placeholder="+ 새 그룹 이름" />
+            <input value={creating} onChange={(e) => setCreating(e.target.value)} placeholder="+ 새 그룹 이름" aria-label="새 그룹 이름" />
           </form>
         </div>,
         document.body,

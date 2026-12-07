@@ -184,6 +184,7 @@ export const api = {
   seenMany: (agents: Array<{ hostId: string; agentId: string }>) => request<void>("POST", "/api/seen", { agents }),
   scratch: () => request<{ text: string; at: string | null }>("GET", "/api/scratch"),
   setScratch: (text: string) => request<{ text: string; at: string }>("PUT", "/api/scratch", { text }),
+  setFavorite: (hostId: string, agentId: string, on: boolean) => request<void>("PUT", `${agentPath(hostId, agentId)}/favorite`, { on }),
   setNote: (hostId: string, agentId: string, text: string) => request<void>("PUT", `${agentPath(hostId, agentId)}/note`, { text }),
   archive: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/archive`),
   providers: (hostId: string) => request<ProviderInfo[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/providers`),
