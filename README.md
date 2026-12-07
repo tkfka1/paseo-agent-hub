@@ -29,7 +29,7 @@ The UI is in Korean.
 
 **Hub**
 - **Hosts**: add Paseo daemons like the Paseo app does (host and port with a password, or a pairing link). Per host: Paseo version, providers and their versions, update checks and updates, Paseo update, restart.
-- **Usage**: plan limits per signed-in account as each daemon reports them, merged across hosts, with the fullest one in the sidebar.
+- **Usage**: plan limits for each host, as its daemon reports them for the accounts signed in there.
 - **Search** (`Ctrl K` / `⌘K`) by title, path, memo, or recent conversation.
 - **Push notifications** for permission requests, finished work, and errors (pick which in settings).
 - **Settings**: theme, text size, cards per box, previews, send behaviour, where agents and links open, notification kinds, new-agent defaults, auto-approve rules, backup.

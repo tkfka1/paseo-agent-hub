@@ -9,7 +9,6 @@ import { useAutoReload } from "./version";
 import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
 import { Usage } from "./pages/Usage";
-import { fullest, useUsage } from "./usage";
 import { Settings } from "./pages/Settings";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
 import { useStored, usePrefs } from "./hooks";
@@ -200,7 +199,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {navLink(href({ page: "dashboard", view: "groups" }), "내 그룹", "users", view === "groups", attention)}
             {navLink(href({ page: "dashboard", view: "workspaces" }), "워크스페이스", "folder", view === "workspaces")}
             {navLink(href({ page: "new" }), "새 에이전트", "plus", route.page === "new")}
-            <UsageNav current={route.page === "usage"} />
+            {navLink(href({ page: "usage" }), "사용량", "gauge", route.page === "usage")}
             {navLink(href({ page: "hosts" }), "호스트", "server", route.page === "hosts", offline, true)}
             {navLink(href({ page: "settings" }), "설정", "gear", route.page === "settings")}
           </ul>
@@ -323,22 +322,3 @@ function PushToggle() {
 }
 
 /** Sidebar link with the fullest limit next to it, so it shows without opening the page. */
-function UsageNav({ current }: { current: boolean }) {
-  const { hosts } = useUsage(300_000);
-  const top = hosts ? fullest(hosts) : null;
-  const tone = !top ? "" : top.used >= 90 ? "bad" : top.used >= 70 ? "warn" : "ok";
-  return (
-    <li>
-      <a className="hk-nav__item" href={href({ page: "usage" })} aria-current={current ? "page" : undefined} title={top ? `${top.p.displayName} ${top.w.label} ${Math.round(top.used)}%` : undefined}>
-        <Icon name="gauge" />
-        <span className="hk-nav__text">사용량</span>
-        {top ? (
-          <span className={`nav-meter ${tone}`} aria-label={`가장 많이 쓴 한도 ${Math.round(top.used)}%`}>
-            <i style={{ width: `${Math.round(Math.min(100, top.used) * 0.3)}px` }} />
-            <b>{Math.round(top.used)}%</b>
-          </span>
-        ) : null}
-      </a>
-    </li>
-  );
-}

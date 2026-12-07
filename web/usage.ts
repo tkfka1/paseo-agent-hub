@@ -11,32 +11,6 @@ export function isEmptyPlan(p: UsageProvider): boolean {
   return (!p.windows.length && !p.balances.length) || zeroBalance || zeroDetail;
 }
 
-/** The same account signed in on several hosts reports the same limits: merge them. */
-export function mergeAccounts(hosts: UsageHost[]): Array<{ p: UsageProvider; hostLabels: string[] }> {
-  const sig = (p: UsageProvider) => `${p.providerId}|${p.displayName}|${p.status}|${p.windows.map((w) => `${w.id}:${usedOf(w)}`).join(",")}`;
-  const out: Array<{ p: UsageProvider; hostLabels: string[] }> = [];
-  for (const h of hosts)
-    for (const p of h.providers) {
-      const hit = out.find((m) => sig(m.p) === sig(p));
-      if (hit) hit.hostLabels.push(h.label);
-      else out.push({ p, hostLabels: [h.label] });
-    }
-  return out;
-}
-
-/** The fullest limit across every account, for the summary line and the sidebar. */
-export function fullest(hosts: UsageHost[]): { p: UsageProvider; w: UsageWindow; used: number } | null {
-  let best: { p: UsageProvider; w: UsageWindow; used: number } | null = null;
-  for (const { p } of mergeAccounts(hosts)) {
-    if (isEmptyPlan(p)) continue;
-    for (const w of p.windows) {
-      const used = usedOf(w);
-      if (used != null && (!best || used > best.used)) best = { p, w, used };
-    }
-  }
-  return best;
-}
-
 const listeners = new Set<(h: UsageHost[]) => void>();
 let cache: { at: number; hosts: UsageHost[] } | null = null;
 let inflight: Promise<UsageHost[]> | null = null;

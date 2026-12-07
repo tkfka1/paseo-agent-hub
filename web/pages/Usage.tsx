@@ -1,8 +1,8 @@
 import { useState } from "react";
-import type { UsageWindow } from "../api";
+import type { UsageProvider, UsageWindow } from "../api";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
-import { fullest, isEmptyPlan, mergeAccounts, usedOf, useUsage } from "../usage";
+import { isEmptyPlan, usedOf, useUsage } from "../usage";
 
 /** "2시간 뒤 · 오늘 18:00" */
 function resetText(iso: string | null | undefined, now: number): string {
@@ -45,17 +45,52 @@ const ago = (at: number | null, now: number) => {
   return m < 1 ? "방금 조회" : `${m}분 전 조회`;
 };
 
+function ProviderBlock({ p, now }: { p: UsageProvider; now: number }) {
+  return (
+    <div className={`usage-prov ${isEmptyPlan(p) ? "empty" : ""}`}>
+      <div className="usage-head">
+        <ProviderLogo provider={p.providerId} size={18} />
+        <strong>{p.displayName}</strong>
+        {p.planLabel ? <span className="tag">{p.planLabel}</span> : null}
+      </div>
+      {p.error ? <p className={p.windows.length || p.status === "not_fetched" ? "muted small" : "error small"}>{p.error}</p> : null}
+      {p.windows.map((w) => (
+        <Bar key={w.id} w={w} now={now} />
+      ))}
+      {p.balances
+        .filter((b) => (b.limit ?? 0) > 0 || (b.remaining ?? 0) > 0)
+        .map((b) => (
+          <div key={b.id} className="usage-row small">
+            <span>{b.label}</span>
+            <span className="spacer" />
+            <span>
+              {b.remaining ?? "—"}
+              {b.limit != null ? ` / ${b.limit}` : ""} {b.unit}
+            </span>
+          </div>
+        ))}
+      {p.details
+        .filter((d) => !/reset/i.test(d.id) && !/^0\s*\/\s*0$/.test(d.value.trim()))
+        .map((d) => (
+          <div key={d.id} className="usage-row small muted">
+            <span>{d.label}</span>
+            <span className="spacer" />
+            <span>{d.value}</span>
+          </div>
+        ))}
+      {isEmptyPlan(p) ? <p className="muted small">이 계정에는 쓸 수 있는 한도가 없습니다.</p> : null}
+    </div>
+  );
+}
+
+/** Limits per connected host, listed one host after another. */
 export function Usage() {
   const { hosts, at, refresh } = useUsage(120_000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
   const now = useNow(30_000);
-  const multi = (hosts?.length ?? 0) > 1;
-  const merged = mergeAccounts(hosts ?? []);
-  const shown = merged.filter((m) => showEmpty || !isEmptyPlan(m.p));
-  const hiddenCount = merged.length - merged.filter((m) => !isEmptyPlan(m.p)).length;
-  const top = fullest(hosts ?? []);
+  const hiddenCount = (hosts ?? []).reduce((n, h) => n + h.providers.filter(isEmptyPlan).length, 0);
   return (
     <div className="page narrow">
       <div className="page-header">
@@ -78,59 +113,19 @@ export function Usage() {
       {error ? <p className="error">{error}</p> : null}
       {!hosts ? <p className="muted">불러오는 중…</p> : null}
       {hosts?.length === 0 ? <p className="muted">연결된 호스트 없음</p> : null}
-      {top ? (
-        <div className={`panel usage-summary ${toneOf(top.used)}`}>
-          <ProviderLogo provider={top.p.providerId} size={18} />
-          <span>
-            가장 많이 쓴 한도: <strong>{top.p.displayName.replace(/\s*\(.*\)$/, "")}</strong> {top.w.label}{" "}
-            <strong className={`usage-pct ${toneOf(top.used)}`}>{Math.round(top.used)}%</strong>
-          </span>
-          <span className="muted small">{resetText(top.w.resetsAt, now)}</span>
-        </div>
-      ) : null}
-      {hosts?.filter((h) => h.error).map((h) => (
-        <p key={h.hostId} className="error small">
-          {h.label}: {h.error}
-        </p>
-      ))}
-      <div className="usage-grid">
-        {shown.map(({ p, hostLabels }) => (
-          <div key={p.providerId + p.displayName + hostLabels[0]} className={`panel usage-card ${isEmptyPlan(p) ? "empty" : ""}`}>
-            <div className="usage-head">
-              <ProviderLogo provider={p.providerId} size={20} />
-              <strong>{p.displayName}</strong>
-              {p.planLabel ? <span className="tag">{p.planLabel}</span> : null}
-            </div>
-            {multi ? <div className="muted small usage-hosts">{hostLabels.join(" · ")}</div> : null}
-            {p.error ? <p className={p.windows.length || p.status === "not_fetched" ? "muted small" : "error small"}>{p.error}</p> : null}
-            {p.windows.map((w) => (
-              <Bar key={w.id} w={w} now={now} />
+      {hosts?.map((h) => {
+        const list = h.providers.filter((p) => showEmpty || !isEmptyPlan(p));
+        return (
+          <section key={h.hostId} className="panel usage-host">
+            <h2 className="usage-host-name">{h.label}</h2>
+            {h.error ? <p className="error small">{h.error}</p> : null}
+            {!h.error && !list.length ? <p className="muted small">한도를 알려 주는 제공자가 없습니다.</p> : null}
+            {list.map((p) => (
+              <ProviderBlock key={p.providerId + p.displayName} p={p} now={now} />
             ))}
-            {p.balances
-              .filter((b) => (b.limit ?? 0) > 0 || (b.remaining ?? 0) > 0)
-              .map((b) => (
-                <div key={b.id} className="usage-row small">
-                  <span>{b.label}</span>
-                  <span className="spacer" />
-                  <span>
-                    {b.remaining ?? "—"}
-                    {b.limit != null ? ` / ${b.limit}` : ""} {b.unit}
-                  </span>
-                </div>
-              ))}
-            {p.details
-              .filter((d) => !/reset/i.test(d.id) && !/^0\s*\/\s*0$/.test(d.value.trim()))
-              .map((d) => (
-                <div key={d.id} className="usage-row small muted">
-                  <span>{d.label}</span>
-                  <span className="spacer" />
-                  <span>{d.value}</span>
-                </div>
-              ))}
-            {isEmptyPlan(p) ? <p className="muted small">이 계정에는 쓸 수 있는 한도가 없습니다.</p> : null}
-          </div>
-        ))}
-      </div>
+          </section>
+        );
+      })}
       {hiddenCount ? (
         <button type="button" className="link-btn usage-toggle" onClick={() => setShowEmpty(!showEmpty)}>
           {showEmpty ? "한도 없는 항목 숨기기" : `한도 없는 항목 ${hiddenCount}개 보기`}
