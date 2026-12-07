@@ -49,6 +49,8 @@ export function script(windows: boolean, now = Date.now()): { command: string; a
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
       "if (Get-Command kiro-cli) { '__KIRO__'; kiro-cli whoami 2>&1 | Out-String -Width 400; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1 | Out-String -Width 400; '__KIRO_END__' }",
       `if (Get-Command opencode) { ${oc} }`,
+      // Codex account pool: base64 so terminal line wrapping cannot break the JSON.
+      "if (Get-Command codex-multi-auth) { '__MCODEX__'; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((codex-multi-auth limits --json --refresh 2>$null | Out-String))); '__MCODEX_END__' }",
       `'${DONE}'`,
       "Start-Sleep 300",
     ].join("; ");
@@ -64,6 +66,8 @@ export function script(windows: boolean, now = Date.now()): { command: string; a
   const body = [
     "if command -v kiro-cli >/dev/null 2>&1; then echo __KIRO__; kiro-cli whoami 2>&1; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1; echo __KIRO_END__; fi",
     `if command -v opencode >/dev/null 2>&1; then ${oc}; fi`,
+    // Codex account pool: base64 so terminal line wrapping cannot break the JSON.
+    "if command -v codex-multi-auth >/dev/null 2>&1; then echo __MCODEX__; codex-multi-auth limits --json --refresh 2>/dev/null | base64 | tr -d '\\n'; echo; echo __MCODEX_END__; fi",
     `echo ${DONE}`,
     "sleep 300",
   ].join("; ");
@@ -156,12 +160,48 @@ function parseOpenCode(text: string, now = Date.now()): LocalProvider | null {
   };
 }
 
+/**
+ * codex-multi-auth (mcodex) account pool: `limits --json` lists every account with its 5-hour
+ * (primary) and weekly (secondary) windows. One entry per account.
+ */
+function parseCodexPool(block: string): LocalProvider[] {
+  let data: { accounts?: Array<Record<string, any>> };
+  try {
+    data = JSON.parse(Buffer.from(block.replace(/\s+/g, ""), "base64").toString("utf8"));
+  } catch {
+    return [{ providerId: "codex", displayName: "Codex (mcodex)", status: "error", planLabel: null, windows: [], balances: [], details: [], error: "codex-multi-auth limits 결과를 읽지 못했습니다." }];
+  }
+  return (data.accounts ?? []).map((a) => {
+    const label = String(a.label ?? `Account ${Number(a.index ?? 0) + 1}`);
+    const who = label.match(/[\w*.+-]+@[\w*.-]+/)?.[0];
+    const name = `${label.match(/^Account \d+/)?.[0] ?? "Codex"}${who ? ` (${who})` : ""}`;
+    const q = a.quota ?? {};
+    const win = (w: Record<string, any> | undefined, id: string, label: string) =>
+      w && Number.isFinite(Number(w.usedPercent))
+        ? [{ id, label, usedPct: Math.max(0, Math.min(100, Number(w.usedPercent))), resetsAt: w.resetAtMs ? new Date(Number(w.resetAtMs)).toISOString() : null }]
+        : [];
+    const ok = q.status === 200 || q.status === undefined;
+    return {
+      providerId: "codex",
+      displayName: `Codex · ${name}`,
+      status: a.enabled === false ? "disabled" : ok ? "ok" : "error",
+      planLabel: [q.planType, a.current ? "사용 중" : null, a.enabled === false ? "꺼짐" : null].filter(Boolean).join(" · ") || null,
+      windows: [...win(q.primary, "5h", "5시간"), ...win(q.secondary, "weekly", "주간")],
+      balances: [],
+      details: [],
+      error: ok ? null : `한도 조회 실패 (HTTP ${q.status})`,
+    };
+  });
+}
+
 export function parseProbe(text: string, now = Date.now()): LocalProvider[] {
   const out: LocalProvider[] = [];
   const kiro = between(text, "__KIRO__", "__KIRO_END__");
   if (kiro != null) out.push(parseKiro(kiro));
   const oc = parseOpenCode(text, now);
   if (oc) out.push(oc);
+  const pool = between(text, "__MCODEX__", "__MCODEX_END__");
+  if (pool != null && pool.trim()) out.push(...parseCodexPool(pool));
   return out;
 }
 

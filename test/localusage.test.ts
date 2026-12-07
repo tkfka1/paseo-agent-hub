@@ -87,3 +87,20 @@ test("background collection: due hosts are asked on a tick, requests only read t
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(probes, 1);
 });
+
+test("codex-multi-auth pool: one entry per account with 5-hour and weekly windows", () => {
+  const pool = {
+    accounts: [
+      { index: 0, label: "Account 1 (Token account [id:3ccf0f], am***@***.com, id:3ccf0f)", enabled: true, current: true, quota: { status: 200, planType: "plus", primary: { usedPercent: 40, resetAtMs: 1796683002970 }, secondary: { usedPercent: 51, resetAtMs: 1796888271970 } } },
+      { index: 1, label: "Account 2 (Token account [id:1c3099], li***@***.cc, id:1c3099)", enabled: true, current: false, quota: { status: 401 } },
+    ],
+  };
+  const b64 = Buffer.from(JSON.stringify(pool)).toString("base64");
+  const wrapped = (b64.match(/.{1,50}/g) ?? []).join("\n"); // terminal line wrapping
+  const [a, b] = parseProbe(`__MCODEX__\n${wrapped}\n__MCODEX_END__\n__HUB_DONE__`, NOW);
+  assert.equal(a.displayName, "Codex · Account 1 (am***@***.com)");
+  assert.equal(a.planLabel, "plus · 사용 중");
+  assert.deepEqual(a.windows.map((w) => [w.label, w.usedPct]), [["5시간", 40], ["주간", 51]]);
+  assert.equal(b.status, "error");
+  assert.match(b.error!, /401/);
+});

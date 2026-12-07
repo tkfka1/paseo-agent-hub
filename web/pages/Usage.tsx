@@ -253,7 +253,7 @@ export function Usage() {
         <p className="muted">연결된 호스트 없음</p>
       )}
       <p className="muted small usage-note">
-        Paseo 기본 지원: 각 호스트의 Paseo가 로그인된 계정으로 물어 온 한도(2분마다). 내부 사용량: Paseo가 지원하지 않는 Kiro(월간 크레딧)와 OpenCode(토큰, 한도 없음)를 허브가 30분마다 각 호스트에서 CLI로 읽어 둔 값입니다.
+        Paseo 기본 지원: 각 호스트의 Paseo가 로그인된 계정으로 물어 온 한도(2분마다). 내부 사용량: Paseo가 지원하지 않는 Kiro(월간 크레딧), OpenCode(토큰, 한도 없음), Codex 계정 풀(codex-multi-auth, 계정마다)을 허브가 30분마다 각 호스트에서 CLI로 읽어 둔 값입니다.
       </p>
     </div>
   );
