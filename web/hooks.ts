@@ -9,23 +9,48 @@ export function useNow(intervalMs = 30_000): number {
   return now;
 }
 
-/** Local-storage backed state for filters that should survive a reload. */
+/** Local-storage backed state that survives a reload and stays in sync across components and tabs. */
 export function useStored<T>(key: string, initial: T): [T, (value: T) => void] {
-  const [value, setValue] = useState<T>(() => {
+  const read = (): T => {
     try {
       const raw = localStorage.getItem(`agent-hub:${key}`);
       return raw ? { ...initial, ...JSON.parse(raw) } : initial;
     } catch {
       return initial;
     }
-  });
+  };
+  const [value, setValue] = useState<T>(read);
+  useEffect(() => {
+    const onChange = (e: Event) => {
+      const k = e instanceof StorageEvent ? e.key : (e as CustomEvent<string>).detail;
+      if (k === `agent-hub:${key}`) setValue(read());
+    };
+    window.addEventListener("storage", onChange);
+    window.addEventListener("agent-hub:stored", onChange);
+    return () => {
+      window.removeEventListener("storage", onChange);
+      window.removeEventListener("agent-hub:stored", onChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   const set = (next: T) => {
     setValue(next);
     try {
       localStorage.setItem(`agent-hub:${key}`, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent("agent-hub:stored", { detail: `agent-hub:${key}` }));
     } catch {
       /* storage unavailable */
     }
   };
   return [value, set];
 }
+
+/** Display preferences for this browser. */
+export interface Prefs {
+  cardsVisible: number;
+  showPreview: boolean;
+  scale: number;
+  newAgent: { hostId: string; provider: string; model: string; modeId: string };
+}
+export const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
+export const usePrefs = () => useStored<Prefs>("prefs", DEFAULT_PREFS);

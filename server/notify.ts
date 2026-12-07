@@ -5,6 +5,8 @@ import type { Storage } from "./storage.js";
 type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };
 type Vapid = { publicKey: string; privateKey: string };
 
+export type AlertKind = "permission" | "finished" | "error";
+
 /** Why an agent needs a person right now, or null. */
 function attentionOf(agent: AgentView): string | null {
   if ((agent.pendingPermissions as unknown[]).length > 0) return "권한 요청";
@@ -12,6 +14,7 @@ function attentionOf(agent: AgentView): string | null {
   if (agent.requiresAttention) return agent.attentionReason === "finished" ? "작업 완료" : "확인 필요";
   return null;
 }
+const KIND_OF: Record<string, AlertKind> = { "권한 요청": "permission", 오류: "error", "작업 완료": "finished", "확인 필요": "finished" };
 
 /**
  * Web Push for "needs attention" transitions. VAPID keys and subscriptions live in the hub's storage.
@@ -22,6 +25,12 @@ export class Notifier {
   private vapid!: Vapid;
   private readonly last = new Map<string, string | null>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private allow: (kind: AlertKind) => boolean = () => true;
+
+  /** Which kinds of alerts are sent (hub settings). */
+  setFilter(allow: (kind: AlertKind) => boolean): void {
+    this.allow = allow;
+  }
 
   constructor(
     private readonly storage: Storage,
@@ -82,7 +91,7 @@ export class Notifier {
       key,
       setTimeout(() => {
         this.timers.delete(key);
-        if (this.last.get(key) !== now) return;
+        if (this.last.get(key) !== now || !this.allow(KIND_OF[now] ?? "finished")) return;
         void this.send({
           title: `${now} · ${agent.title || "(제목 없음)"}`,
           body: [this.hostLabel(agent.hostId), agent.preview?.text].filter(Boolean).join(" · ").slice(0, 180),

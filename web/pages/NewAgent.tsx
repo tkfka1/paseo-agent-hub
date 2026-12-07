@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { useLive } from "../live";
+import { usePrefs } from "../hooks";
 import { href, navigate } from "../router";
 import type { ProviderInfo } from "../types";
 
@@ -21,9 +22,12 @@ export function NewAgent() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [prefs] = usePrefs();
+  const defaults = prefs.newAgent;
   useEffect(() => {
-    if (!hostId && online[0]) setHostId(online[0].id);
-  }, [hostId, online]);
+    if (hostId || !online[0]) return;
+    setHostId(online.find((h) => h.id === defaults.hostId)?.id ?? online[0].id);
+  }, [hostId, online, defaults.hostId]);
 
   useEffect(() => {
     if (!hostId) return;
@@ -33,7 +37,7 @@ export function NewAgent() {
       .providers(hostId)
       .then((list) => {
         setProviders(list);
-        const first = list[0];
+        const first = list.find((p) => p.provider === defaults.provider) ?? list[0];
         setProvider(first?.provider ?? "");
       })
       .catch((e) => setError((e as Error).message));
@@ -42,9 +46,12 @@ export function NewAgent() {
   const current = providers?.find((p) => p.provider === provider);
   useEffect(() => {
     if (!current) return;
-    const preferred = current.models.find((m) => m.isDefault) ?? current.models[0];
+    const mine = current.provider === defaults.provider;
+    const preferred =
+      (mine && current.models.find((m) => m.id === defaults.model)) || current.models.find((m) => m.isDefault) || current.models[0];
     setModel(preferred?.id ?? "");
-    setModeId(current.defaultModeId ?? current.modes[0]?.id ?? "");
+    const mode = mine && current.modes.find((m) => m.id === defaults.modeId);
+    setModeId(mode ? mode.id : (current.defaultModeId ?? current.modes[0]?.id ?? ""));
   }, [current]);
   const currentModel = current?.models.find((m) => m.id === model);
   useEffect(() => setThinking(""), [model]);

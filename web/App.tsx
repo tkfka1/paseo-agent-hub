@@ -7,8 +7,9 @@ import { useAutoReload } from "./version";
 import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
 import { Usage } from "./pages/Usage";
+import { Settings } from "./pages/Settings";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
-import { useStored } from "./hooks";
+import { useStored, usePrefs } from "./hooks";
 import { live, useLive } from "./live";
 import { AgentPage } from "./pages/AgentPage";
 import { Dashboard } from "./pages/Dashboard";
@@ -94,6 +95,8 @@ function titleOf(route: Route): string {
       return "에이전트";
     case "usage":
       return "사용량";
+    case "settings":
+      return "설정";
     default:
       return route.view === "workspaces" ? "워크스페이스" : "내 그룹";
   }
@@ -108,6 +111,14 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const [sidebar, setSidebar] = useStored("shell-sidebar", { collapsed: false });
   const [drawer, setDrawer] = useState(false);
   const [theme, setTheme] = useStored<{ mode: "auto" | "light" | "dark" }>("theme", { mode: "auto" });
+  const [prefs] = usePrefs();
+  useEffect(() => {
+    if (theme.mode === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme.mode;
+  }, [theme.mode]);
+  useEffect(() => {
+    document.documentElement.style.setProperty("zoom", prefs.scale === 1 ? "" : String(prefs.scale));
+  }, [prefs.scale]);
 
   const attention = agents.filter((a) => bucketOf(a) === "attention").length;
   const offline = hosts.filter((h) => h.enabled && h.status !== "online").length;
@@ -188,6 +199,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {navLink(href({ page: "new" }), "새 에이전트", "plus", route.page === "new")}
             {navLink(href({ page: "usage" }), "사용량", "gauge", route.page === "usage")}
             {navLink(href({ page: "hosts" }), "호스트", "server", route.page === "hosts", offline, true)}
+            {navLink(href({ page: "settings" }), "설정", "gear", route.page === "settings")}
           </ul>
         </nav>
         <div className="hk-sidebar__footer">
@@ -251,6 +263,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "hosts" ? <Hosts /> : null}
           {route.page === "new" ? <NewAgent /> : null}
           {route.page === "usage" ? <Usage /> : null}
+          {route.page === "settings" ? <Settings /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
       </main>

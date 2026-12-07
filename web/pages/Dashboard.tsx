@@ -4,7 +4,7 @@ import { selection, useSelection } from "../selection";
 import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "../boards";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { AgentCard, DRAG_TYPE, WorkspaceGroupPicker } from "../components/AgentCard";
-import { useNow, useStored } from "../hooks";
+import { useNow, usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
 import { href, type View } from "../router";
 import {
@@ -30,9 +30,11 @@ interface Filters {
   status: Bucket | "all";
   host: string | null;
   provider: string | null;
+  /** `${hostId}:${workspaceId}` */
+  workspace: string | null;
 }
 
-const DEFAULT_FILTERS: Filters = { status: "all", host: null, provider: null };
+const DEFAULT_FILTERS: Filters = { status: "all", host: null, provider: null, workspace: null };
 
 let notesForSearch: Record<string, string> = {};
 function matches(agent: Agent, search: string): boolean {
@@ -79,7 +81,20 @@ export function Dashboard({ view }: { view: View }) {
   const byKey = useMemo(() => new Map(agents.map((a) => [agentKey(a), a])), [agents]);
   const multiHost = hosts.length > 1;
 
-  const scoped = agents.filter((a) => (!filters.host || a.hostId === filters.host) && (!filters.provider || a.provider === filters.provider));
+  const scoped = agents.filter(
+    (a) =>
+      (!filters.host || a.hostId === filters.host) &&
+      (!filters.provider || a.provider === filters.provider) &&
+      (!filters.workspace || `${a.hostId}:${a.workspaceId}` === filters.workspace),
+  );
+  // Workspaces that have live agents, newest title first; the filter only lists those.
+  const workspaceOptions = useMemo(() => {
+    const used = new Set(agents.filter((a) => a.workspaceId && (!filters.host || a.hostId === filters.host)).map((a) => `${a.hostId}:${a.workspaceId}`));
+    return workspaces
+      .filter((w) => used.has(`${w.hostId}:${w.id}`))
+      .map((w) => ({ key: `${w.hostId}:${w.id}`, label: `${workspaceLabel(w, w.directory)}${multiHost && !filters.host ? ` · ${hostById.get(w.hostId)?.label ?? ""}` : ""}` }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [agents, workspaces, filters.host, multiHost, hostById]);
   const counts = Object.fromEntries(BUCKETS.map((b) => [b, scoped.filter((a) => bucketOf(a) === b).length])) as Record<Bucket, number>;
   const nodes = nest(scoped)
     .filter((n) => nodeMatches(n, filters.status, search))
@@ -130,7 +145,7 @@ export function Dashboard({ view }: { view: View }) {
       <div className="toolbar">
         <input className="search" placeholder="검색" value={search} onChange={(e) => setSearch(e.target.value)} />
         {multiHost ? (
-          <select value={filters.host ?? ""} onChange={(e) => set({ host: e.target.value || null, provider: null })}>
+          <select value={filters.host ?? ""} onChange={(e) => set({ host: e.target.value || null, provider: null, workspace: null })}>
             <option value="">모든 호스트</option>
             {hosts.map((h) => (
               <option key={h.id} value={h.id}>
@@ -139,6 +154,14 @@ export function Dashboard({ view }: { view: View }) {
             ))}
           </select>
         ) : null}
+        <select value={filters.workspace ?? ""} onChange={(e) => set({ workspace: e.target.value || null })} aria-label="워크스페이스">
+          <option value="">모든 워크스페이스</option>
+          {workspaceOptions.map((w) => (
+            <option key={w.key} value={w.key}>
+              {w.label}
+            </option>
+          ))}
+        </select>
         <button type="button" className={`button ${sel.active ? "primary" : ""}`} onClick={selection.toggleMode}>
           선택
         </button>
@@ -505,36 +528,35 @@ function WorkspacesView({
               <i className={`dot host-${host.status}`} /> {host.label}
             </h2>
           ) : null}
-          {projects.map((project) => (
-            <section key={project.key} className="project">
-              <h3 className="project-title">
-                {project.name} <span className="muted small">워크스페이스 {project.boxes.length}</span>
-              </h3>
-              <div className="ws-grid">
-                {project.boxes.map((box) => (
-                  <WorkspaceCard key={box.key} box={box} boards={boards} cardProps={cardProps} />
-                ))}
-              </div>
-            </section>
-          ))}
+          {/* Every workspace of the host side by side, newest first; the project is a small label on each box. */}
+          <div className="board-flow ws-flow">
+            {projects
+              .flatMap((project) => project.boxes.map((box) => ({ box, project: project.name })))
+              .map(({ box, project }) => (
+                <WorkspaceCard key={box.key} box={box} project={project} boards={boards} cardProps={cardProps} />
+              ))}
+          </div>
         </div>
       ))}
     </>
   );
 }
 
-function WorkspaceCard({ box, boards, cardProps }: { box: WorkspaceBox; boards: Boards; cardProps: CardProps }) {
+function WorkspaceCard({ box, project, boards, cardProps }: { box: WorkspaceBox; project: string; boards: Boards; cardProps: CardProps }) {
   const running = box.nodes.filter((n) => bucketOf(n.agent) === "running").length;
   const attention = box.nodes.filter((n) => bucketOf(n.agent) === "attention").length;
   return (
-    <div className={`ws-card ${box.depth ? "worktree" : ""}`}>
+    <div className={`board ws-card ${box.depth ? "worktree" : ""}`}>
       <div className="ws-card-head">
         <div className="ws-card-title">
           {box.ws ? <WorkspaceTitle hostId={box.hostId} workspaceId={box.ws.id} title={box.title} /> : <strong>{box.title}</strong>}
           {box.ws?.kind === "worktree" ? <span className="tag">worktree{box.ws.branch ? ` · ${box.ws.branch}` : ""}</span> : null}
           {!box.ws ? <span className="tag">워크스페이스 없음</span> : null}
         </div>
-        <div className="muted small ws-dir">{box.directory}</div>
+        <div className="muted small ws-dir" title={box.directory}>
+          {project && project !== box.title ? <span className="ws-project">{project}</span> : null}
+          {box.directory}
+        </div>
         <div className="ws-card-stats">
           <span className="muted small">에이전트 {box.nodes.length}</span>
           {running ? <span className="pill running small">실행 중 {running}</span> : null}
@@ -544,11 +566,13 @@ function WorkspaceCard({ box, boards, cardProps }: { box: WorkspaceBox; boards: 
         </div>
       </div>
       {box.nodes.length ? (
-        <div className="ws-card-agents">
-          {box.nodes.map((node) => (
-            <AgentCard key={agentKey(node.agent)} agent={node.agent} children={node.children} compact {...cardProps} showHost={false} />
-          ))}
-        </div>
+        <CardList>
+          {[...box.nodes]
+            .sort((x, y) => lastActivity(y.agent).localeCompare(lastActivity(x.agent)))
+            .map((node) => (
+              <AgentCard key={agentKey(node.agent)} agent={node.agent} children={node.children} {...cardProps} showHost={false} />
+            ))}
+        </CardList>
       ) : (
         <p className="muted small">에이전트 없음</p>
       )}
@@ -755,7 +779,8 @@ function WorkspaceTitle({ hostId, workspaceId, title }: { hostId: string; worksp
 }
 
 /** A box's cards in one column, tall enough for `visible` cards; the rest scroll inside. */
-function CardList({ children, visible = 3 }: { children: React.ReactNode[]; visible?: number }) {
+function CardList({ children }: { children: React.ReactNode[] }) {
+  const [{ cardsVisible: visible }] = usePrefs();
   const ref = useRef<HTMLDivElement>(null);
   const [max, setMax] = useState<number | null>(null);
   useLayoutEffect(() => {

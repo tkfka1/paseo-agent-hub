@@ -1,0 +1,207 @@
+import { useEffect, useState } from "react";
+import { api, type HubSettings } from "../api";
+import { usePrefs, useStored } from "../hooks";
+import { useLive } from "../live";
+import { disablePush, enablePush, pushState, type PushState } from "../push";
+import type { ProviderInfo } from "../types";
+import { BackupPanel, RulesPanel } from "./Hosts";
+
+function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
+  return (
+    <div className="segmented" role="radiogroup">
+      {options.map(([v, label]) => (
+        <button key={String(v)} type="button" role="radio" aria-checked={value === v} className={value === v ? "active" : ""} onClick={() => onChange(v)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="setting-row">
+      <div className="setting-label">
+        <span>{label}</span>
+        {hint ? <span className="muted small">{hint}</span> : null}
+      </div>
+      <div className="setting-control">{children}</div>
+    </div>
+  );
+}
+
+export function Settings() {
+  const [theme, setTheme] = useStored<{ mode: "auto" | "light" | "dark" }>("theme", { mode: "auto" });
+  const [prefs, setPrefs] = usePrefs();
+  return (
+    <div className="page narrow settings">
+      <div className="page-header">
+        <h1>설정</h1>
+      </div>
+
+      <section className="panel">
+        <h3>화면</h3>
+        <Row label="테마">
+          <Segmented
+            value={theme.mode}
+            options={[
+              ["auto", "자동"],
+              ["light", "라이트"],
+              ["dark", "다크"],
+            ]}
+            onChange={(mode) => setTheme({ mode })}
+          />
+        </Row>
+        <Row label="글자 크기" hint="이 기기에만 적용">
+          <Segmented
+            value={prefs.scale}
+            options={[
+              [0.9, "작게"],
+              [1, "보통"],
+              [1.1, "크게"],
+            ]}
+            onChange={(scale) => setPrefs({ ...prefs, scale })}
+          />
+        </Row>
+        <Row label="그룹 칸에 보일 카드" hint="넘치면 칸 안에서 스크롤">
+          <Segmented
+            value={prefs.cardsVisible}
+            options={[2, 3, 4, 5].map((n) => [n, `${n}개`] as [number, string])}
+            onChange={(cardsVisible) => setPrefs({ ...prefs, cardsVisible })}
+          />
+        </Row>
+        <Row label="카드에 마지막 메시지">
+          <Segmented
+            value={prefs.showPreview ? "on" : "off"}
+            options={[
+              ["on", "보기"],
+              ["off", "숨기기"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, showPreview: v === "on" })}
+          />
+        </Row>
+      </section>
+
+      <NotifySettings />
+      <NewAgentDefaults />
+      <RulesPanel />
+      <BackupPanel />
+    </div>
+  );
+}
+
+function NotifySettings() {
+  const [push, setPush] = useState<PushState | "busy">("busy");
+  const [settings, setSettings] = useState<HubSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    pushState().then(setPush).catch(() => setPush("unsupported"));
+    api.settings().then(setSettings).catch((e) => setError((e as Error).message));
+  }, []);
+  const kind = (k: keyof HubSettings["notify"], label: string, hint: string) => (
+    <Row label={label} hint={hint}>
+      <Segmented
+        value={settings?.notify[k] ? "on" : "off"}
+        options={[
+          ["on", "알림"],
+          ["off", "끔"],
+        ]}
+        onChange={(v) => void api.setSettings({ notify: { [k]: v === "on" } }).then(setSettings).catch((e) => setError((e as Error).message))}
+      />
+    </Row>
+  );
+  return (
+    <section className="panel">
+      <h3>알림</h3>
+      <Row
+        label="이 기기에서 받기"
+        hint={push === "denied" ? "브라우저 설정에서 허용해 주세요" : push === "unsupported" ? "이 브라우저는 알림을 지원하지 않습니다 (아이폰은 홈 화면에 추가 후)" : undefined}
+      >
+        <button
+          className={`button ${push === "on" ? "primary" : ""}`}
+          disabled={push === "busy" || push === "unsupported" || push === "denied"}
+          onClick={() => {
+            setPush("busy");
+            (push === "on" ? disablePush() : enablePush()).then(setPush).catch((e) => (setError((e as Error).message), setPush("off")));
+          }}
+        >
+          {push === "on" ? "켜짐 (끄기)" : push === "busy" ? "…" : "켜기"}
+        </button>
+      </Row>
+      {settings ? (
+        <>
+          {kind("permission", "권한 요청", "도구 사용, 질문, 계획 승인")}
+          {kind("finished", "작업 끝남", "에이전트가 답을 마쳤을 때")}
+          {kind("error", "오류", "에이전트가 실패했을 때")}
+        </>
+      ) : null}
+      {error ? <p className="error small">{error}</p> : null}
+    </section>
+  );
+}
+
+function NewAgentDefaults() {
+  const { hosts } = useLive();
+  const [prefs, setPrefs] = usePrefs();
+  const d = prefs.newAgent;
+  const hostId = d.hostId || hosts.find((h) => h.status === "online")?.id || "";
+  const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
+  useEffect(() => {
+    if (!hostId) return;
+    api.providers(hostId).then(setProviders).catch(() => setProviders([]));
+  }, [hostId]);
+  const current = providers?.find((p) => p.provider === d.provider);
+  const set = (patch: Partial<typeof d>) => setPrefs({ ...prefs, newAgent: { ...d, ...patch } });
+  return (
+    <section className="panel">
+      <h3>새 에이전트 기본값</h3>
+      <p className="muted small">새 에이전트 화면에 처음 골라져 있을 값입니다. 비워 두면 Paseo 기본값을 씁니다.</p>
+      <div className="grid2">
+        <label>
+          호스트
+          <select value={d.hostId} onChange={(e) => set({ hostId: e.target.value, provider: "", model: "", modeId: "" })}>
+            <option value="">처음 연결된 호스트</option>
+            {hosts.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          프로바이더
+          <select value={d.provider} onChange={(e) => set({ provider: e.target.value, model: "", modeId: "" })}>
+            <option value="">기본</option>
+            {(providers ?? []).map((p) => (
+              <option key={p.provider} value={p.provider}>
+                {p.label ?? p.provider}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          모델
+          <select value={d.model} disabled={!current} onChange={(e) => set({ model: e.target.value })}>
+            <option value="">기본</option>
+            {(current?.models ?? []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label ?? m.id}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          모드
+          <select value={d.modeId} disabled={!current} onChange={(e) => set({ modeId: e.target.value })}>
+            <option value="">기본</option>
+            {(current?.modes ?? []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label ?? m.id}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </section>
+  );
+}

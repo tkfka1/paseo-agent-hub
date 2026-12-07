@@ -89,6 +89,11 @@ export const api = {
   addRule: (rule: { scope: AutoRule["scope"]; tool: string; commandPrefix?: string }) => request<AutoRule>("POST", "/api/auto-approve", rule),
   setRule: (id: string, enabled: boolean) => request<void>("PATCH", `/api/auto-approve/${encodeURIComponent(id)}`, { enabled }),
   removeRule: (id: string) => request<void>("DELETE", `/api/auto-approve/${encodeURIComponent(id)}`),
+  hostInfo: (hostId: string) => request<HostInfo>("GET", `/api/hosts/${encodeURIComponent(hostId)}/info`),
+  maintain: (hostId: string, action: "check" | "update-provider" | "update-daemon" | "restart", provider?: string) =>
+    request<{ result: Record<string, unknown> | null }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/maintain`, { action, provider }),
+  settings: () => request<HubSettings>("GET", "/api/settings"),
+  setSettings: (patch: Partial<{ notify: Partial<HubSettings["notify"]> }>) => request<HubSettings>("PATCH", "/api/settings", patch),
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
   pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
   pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>
@@ -129,6 +134,7 @@ export const api = {
       message?: string;
       interrupt?: boolean;
       updatedPermissions?: Array<Record<string, unknown>>;
+      updatedInput?: Record<string, unknown>;
     },
   ) => request<void>("POST", `${agentPath(hostId, agentId)}/permission`, body),
   renameAgent: (hostId: string, agentId: string, name: string) => request<void>("POST", `${agentPath(hostId, agentId)}/rename`, { name }),
@@ -197,4 +203,15 @@ export interface AutoLogEntry {
   agentTitle: string | null;
   tool: string;
   summary: string;
+}
+
+export interface HostInfo {
+  version: string | null;
+  startedAt: string | null;
+  relay: boolean;
+  tailscale: string | null;
+  providers: Array<{ provider: string; available: boolean; version: string | null; canUpdate: boolean }>;
+}
+export interface HubSettings {
+  notify: { permission: boolean; finished: boolean; error: boolean };
 }

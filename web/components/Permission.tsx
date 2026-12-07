@@ -44,7 +44,119 @@ function suggestionLabel(s: Record<string, unknown>): string {
   return `규칙 적용${tail}`;
 }
 
+type Question = {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  allowOther?: boolean;
+  options?: Array<{ label: string; description?: string }>;
+};
+
+function questionsOf(request: PermissionRequest): Question[] | null {
+  const list = request.input?.questions;
+  if (!Array.isArray(list)) return null;
+  const qs = list.filter((q): q is Question => !!q && typeof q === "object" && typeof (q as Question).question === "string");
+  return qs.length ? qs : null;
+}
+
+/** A question from the agent with choices (Claude's AskUserQuestion and similar). */
+function QuestionPrompt({ agent, request, questions }: { agent: Agent; request: PermissionRequest; questions: Question[] }) {
+  const [picked, setPicked] = useState<Record<number, string[]>>({});
+  const [other, setOther] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const answerOf = (i: number) => {
+    const typed = other[i]?.trim();
+    const chosen = picked[i] ?? [];
+    return [...chosen, ...(typed ? [typed] : [])].join(", ");
+  };
+  const complete = questions.every((_, i) => answerOf(i));
+  const toggle = (i: number, label: string, multi: boolean) =>
+    setPicked((p) => {
+      const cur = p[i] ?? [];
+      const next = multi ? (cur.includes(label) ? cur.filter((l) => l !== label) : [...cur, label]) : cur[0] === label ? [] : [label];
+      return { ...p, [i]: next };
+    });
+  const send = async (behavior: "allow" | "deny") => {
+    setBusy(true);
+    setError(null);
+    try {
+      const answers = Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)]));
+      await api.permission(agent.hostId, agent.id, {
+        requestId: request.id,
+        behavior,
+        ...(behavior === "allow" ? { updatedInput: { ...(request.input ?? {}), answers } } : {}),
+      });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="permission question">
+      <div className="permission-head">
+        <strong>질문</strong>
+        {request.description ? <span className="muted"> {request.description}</span> : null}
+      </div>
+      {questions.map((q, i) => (
+        <fieldset key={i} className="question-item">
+          <legend>
+            {q.header ? <span className="question-header">{q.header}</span> : null}
+            {q.question}
+            {q.multiSelect ? <span className="muted small"> (여러 개 선택)</span> : null}
+          </legend>
+          <div className="question-options">
+            {(q.options ?? []).map((o) => {
+              const on = (picked[i] ?? []).includes(o.label);
+              return (
+                <button
+                  key={o.label}
+                  type="button"
+                  className={`question-option ${on ? "on" : ""}`}
+                  aria-pressed={on}
+                  disabled={busy}
+                  onClick={() => toggle(i, o.label, Boolean(q.multiSelect))}
+                >
+                  <span className={`question-mark ${q.multiSelect ? "q-box" : "q-radio"}`} aria-hidden="true" />
+                  <span className="question-text">
+                    <strong>{o.label}</strong>
+                    {o.description ? <span className="muted small">{o.description}</span> : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {q.allowOther !== false ? (
+            <input
+              className="question-other"
+              value={other[i] ?? ""}
+              onChange={(e) => setOther((o) => ({ ...o, [i]: e.target.value }))}
+              placeholder={q.options?.length ? "직접 입력 (선택)" : "답"}
+              disabled={busy}
+            />
+          ) : null}
+        </fieldset>
+      ))}
+      <div className="actions">
+        <button className="button primary" disabled={busy || !complete} onClick={() => void send("allow")}>
+          답하기
+        </button>
+        <button className="button" disabled={busy} onClick={() => void send("deny")}>
+          건너뛰기
+        </button>
+        {error ? <span className="error small">{error}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 export function PermissionPrompt({ agent, request }: { agent: Agent; request: PermissionRequest }) {
+  const questions = questionsOf(request);
+  if (questions) return <QuestionPrompt agent={agent} request={request} questions={questions} />;
+  return <ToolPrompt agent={agent} request={request} />;
+}
+
+function ToolPrompt({ agent, request }: { agent: Agent; request: PermissionRequest }) {
   const { hostId, id: agentId } = agent;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

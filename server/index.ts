@@ -394,6 +394,34 @@ app.get("/api/hosts/:hostId/agents/:agentId/stats", async (request) => {
   return manager.connection(hostId).agentStats(agentId);
 });
 
+app.get("/api/hosts/:hostId/info", async (request) => manager.connection((request.params as Any).hostId).daemonInfo());
+app.post("/api/hosts/:hostId/maintain", async (request) => {
+  const { hostId } = request.params as Any;
+  const body = z
+    .object({ action: z.enum(["check", "update-provider", "update-daemon", "restart"]), provider: z.string().max(50).optional() })
+    .refine((b) => (b.action === "check" || b.action === "update-provider" ? Boolean(b.provider) : true), "provider required")
+    .parse(request.body);
+  app.log.info({ hostId, ...body }, "host maintenance");
+  return { result: await manager.connection(hostId).maintain(body.action, body.provider) };
+});
+
+// ---- hub settings (shared by every browser) ---------------------------------
+const settingsSchema = z.object({
+  notify: z.object({ permission: z.boolean(), finished: z.boolean(), error: z.boolean() }).partial().optional(),
+});
+type HubSettings = { notify: { permission: boolean; finished: boolean; error: boolean } };
+const DEFAULT_SETTINGS: HubSettings = { notify: { permission: true, finished: true, error: true } };
+let settings: HubSettings = { ...DEFAULT_SETTINGS, ...((await storage.get<HubSettings>("settings")) ?? {}) };
+settings.notify = { ...DEFAULT_SETTINGS.notify, ...(settings.notify ?? {}) };
+notifier.setFilter((kind) => settings.notify[kind]);
+app.get("/api/settings", async () => settings);
+app.patch("/api/settings", async (request) => {
+  const patch = settingsSchema.parse(request.body);
+  settings = { ...settings, notify: { ...settings.notify, ...(patch.notify ?? {}) } };
+  await storage.set("settings", settings);
+  return settings;
+});
+
 app.get("/api/usage", async (request) => {
   const force = (request.query as Any)?.refresh === "1";
   const hosts = manager.hosts().filter((h) => h.status === "online");
@@ -438,6 +466,8 @@ app.post("/api/hosts/:hostId/agents/:agentId/permission", async (request) => {
       interrupt: z.boolean().optional(),
       // Provider-defined rule updates offered in the request's `suggestions` ("always allow …").
       updatedPermissions: z.array(z.record(z.string(), z.unknown())).max(10).optional(),
+      // Answers to a question request: { answers: { [question text]: "chosen label" } }.
+      updatedInput: z.record(z.string(), z.unknown()).optional(),
     })
     .parse(request.body);
   const response: Any = { behavior: body.behavior };
@@ -445,6 +475,7 @@ app.post("/api/hosts/:hostId/agents/:agentId/permission", async (request) => {
   if (body.behavior === "deny" && body.message) response.message = body.message;
   if (body.behavior === "deny" && body.interrupt) response.interrupt = true;
   if (body.behavior === "allow" && body.updatedPermissions?.length) response.updatedPermissions = body.updatedPermissions;
+  if (body.behavior === "allow" && body.updatedInput) response.updatedInput = body.updatedInput;
   await manager.api(hostId).agents.ref(agentId).respondToPermission({ requestId: body.requestId, response } as any);
   return { ok: true };
 });

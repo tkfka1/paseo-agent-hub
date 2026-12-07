@@ -5,6 +5,7 @@ import { ProviderLogo } from "./ProviderLogo";
 import { requestSummary } from "./Permission";
 import { workspaceMapKey } from "../boards";
 import { selection, useSelection } from "../selection";
+import { usePrefs } from "../hooks";
 import { agentHref, isOpen } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
@@ -176,6 +177,7 @@ export function AgentCard({
   const ref = { hostId: agent.hostId, agentId: agent.id };
   const selected = isOpen(ref);
   const sel = useSelection();
+  const [{ showPreview }] = usePrefs();
   const key = `${agent.hostId}:${agent.id}`;
   const picked = sel.keys.has(key);
   const go = () => (location.hash = agentHref(ref, undefined, "replace"));
@@ -226,7 +228,7 @@ export function AgentCard({
         </p>
       ) : null}
       {agent.pendingPermissions[0] ? <CardPermission agent={agent} /> : null}
-      {agent.preview ? (
+      {agent.preview && showPreview ? (
         <p className={`agent-card-preview ${agent.preview.role}`}>
           {agent.preview.role === "user" ? <span className="who">나</span> : null}
           {agent.preview.text}

@@ -365,6 +365,46 @@ class HostConnection {
     return { bytes: file.bytes, mime: file.mime };
   }
 
+  /** Daemon facts for the Hosts page: version, uptime, providers with installed versions. */
+  async daemonInfo(): Promise<unknown> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const c = this.client as Any;
+    const status: Any = await c.getDaemonStatus();
+    const providers = await Promise.all(
+      ((status?.providers ?? []) as Any[]).map(async (p) => {
+        if (!p.available) return { provider: p.provider, available: false, version: null, canUpdate: false };
+        try {
+          const r: Any = await c.inspectProviderInstallation(p.provider);
+          return {
+            provider: p.provider,
+            available: true,
+            version: r?.installation?.inspection?.version ?? null,
+            canUpdate: Boolean(r?.installation?.canUpdate),
+          };
+        } catch {
+          return { provider: p.provider, available: true, version: null, canUpdate: false };
+        }
+      }),
+    );
+    return {
+      version: status?.version ?? null,
+      startedAt: status?.startedAt ?? null,
+      relay: Boolean(status?.relay?.enabled),
+      tailscale: status?.tailscale?.state ?? null,
+      providers,
+    };
+  }
+
+  /** Maintenance calls on the daemon. Each one is a deliberate user action from the Hosts page. */
+  async maintain(action: "check" | "update-provider" | "update-daemon" | "restart", provider?: string): Promise<unknown> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const c = this.client as Any;
+    if (action === "check") return (await c.checkProviderUpdates(provider))?.updateCheck ?? null;
+    if (action === "update-provider") return c.updateProvider(provider);
+    if (action === "update-daemon") return c.updateDaemon();
+    return c.restartServer("Requested from the agent hub");
+  }
+
   private usageCache: { at: number; value: unknown } | null = null;
   /** Provider plan limits reported by the daemon (Claude, Codex, Copilot…). Cached 2 minutes. */
   async providerUsage(force = false): Promise<unknown> {
