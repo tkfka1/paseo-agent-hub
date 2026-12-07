@@ -23,6 +23,9 @@ export type Route =
   | { page: "usage" }
   | { page: "settings" }
   | { page: "favorites" }
+  | { page: "notes"; id: string | null }
+  | { page: "ideas"; id: string | null }
+  | { page: "wiki"; slug: string | null; edit?: boolean }
   | { page: "agent"; hostId: string; agentId: string };
 
 function parse(hash: string): Route {
@@ -33,6 +36,9 @@ function parse(hash: string): Route {
   if (parts[0] === "usage") return { page: "usage" };
   if (parts[0] === "settings") return { page: "settings" };
   if (parts[0] === "favorites") return { page: "favorites" };
+  if (parts[0] === "notes") return { page: "notes", id: parts[1] ?? null };
+  if (parts[0] === "ideas") return { page: "ideas", id: parts[1] ?? null };
+  if (parts[0] === "wiki") return { page: "wiki", slug: parts[1] ?? null, edit: parts[2] === "edit" };
   if (parts[0] === "agent" && parts[1] && parts[2]) return { page: "agent", hostId: parts[1], agentId: parts[2] };
   const open = (new URLSearchParams(query).get("open") ?? "")
     .split(",")
@@ -55,6 +61,12 @@ export function href(route: Route | { page: "dashboard"; view?: View; open?: Age
       return "#/settings";
     case "favorites":
       return "#/favorites";
+    case "notes":
+      return route.id ? `#/notes/${encodeURIComponent(route.id)}` : "#/notes";
+    case "ideas":
+      return route.id ? `#/ideas/${encodeURIComponent(route.id)}` : "#/ideas";
+    case "wiki":
+      return route.slug ? `#/wiki/${encodeURIComponent(route.slug)}${route.edit ? "/edit" : ""}` : "#/wiki";
     case "agent":
       return `#/agent/${encodeURIComponent(route.hostId)}/${encodeURIComponent(route.agentId)}`;
     default: {

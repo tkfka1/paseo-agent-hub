@@ -43,6 +43,8 @@ class LiveStore {
   private workspaces = new Map<string, Workspace[]>();
   private listeners = new Set<Listener>();
   private timelineListeners = new Map<string, Set<TimelineListener>>();
+  /** Someone (this or another browser) changed 메모장/아이디어/위키 of a kind. */
+  readonly recordListeners = new Set<(kind: string) => void>();
   private socket: WebSocket | null = null;
   private retry = 0;
 
@@ -129,6 +131,9 @@ class LiveStore {
       case "workspaces":
         this.workspaces.set(message.hostId, message.workspaces);
         this.update();
+        break;
+      case "records":
+        for (const fn of this.recordListeners) fn(message.kind);
         break;
       case "controller":
         this.update({ controller: message.state });

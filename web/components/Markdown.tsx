@@ -149,7 +149,7 @@ function inlineNodes(text: string, newTab: boolean): ReactNode[] {
   const target = linkProps(newTab);
   const out: ReactNode[] = [];
   const pattern = new RegExp(
-    `(\`[^\`]+\`)|(\\*\\*[^*]+\\*\\*)|(\\[[^\\]]+\\]\\((https?:\\/\\/[^)\\s]+)\\))|(https?:\\/\\/${URL_CHARS}+)|(\\*[^*\\s][^*]*\\*)`,
+    `(\`[^\`]+\`)|(\\*\\*[^*]+\\*\\*)|(\\[[^\\]]+\\]\\(((?:https?:\\/\\/|#\\/)[^)\\s]+)\\))|(https?:\\/\\/${URL_CHARS}+)|(\\*[^*\\s][^*]*\\*)`,
     "g",
   );
   let last = 0;
@@ -170,8 +170,9 @@ function inlineNodes(text: string, newTab: boolean): ReactNode[] {
     else if (match[2]) out.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     else if (match[3]) {
       const label = token.slice(1, token.indexOf("]("));
+      const internal = match[4].startsWith("#/");
       out.push(
-        <a key={key++} href={match[4]} {...target}>
+        <a key={key++} href={match[4]} {...(internal ? {} : target)} className={internal ? (match[4].includes("?new") ? "md-link-new" : "md-link-internal") : undefined}>
           {label}
         </a>,
       );

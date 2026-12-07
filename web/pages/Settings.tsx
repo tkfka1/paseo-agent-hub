@@ -5,6 +5,7 @@ import { useLive } from "../live";
 import { disablePush, enablePush, pushState, type PushState } from "../push";
 import type { ProviderInfo } from "../types";
 import { BackupPanel, RulesPanel } from "./Hosts";
+import { recordsApi } from "../records";
 
 function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
   return (
@@ -137,6 +138,7 @@ export function Settings() {
       <NewAgentDefaults />
       <RulesPanel />
       <BackupPanel />
+      <RecordsImport />
     </div>
   );
 }
@@ -253,6 +255,46 @@ function NewAgentDefaults() {
           </select>
         </label>
       </div>
+    </section>
+  );
+}
+
+/** Brings 메모장, 아이디어, 위키 over from mynote (or another hub): a JSON file with notes, ideas and wiki arrays. */
+function RecordsImport() {
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="panel settings-section">
+      <h2>기록 가져오기</h2>
+      <p className="muted small">
+        mynote에서 내보낸 메모·아이디어·위키 JSON 파일(<code>{"{ notes, ideas, wiki }"}</code>)을 가져옵니다. 이미 있는 항목은 건너뜁니다.
+      </p>
+      <label className="button" aria-disabled={busy}>
+        {busy ? "가져오는 중…" : "파일 고르기"}
+        <input
+          type="file"
+          accept="application/json,.json"
+          hidden
+          disabled={busy}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            setBusy(true);
+            setMsg(null);
+            try {
+              const data = JSON.parse(await file.text());
+              const { added } = await recordsApi.import({ notes: data.notes, ideas: data.ideas, wiki: data.wiki ?? data.wikiDocs });
+              setMsg(`메모 ${added.notes}개, 아이디어 ${added.ideas}개, 위키 ${added.wiki}개를 가져왔습니다.`);
+            } catch (err) {
+              setMsg(`가져오지 못했습니다: ${(err as Error).message}`);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </label>
+      {msg ? <p className="small">{msg}</p> : null}
     </section>
   );
 }

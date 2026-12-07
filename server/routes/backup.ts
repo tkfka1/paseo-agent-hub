@@ -5,7 +5,7 @@ import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } f
 import { Sealer } from "../storage.js";
 
 /** Routes: backup. */
-export async function backupRoutes(app: FastifyInstance, { manager, boards, thumbs, storage, notifier, publishBoards }: Ctx): Promise<void> {
+export async function backupRoutes(app: FastifyInstance, { manager, boards, thumbs, storage, notifier, publishBoards, records }: Ctx): Promise<void> {
   app.get("/api/backup", async (_request, reply) => {
     reply.header("content-disposition", `attachment; filename="agent-hub-${new Date().toISOString().slice(0, 10)}.json"`);
     reply.header("cache-control", "no-store");
@@ -38,6 +38,7 @@ export async function backupRoutes(app: FastifyInstance, { manager, boards, thum
   app.post("/api/backup/restore", { bodyLimit: 20 * 1024 * 1024 }, async (request) => {
     const written = await importBackup(storage, parseBackup(request.body, sealer));
     await boards.load();
+    await records.load();
   await thumbs.load();
     await manager.reload();
     await notifier.reload();

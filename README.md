@@ -29,6 +29,12 @@ The UI is in Korean.
 - Answer tool requests from the card or the pane, deny with a message, apply the provider's "always allow" suggestion, or answer multiple-choice questions.
 - **Hub auto-approve rules** (off until you add one) for a tool, or shell commands with a given prefix, per agent, group, or everywhere. Plans, questions, and mode changes are never auto-approved; shell rules skip commands with `; & | $ > <`, backticks, or parentheses.
 
+**Records**
+- **메모장**: quick notes, pinned first, saved as you type; Markdown preview.
+- **아이디어**: ideas with a status (정리 중 · 진행 중 · 완료 · 보관), a category and follow-up notes; filter by status and category.
+- **위키**: documents with tags, `[[문서 이름]]` links between them (a missing one offers to create it) and backlinks; side-by-side editing.
+- All three are kept on the hub (and in its backups), update live in every open browser, and can import a mynote export from Settings.
+
 **Hub**
 - **Hosts**: add Paseo daemons like the Paseo app does (host and port with a password, or a pairing link). Per host: Paseo version, providers and their versions, update checks and updates, Paseo update, restart.
 - **Usage**: per host, two lists. What Paseo reports (plan limits of the accounts signed in there), and what the hub reads itself with the tools' own CLIs for providers Paseo does not cover: Kiro monthly credits, OpenCode tokens and every account in a codex-multi-auth pool (read-only, no model calls; collected in the background every 30 minutes through a short-lived terminal on the host, the page only reads what was collected).

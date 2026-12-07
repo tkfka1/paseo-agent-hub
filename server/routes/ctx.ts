@@ -2,6 +2,7 @@ import type { TokenAuth } from "../auth.js";
 import type { AutoApprover } from "../autoapprove.js";
 import type { BoardStore } from "../boards.js";
 import type { FavoritesController } from "../controller.js";
+import type { RecordStore } from "../records.js";
 import type { HostManager } from "../hosts.js";
 import type { LocalUsage } from "../localusage.js";
 import type { Notifier } from "../notify.js";
@@ -25,4 +26,6 @@ export interface Ctx {
   auth: TokenAuth;
   /** Runs the favorites controller's hub requests. */
   controller: FavoritesController;
+  /** 메모장, 아이디어, 위키. */
+  records: RecordStore;
 }
