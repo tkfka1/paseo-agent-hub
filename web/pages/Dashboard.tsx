@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { selection, useSelection } from "../selection";
 import { groupName, nest, placementOf, workspaceLabel, type AgentNode } from "../boards";
@@ -198,6 +198,8 @@ function GroupsView({
     list.push({ node, inherited: placement && placement.via !== "agent" ? groupName(boards.groups, placement.groupId) : null });
     buckets.set(key, list);
   }
+  // Inside a group box the most recently active agent comes first.
+  for (const list of buckets.values()) list.sort((a, b) => lastActivity(b.node.agent).localeCompare(lastActivity(a.node.agent)));
   const unmapped = buckets.get(null) ?? [];
 
   const renderCards = (items: Array<{ node: AgentNode; inherited: string | null }>) =>
@@ -216,23 +218,11 @@ function GroupsView({
       );
     });
 
-  // Columns that fit the list; a group with many cards spans several so it does not become one long column.
-  const flowRef = useRef<HTMLDivElement>(null);
-  const [cols, setCols] = useState(1);
-  useEffect(() => {
-    const el = flowRef.current;
-    if (!el) return;
-    const measure = () => setCols(Math.max(1, Math.floor((el.clientWidth + 10) / (280 + 10))));
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  // A box holds about four cards before it scrolls; wider only when a group has many more than that.
-  const spanFor = (count: number) => Math.min(cols, Math.max(1, Math.ceil(count / 4)));
+  // One card per row in every box; the box shows three cards and scrolls for the rest.
+  const spanFor = (_count: number) => 1;
 
   return (
-    <div className="board-flow" ref={flowRef} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+    <div className="board-flow">
       {boards.groups.map((group, index) => (
         <GroupBoard
           key={group.id}
@@ -252,7 +242,7 @@ function GroupsView({
           <span className="muted">{unmapped.length}</span>
           <span className="spacer" />
         </div>
-        {unmapped.length ? <div className="card-grid">{renderCards(unmapped)}</div> : null}
+        {unmapped.length ? <CardList>{renderCards(unmapped)}</CardList> : null}
       </DropZone>
 
       <NewGroupCard />
@@ -388,7 +378,7 @@ function GroupBoard({
           )}
         </div>
       </div>
-      {children.length ? <div className="card-grid">{children}</div> : null}
+      {children.length ? <CardList>{children}</CardList> : null}
     </DropZone>
   );
 }
@@ -734,5 +724,31 @@ function WorkspaceTitle({ hostId, workspaceId, title }: { hostId: string; worksp
       />
       {error ? <span className="error small">{error}</span> : null}
     </>
+  );
+}
+
+/** A box's cards in one column, tall enough for `visible` cards; the rest scroll inside. */
+function CardList({ children, visible = 3 }: { children: React.ReactNode[]; visible?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [max, setMax] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const items = [...el.children] as HTMLElement[];
+      if (items.length <= visible) return setMax(null);
+      // Up to the top of the first hidden card, so exactly `visible` cards show.
+      const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+      setMax(items[visible].offsetTop - items[0].offsetTop + pad - 2);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    for (const item of [...el.children].slice(0, visible + 1)) ro.observe(item);
+    return () => ro.disconnect();
+  }, [children.length, visible]);
+  return (
+    <div className="card-grid card-list" ref={ref} style={max ? { maxHeight: max } : undefined}>
+      {children}
+    </div>
   );
 }

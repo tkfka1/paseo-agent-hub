@@ -804,3 +804,8 @@ a.edge-tab { height: 22px; }
 .board-flow > .board .card-grid::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 22%, transparent); border-radius: 3px; }
 @container hk-main (max-width: 640px) { .board-flow > .board .card-grid { max-height: 70vh; } }
 .toolbar .button, .toolbar select { white-space: nowrap; flex: none; } .toolbar .search { min-width: 0; flex: 1 1 120px; }
+/* group boxes: one column of cards, three visible, the rest scroll */
+.board-flow { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.board-flow > .board .card-grid.card-list { position: relative; grid-template-columns: minmax(0, 1fr); max-height: none; overflow-y: auto; }
+.board-flow > .board .card-grid.card-list[style*="max-height"] { overflow-y: auto; }
+@container hk-main (max-width: 640px) { .board-flow > .board .card-grid.card-list { max-height: none; } }
