@@ -1184,3 +1184,13 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .board-actions .icon.on { color: var(--accent); }
 .terminal-keys .chip { flex: none; }
 .agent-info .agent-id code { font-size: 11px; word-break: break-all; white-space: normal; }
+.fav-requests { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, var(--panel)); box-shadow: var(--lift); }
+.fav-requests h2 { margin: 0; font-size: 13px; }
+.fav-request { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.fav-request-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fav-log { font-size: 12px; }
+.fav-log > div { padding: 2px 0; }
+.hub-result { align-self: stretch; margin: 2px 0; font-size: 12px; color: var(--muted); }
+.hub-result summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; background: var(--soft); }
+.hub-result summary::before { content: "↩"; }
+.hub-result pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--soft); white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); max-height: 280px; overflow: auto; }

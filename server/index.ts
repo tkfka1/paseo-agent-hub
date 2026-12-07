@@ -24,6 +24,7 @@ import { filesRoutes } from "./routes/files.js";
 import { terminalsRoutes } from "./routes/terminals.js";
 import { liveRoutes } from "./routes/live.js";
 import type { Ctx } from "./routes/ctx.js";
+import { FavoritesController } from "./controller.js";
 
 type Any = Record<string, any>;
 
@@ -141,7 +142,9 @@ app.post("/api/logout", async (request, reply) => {
 });
 
 // ---- routes, by area (server/routes/) ------------------------------------
-const ctx: Ctx = { manager, boards, thumbs, storage, localUsage, autoApprover, notifier, publishBoards, auth };
+const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()));
+controller.start();
+const ctx: Ctx = { manager, boards, thumbs, storage, localUsage, autoApprover, notifier, publishBoards, auth, controller };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);
 await backupRoutes(app, ctx);

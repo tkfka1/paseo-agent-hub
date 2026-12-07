@@ -20,11 +20,24 @@ interface Snapshot {
   agents: Agent[];
   workspaces: Workspace[];
   boards: Boards;
+  /** What the favorites' controller asked for that waits for the user, and what was done. */
+  controller: ControllerState;
+}
+
+export interface ControllerAction {
+  id: string;
+  summary: string;
+  at: string;
+  op: { op: string };
+}
+export interface ControllerState {
+  pending: ControllerAction[];
+  log: Array<{ at: string; summary: string; result: string }>;
 }
 
 /** One WebSocket to the hub server; holds the live directory of every host. */
 class LiveStore {
-  private snapshot: Snapshot = { connected: false, hosts: [], agents: [], workspaces: [], boards: { groups: [], assign: {} } };
+  private snapshot: Snapshot = { connected: false, hosts: [], agents: [], workspaces: [], boards: { groups: [], assign: {} }, controller: { pending: [], log: [] } };
   private hosts = new Map<string, Host>();
   private agents = new Map<string, Agent>();
   private workspaces = new Map<string, Workspace[]>();
@@ -116,6 +129,9 @@ class LiveStore {
       case "workspaces":
         this.workspaces.set(message.hostId, message.workspaces);
         this.update();
+        break;
+      case "controller":
+        this.update({ controller: message.state });
         break;
       case "tl":
         for (const fn of this.timelineListeners.get(`${message.hostId}:${message.agentId}`) ?? []) fn(message);

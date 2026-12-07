@@ -2,12 +2,13 @@ import type { FastifyInstance } from "fastify";
 import type { Any, Ctx } from "./ctx.js";
 
 /** Routes: live updates. */
-export async function liveRoutes(app: FastifyInstance, { manager, boards }: Ctx): Promise<void> {
+export async function liveRoutes(app: FastifyInstance, { manager, boards, controller }: Ctx): Promise<void> {
   app.get("/api/ws", { websocket: true }, (socket) => {
     const send = (message: unknown) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
     };
     send({ t: "state", hosts: manager.hosts(), agents: manager.agents(), workspaces: manager.workspaces(), boards: boards.get() });
+    send({ t: "controller", state: controller.state() });
 
     const forward: Array<[string, (payload: unknown) => void]> = [
       ["host", (host) => send({ t: "host", host })],
@@ -17,6 +18,7 @@ export async function liveRoutes(app: FastifyInstance, { manager, boards }: Ctx)
       ["agent", (agent) => send({ t: "agent", agent })],
       ["agent_rm", (payload) => send({ t: "agent_rm", ...(payload as Any) })],
       ["workspaces", (payload) => send({ t: "workspaces", ...(payload as Any) })],
+      ["controller", (state) => send({ t: "controller", state })],
     ];
     for (const [event, handler] of forward) manager.on(event, handler);
 

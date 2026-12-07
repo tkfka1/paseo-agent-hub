@@ -130,6 +130,14 @@ export function MessageImages({ images }: { images: Array<{ path: string; fileNa
 export function TimelineRow({ item }: { item: TimelineItem }) {
   switch (item.type) {
     case "user_message":
+      // Results the hub sends back to the favorites' controller: a quiet, collapsible note.
+      if (item.text?.startsWith("[허브 결과]"))
+        return (
+          <details className="hub-result">
+            <summary>허브 결과</summary>
+            <pre>{item.text.slice("[허브 결과]".length).trim()}</pre>
+          </details>
+        );
       return (
         <div className="msg user">
           {item.images?.length ? <MessageImages images={item.images} /> : item.messageId ? <HubThumbs messageId={item.messageId} /> : null}

@@ -490,18 +490,6 @@ export class HostConnection {
     };
   }
 
-  /** Hosts this daemon is connected to (its own fleet), by serverId. */
-  async fleetServerIds(): Promise<Set<string>> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const dir: Any = await (this.client as Any).listHosts();
-    return new Set(((dir?.hosts ?? []) as Any[]).map((h) => h.serverId).filter(Boolean));
-  }
-
-  async addFleetHost(connection: string, label: string): Promise<Any> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    return (this.client as Any).addHost({ connection, label, sourceKey: "agent-hub" });
-  }
-
   async daemonInfo(): Promise<unknown> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const c = this.client as Any;
@@ -819,27 +807,6 @@ export class HostManager extends EventEmitter {
     const connection = this.connections.get(hostId);
     if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
     await connection.control(agentId, action);
-  }
-
-  /** Adds every other hub host to `hostId`'s own Paseo host list (skips ones it already has). */
-  async linkHosts(hostId: string): Promise<Array<{ label: string; status: string; error?: string }>> {
-    const target = this.connection(hostId);
-    const have = await target.fleetServerIds();
-    const out: Array<{ label: string; status: string; error?: string }> = [];
-    for (const other of this.connections.values()) {
-      if (other.saved.id === hostId) continue;
-      if (other.serverId && have.has(other.serverId)) {
-        out.push({ label: other.saved.label, status: "이미 연결됨" });
-        continue;
-      }
-      try {
-        const r = await target.addFleetHost(other.saved.connection, other.saved.label);
-        out.push({ label: other.saved.label, status: r?.status ?? "추가됨", ...(r?.error?.message ? { error: r.error.message } : {}) });
-      } catch (error) {
-        out.push({ label: other.saved.label, status: "실패", error: (error as Error).message });
-      }
-    }
-    return out;
   }
 
   connection(hostId: string): HostConnection {

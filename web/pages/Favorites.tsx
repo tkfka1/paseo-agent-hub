@@ -13,7 +13,7 @@ import { PaneIcon } from "../components/PaneIcon";
  * that looks after them.
  */
 export function FavoritesPage() {
-  const { agents, hosts, boards } = useLive();
+  const { agents, hosts, boards, controller: requests } = useLive();
   const now = useNow(30_000);
   const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
   const hostLabel = useMemo(() => new Map(hosts.map((h) => [h.id, h.label])), [hosts]);
@@ -74,28 +74,39 @@ export function FavoritesPage() {
             })}
           </ul>
         )}
+        {controller && requests.pending.length ? (
+          <section className="fav-requests" aria-label="관제 에이전트의 요청">
+            <h2>관제 에이전트의 요청</h2>
+            {requests.pending.map((r) => (
+              <div key={r.id} className={`fav-request op-${r.op.op}`}>
+                <span className="fav-request-text">{r.summary}</span>
+                <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.decideControllerAction(r.id, true))}>
+                  실행
+                </button>
+                <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.decideControllerAction(r.id, false))}>
+                  취소
+                </button>
+              </div>
+            ))}
+          </section>
+        ) : null}
+        {controller && requests.log.length ? (
+          <details className="fav-log">
+            <summary className="muted small">처리한 요청 {requests.log.length}개</summary>
+            {requests.log
+              .slice()
+              .reverse()
+              .map((l, k) => (
+                <div key={k} className="muted small">
+                  {formatAgo(l.at, now)} · {l.summary} → {l.result}
+                </div>
+              ))}
+          </details>
+        ) : null}
         {controller ? (
           <div className="fav-tools">
             <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.briefController(), () => "관제 에이전트에게 지금 목록을 보냈습니다.")}>
               현황 알려주기
-            </button>
-            <button
-              type="button"
-              className="button small"
-              disabled={busy}
-              title="관제 에이전트가 있는 호스트의 Paseo에 다른 호스트들을 연결합니다. 그 호스트의 에이전트가 다른 호스트의 에이전트를 다룰 수 있게 됩니다."
-              onClick={() =>
-                confirm("관제 에이전트가 있는 호스트의 Paseo에 다른 호스트들을 연결할까요?\n그 호스트의 에이전트들이 다른 호스트의 에이전트를 보고 지시할 수 있게 됩니다.") &&
-                act(
-                  () => api.linkControllerHosts(),
-                  (r) =>
-                    ((r as { results: Array<{ label: string; status: string; error?: string }> }).results ?? [])
-                      .map((x) => `${x.label}: ${x.status}${x.error ? ` (${x.error})` : ""}`)
-                      .join(" · ") || "연결할 다른 호스트가 없습니다.",
-                )
-              }
-            >
-              다른 호스트 연결
             </button>
             <button type="button" className="link-btn small" disabled={busy} onClick={() => act(() => api.setController(null))}>
               관제 에이전트 바꾸기
