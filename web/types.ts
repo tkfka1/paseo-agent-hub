@@ -54,6 +54,7 @@ export interface Agent {
   parentAgentId: string | null;
   archivedAt: string | null;
   lastError: string | null;
+  toggles?: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
 

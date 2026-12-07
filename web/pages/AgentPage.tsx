@@ -239,6 +239,7 @@ export function AgentPage({
         {variant === "pane" ? (
           <div className="pane-actions">
             {paneControls}
+            {agent ? <AutoAcceptChip agent={agent} /> : null}
             {agent ? <ModeChip hostId={hostId} agent={agent} /> : null}
             <button
               type="button"
@@ -288,6 +289,7 @@ export function AgentPage({
         ) : null}
         {variant === "page" ? (
           <div className="pane-actions">
+            {agent ? <AutoAcceptChip agent={agent} /> : null}
             {agent ? <ModeChip hostId={hostId} agent={agent} /> : null}
             <button
                 type="button"
@@ -855,6 +857,28 @@ function AgentMenu({
       </button>
       {open ? (
         <div className="agent-menu-list" role="menu">
+          {(agent.toggles ?? []).filter((t) => t.key !== "auto_accept").length ? (
+            <>
+              <div className="agent-menu-label">옵션</div>
+              {(agent.toggles ?? [])
+                .filter((t) => t.key !== "auto_accept")
+                .map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={t.on}
+                    disabled={busy}
+                    title={t.description ?? undefined}
+                    onClick={() => void run(() => api.setOptions(hostId, agentId, { [t.key]: !t.on }), false)}
+                  >
+                    <span className="check">{t.on ? "✓" : ""}</span>
+                    {t.label}
+                  </button>
+                ))}
+              <div className="agent-menu-sep" />
+            </>
+          ) : null}
           {running ? (
             <button type="button" role="menuitem" disabled={busy} onClick={() => void run(() => api.stop(hostId, agentId))}>
               <span className="check" />
@@ -1040,5 +1064,37 @@ function ModeChip({ hostId, agent }: { hostId: string; agent: Agent }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Paseo's "Auto Accept" for ACP providers (Kiro, OpenCode, Copilot…): approve tool prompts without asking. */
+function AutoAcceptChip({ agent }: { agent: Agent }) {
+  const toggle = agent.toggles?.find((t) => t.key === "auto_accept");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!toggle) return null;
+  return (
+    <button
+      type="button"
+      className={`mode-chip auto-accept ${toggle.on ? "risky on" : ""}`}
+      aria-pressed={toggle.on}
+      aria-label={toggle.on ? "자동 허용 켜짐" : "자동 허용"}
+      disabled={busy}
+      title={error ?? (toggle.on ? "도구 사용을 묻지 않고 모두 허용 중 · 눌러서 끄기" : "도구 사용 요청을 자동으로 허용하기")}
+      onClick={() => {
+        setBusy(true);
+        setError(null);
+        api
+          .setOptions(agent.hostId, agent.id, { auto_accept: !toggle.on })
+          .catch((e) => setError((e as Error).message))
+          .finally(() => setBusy(false));
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z" />
+        {toggle.on ? <path d="m9 12 2 2 4-4" /> : null}
+      </svg>
+      <span className="auto-accept-text">자동 허용{toggle.on ? " 켜짐" : ""}</span>
+    </button>
   );
 }

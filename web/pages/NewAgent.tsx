@@ -9,6 +9,8 @@ export function NewAgent() {
   const { hosts, workspaces, boards } = useLive();
   const [groupId, setGroupId] = useState<string>(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("group") ?? "");
   const [memo, setMemo] = useState("");
+  const [toggles, setToggles] = useState<Array<{ key: string; label: string; description: string | null }>>([]);
+  const [optionValues, setOptionValues] = useState<Record<string, boolean>>({});
   const online = hosts.filter((h) => h.status === "online");
   const [hostId, setHostId] = useState<string>("");
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
@@ -54,6 +56,19 @@ export function NewAgent() {
     setModeId(mode ? mode.id : (current.defaultModeId ?? current.modes[0]?.id ?? ""));
   }, [current]);
   const currentModel = current?.models.find((m) => m.id === model);
+  useEffect(() => {
+    setToggles([]);
+    setOptionValues({});
+    if (!hostId || !provider) return;
+    let live = true;
+    api
+      .providerToggles(hostId, provider)
+      .then((r) => live && setToggles(r.toggles))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [hostId, provider]);
   useEffect(() => setThinking(""), [model]);
 
   const hostWorkspaces = useMemo(() => workspaces.filter((w) => w.hostId === hostId), [workspaces, hostId]);
@@ -70,6 +85,7 @@ export function NewAgent() {
         ...(thinking ? { thinkingOptionId: thinking } : {}),
         ...(target === "__cwd" ? { cwd } : { workspaceId: target }),
         prompt,
+        ...(Object.values(optionValues).some(Boolean) ? { options: optionValues } : {}),
       });
       // Group and memo are hub-side; a failure here should not hide the agent that was created.
       await Promise.allSettled([
@@ -188,6 +204,16 @@ export function NewAgent() {
             <input value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={4000} placeholder="선택" />
           </label>
         </div>
+        {toggles.length ? (
+          <div className="new-agent-toggles">
+            {toggles.map((t) => (
+              <label key={t.key} className="check" title={t.description ?? undefined}>
+                <input type="checkbox" checked={!!optionValues[t.key]} onChange={(e) => setOptionValues({ ...optionValues, [t.key]: e.target.checked })} />
+                {t.key === "auto_accept" ? "자동 허용 (도구 사용을 묻지 않고 허용)" : t.label}
+              </label>
+            ))}
+          </div>
+        ) : null}
         <label>
           첫 메시지
           <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={6} placeholder="무엇을 할까요?" />

@@ -45,6 +45,7 @@ export interface AgentView {
   archivedAt: string | null;
   activeTurn: unknown;
   lastError: string | null;
+  toggles: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
@@ -89,6 +90,10 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
     archivedAt: agent.archivedAt ?? null,
     activeTurn: agent.activeTurn ?? null,
     lastError: agent.lastError ?? null,
+    // Provider switches the agent offers (for example ACP "auto_accept") and their current values.
+    toggles: ((agent.controls ?? []) as Any[])
+      .filter((c) => c?.type === "toggle" && typeof c.key === "string")
+      .map((c) => ({ key: c.key, label: c.label ?? c.key, description: c.description ?? null, on: agent.options?.[c.key] === true })),
     preview: null,
   };
 }
@@ -403,6 +408,15 @@ class HostConnection {
     if (action === "update-provider") return c.updateProvider(provider);
     if (action === "update-daemon") return c.updateDaemon();
     return c.restartServer("Requested from the agent hub");
+  }
+
+  /** On/off switches a new agent of this provider would offer (for example ACP "auto_accept"). */
+  async providerToggles(provider: string, cwd: string): Promise<Array<{ key: string; label: string; description: string | null }>> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const r: Any = await (this.client as Any).listProviderControls({ provider, cwd });
+    return ((r?.controls ?? []) as Any[])
+      .filter((c) => c?.type === "toggle" && typeof c.key === "string")
+      .map((c) => ({ key: c.key, label: c.label ?? c.key, description: c.description ?? null }));
   }
 
   private usageCache: { at: number; value: unknown } | null = null;

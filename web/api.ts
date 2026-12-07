@@ -95,6 +95,11 @@ export const api = {
   settings: () => request<HubSettings>("GET", "/api/settings"),
   setSettings: (patch: Partial<{ notify: Partial<HubSettings["notify"]> }>) => request<HubSettings>("PATCH", "/api/settings", patch),
   setItemOrder: (box: string, keys: string[]) => request<void>("POST", "/api/boards/item-order", { box, keys }),
+  providerToggles: (hostId: string, provider: string, cwd?: string) =>
+    request<{ toggles: Array<{ key: string; label: string; description: string | null }> }>(
+      "GET",
+      `/api/hosts/${encodeURIComponent(hostId)}/providers/${encodeURIComponent(provider)}/toggles${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
+    ),
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
   pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
   pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>
@@ -152,6 +157,8 @@ export const api = {
   renameAgent: (hostId: string, agentId: string, name: string) => request<void>("POST", `${agentPath(hostId, agentId)}/rename`, { name }),
   setMode: (hostId: string, agentId: string, modeId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/mode`, { modeId }),
   stop: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/stop`),
+  setOptions: (hostId: string, agentId: string, patch: Record<string, boolean | string | null>) =>
+    request<void>("POST", `${agentPath(hostId, agentId)}/options`, patch),
   seen: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/seen`),
   seenMany: (agents: Array<{ hostId: string; agentId: string }>) => request<void>("POST", "/api/seen", { agents }),
   setNote: (hostId: string, agentId: string, text: string) => request<void>("PUT", `${agentPath(hostId, agentId)}/note`, { text }),
@@ -159,7 +166,16 @@ export const api = {
   providers: (hostId: string) => request<ProviderInfo[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/providers`),
   createAgent: (
     hostId: string,
-    body: { provider: string; model: string; modeId?: string; thinkingOptionId?: string; workspaceId?: string; cwd?: string; prompt: string },
+    body: {
+      provider: string;
+      model: string;
+      modeId?: string;
+      thinkingOptionId?: string;
+      workspaceId?: string;
+      cwd?: string;
+      prompt: string;
+      options?: Record<string, boolean>;
+    },
   ) => request<{ hostId: string; agentId: string }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/agents`, body),
   terminals: (hostId: string, workspaceId: string) =>
     request<Terminal[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/workspaces/${encodeURIComponent(workspaceId)}/terminals`),

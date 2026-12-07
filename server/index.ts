@@ -326,6 +326,12 @@ app.post("/api/seen", async (request) => {
   await Promise.all([...byHost].map(([hostId, ids]) => manager.controlAgent(hostId, ids, { seen: true })));
   return { ok: true };
 });
+app.post("/api/hosts/:hostId/agents/:agentId/options", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const patch = z.record(z.string().regex(/^[a-z0-9_.-]{1,60}$/i), z.union([z.boolean(), z.string().max(200), z.null()])).parse(request.body);
+  await manager.api(hostId).agents.ref(agentId).setOptions(patch);
+  return { ok: true };
+});
 app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {
   const { hostId, agentId } = request.params as Any;
   await manager.controlAgent(hostId, agentId, { stop: true });
@@ -449,6 +455,12 @@ app.get("/api/usage", async (request) => {
   };
 });
 
+app.get("/api/hosts/:hostId/providers/:provider/toggles", async (request) => {
+  const { hostId, provider } = request.params as Any;
+  const { cwd } = z.object({ cwd: z.string().max(4096).optional() }).parse(request.query);
+  return { toggles: await manager.connection(hostId).providerToggles(provider, cwd || "/") };
+});
+
 app.get("/api/hosts/:hostId/providers/:provider/modes", async (request) => {
   const { hostId, provider } = request.params as Any;
   const { cwd } = z.object({ cwd: z.string().max(4096).optional() }).parse(request.query);
@@ -527,6 +539,8 @@ app.post("/api/hosts/:hostId/agents", async (request) => {
       cwd: z.string().optional(),
       prompt: z.string().min(1).max(200_000),
       title: z.string().max(200).optional(),
+      // Provider switches chosen up front, e.g. { auto_accept: true }.
+      options: z.record(z.string().regex(/^[a-z0-9_.-]{1,60}$/i), z.boolean()).optional(),
     })
     .refine((value) => value.workspaceId || value.cwd, "workspaceId or cwd is required")
     .parse(request.body);
@@ -534,6 +548,7 @@ app.post("/api/hosts/:hostId/agents", async (request) => {
   const agentConfig: Any = { provider: `${body.provider}/${body.model}` };
   if (body.modeId) agentConfig.modeId = body.modeId;
   if (body.thinkingOptionId) agentConfig.thinkingOptionId = body.thinkingOptionId;
+  if (body.options && Object.keys(body.options).length) agentConfig.options = body.options;
   const options: Any = { config: agentConfig, prompt: body.prompt, ...(body.title ? { title: body.title } : {}) };
   const handle: Any = body.workspaceId
     ? await api.workspaces.ref(body.workspaceId).agents.create(options as any)
