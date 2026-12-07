@@ -544,9 +544,15 @@ export class HostConnection {
   async runProbe(command: string, args: string[], done: string, timeoutMs = 90_000): Promise<string> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const c = this.client as Any;
-    const ws = [...this.workspaces.values()].find((w) => w.directory) ?? null;
+    // Paseo needs a workspace for a terminal, but the folder can be anything that exists. A workspace's
+    // own folder may be gone, so use /tmp, or on Windows the folder of the most recently active agent.
+    const recent = [...this.agents.values()]
+      .filter((a) => a.cwd && !a.archivedAt && a.workspaceId && this.workspaces.has(a.workspaceId))
+      .sort((x, y) => String(y.updatedAt ?? "").localeCompare(String(x.updatedAt ?? "")))[0];
+    const ws = (recent?.workspaceId ? this.workspaces.get(recent.workspaceId) : null) ?? [...this.workspaces.values()].find((w) => w.directory) ?? null;
     if (!ws) throw new Error("이 호스트에 워크스페이스가 없어 조회할 수 없습니다.");
-    const r: Any = await c.createTerminal(ws.directory, "agent-hub usage", undefined, {
+    const cwd = this.isWindows ? (recent?.cwd ?? ws.directory) : "/tmp";
+    const r: Any = await c.createTerminal(cwd, "agent-hub usage", undefined, {
       workspaceId: ws.id,
       command,
       args,

@@ -268,7 +268,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "settings" ? <Settings /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
-        {route.page === "agent" ? null : (
+        {/* Only beside the agent list: on other pages it would cover the content. */}
+        {route.page !== "dashboard" ? null : (
           <div className="dock-area">
             <ScratchPad />
             <Dock />
