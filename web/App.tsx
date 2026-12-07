@@ -4,6 +4,7 @@ import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
 import { Dock } from "./components/Dock";
+import { ScratchPad } from "./components/ScratchPad";
 import { useAutoReload } from "./version";
 import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
@@ -268,7 +269,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "settings" ? <Settings /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
-        <Dock />
+        {route.page === "agent" ? null : (
+          <div className="dock-area">
+            <ScratchPad />
+            <Dock />
+          </div>
+        )}
       </main>
 
       <Shortcuts open={paneOpen ? open : []} />

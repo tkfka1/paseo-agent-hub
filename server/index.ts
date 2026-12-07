@@ -297,9 +297,17 @@ app.post("/api/boards/order", async (request) => {
   publishBoards();
   return boards.get();
 });
+// One shared notepad for the whole hub (the small memo next to the dock).
+app.get("/api/scratch", async () => (await storage.get<{ text: string; at: string }>("scratch")) ?? { text: "", at: null });
+app.put("/api/scratch", async (request) => {
+  const { text } = z.object({ text: z.string().max(20000) }).parse(request.body);
+  const value = { text: text.replace(/\r\n/g, "\n"), at: new Date().toISOString() };
+  await storage.set("scratch", value);
+  return value;
+});
 app.put("/api/hosts/:hostId/agents/:agentId/note", async (request) => {
   const { hostId, agentId } = request.params as Any;
-  const { text } = z.object({ text: z.string().max(20000) }).parse(request.body);
+  const { text } = z.object({ text: z.string().max(4000) }).parse(request.body);
   await boards.setNote(hostId, agentId, text);
   publishBoards();
   return { ok: true };

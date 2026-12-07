@@ -1011,9 +1011,6 @@ body.box-resizing .board.resizable { transition: none; }
 @media (max-width: 899.98px) { .dock { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); width: 220px; } }
 /* the dock lives in the agent list column, at its bottom-right; never over the chat panes */
 .app-shell .hk-main { position: relative; }
-.hk-main > .dock { position: absolute; right: 12px; bottom: 12px; }
-.app-shell[data-panes] .hk-main > .dock { bottom: 12px; }
-@media (max-width: 899.98px) { .hk-main > .dock { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); } }
 .dock-why.running { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .dock-why.error { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 /* light theme: controls that sit on the page background need their own edge */
@@ -1089,25 +1086,7 @@ body.box-resizing .board.resizable { transition: none; }
 .panel.usage-summary { flex-direction: row; justify-content: flex-start; text-align: left; padding: 10px 14px; }
 .usage-summary .muted { margin-left: auto; }
 
-/* side column: terminal or files, with the notepad under them */
-.agent-side { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); }
-.agent-side > .terminal-panel, .agent-side > .files-panel { border: 0 !important; flex: 1; min-height: 0 !important; }
-.agent-body.pad-only .timeline { flex: 1; }
-.agent-body.pad-only .agent-side { flex: 0 0 min(300px, 38%); }
-.note-pad { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.agent-side > * + .note-pad { flex: 0 0 34%; border-top: 1px solid var(--border); }
-.note-pad-title { font-size: 12.5px; font-weight: 600; margin-right: auto; }
-.note-pad textarea { flex: 1; min-height: 0; width: 100%; resize: none; border: 0; border-radius: 0; padding: 9px 12px; font-size: 13px; line-height: 1.55; background: color-mix(in srgb, #eab308 7%, var(--panel)); color: var(--text); outline: none; }
-.note-bar { -webkit-line-clamp: 2; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; max-height: none; white-space: pre-line; cursor: pointer; }
-.pane-icon.has { color: #ca8a04; }
-.agent-page.pane .agent-body.split .agent-side { border-left: 0; border-top: 1px solid var(--border); min-height: 40%; flex: 1; }
-.agent-page.pane .agent-body.pad-only .agent-side { flex: 0 0 auto; min-height: 0; height: 32%; }
-@media (max-width: 899.98px) {
-  .agent-side { border-left: 0; border-top: 1px solid var(--border); min-height: 45%; }
-  .agent-body.pad-only .agent-side { flex: 0 0 auto; min-height: 0; height: 32%; }
-}
 .agent-card-note { padding-block: 0; border-block: 5px solid transparent; }
-.note-bar { padding-block: 0; border-block: 7px solid transparent; }
 
 /* every card the same height: one-line title, fixed body slot, footer row always reserved */
 .agent-card a.agent-card-title span { -webkit-line-clamp: 1; }
@@ -1119,3 +1098,22 @@ body.box-resizing .board.resizable { transition: none; }
 .agent-card-body .card-permission { flex-wrap: nowrap; }
 .agent-card-foot { min-height: 22px; }
 .agent-card-foot.hover-only { position: static; }
+
+/* dock area: the shared memo sits left of the dock */
+.hk-main > .dock-area { position: absolute; right: 12px; bottom: 12px; z-index: 60; display: flex; align-items: flex-end; gap: 8px; pointer-events: none; }
+.dock-area > * { pointer-events: auto; }
+.dock-area > .dock { position: static; }
+.dock-area > .scratch-chip { all: unset; pointer-events: auto; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; font-weight: 600; font-size: 12px; color: var(--muted); border-radius: 12px; background: color-mix(in srgb, var(--panel) 94%, transparent); backdrop-filter: blur(8px); box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent), 0 10px 30px -10px rgb(0 0 0 / 35%); }
+.dock-area > .scratch-chip:hover { color: var(--text); }
+.dock.scratch { width: 250px; height: min(260px, 46vh); }
+.scratch-head { cursor: default; }
+.scratch-head > span:first-child { margin-right: auto; }
+.scratch-close { all: unset; cursor: pointer; color: var(--muted); font-size: 10px; padding: 0 2px; }
+.dock.scratch textarea { flex: 1; min-height: 0; resize: none; margin: 0 6px 6px; width: auto; border: 0; border-radius: 8px; padding: 7px 9px; font-size: 12.5px; line-height: 1.5; color: var(--text); background: color-mix(in srgb, #eab308 9%, var(--panel)); outline: none; }
+/* not enough room side by side next to open panes: stack, memo at the bottom */
+.app-shell[data-panes] .hk-main > .dock-area { flex-direction: column-reverse; align-items: flex-end; }
+.app-shell[data-panes] .dock.scratch { width: min(250px, calc(100% - 4px)); }
+@media (max-width: 899.98px) {
+  .hk-main > .dock-area { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); flex-direction: column-reverse; align-items: flex-end; }
+  .dock.scratch { width: min(260px, calc(100vw - 20px)); height: min(220px, 40vh); }
+}
