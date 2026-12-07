@@ -156,6 +156,7 @@ export function AgentCard({
   boards,
   inheritedGroup,
   compact,
+  workspaceTag,
 }: {
   agent: Agent;
   children: Agent[];
@@ -167,6 +168,8 @@ export function AgentCard({
   boards: Boards;
   inheritedGroup?: string | null;
   compact?: boolean;
+  /** Small workspace label in the footer, next to the host. */
+  workspaceTag?: string | null;
 }) {
   const own = boards.assign[`${agent.hostId}:a:${agent.id}`] ?? null;
   const subAttention = children.filter((c) => bucketOf(c) === "attention").length;
@@ -229,8 +232,13 @@ export function AgentCard({
           {agent.preview.text}
         </p>
       ) : null}
-      <div className={`agent-card-foot ${(showHost && host) || subAttention || own || inheritedGroup ? "" : "hover-only"}`}>
+      <div className={`agent-card-foot ${(showHost && host) || workspaceTag || subAttention || own || inheritedGroup ? "" : "hover-only"}`}>
         {showHost && host ? <span className="tag">{host.label}</span> : null}
+        {workspaceTag ? (
+          <span className="tag ws-tag" title={`워크스페이스: ${workspaceTag}`}>
+            {workspaceTag}
+          </span>
+        ) : null}
         {subAttention ? (
           // Sub-agents are not listed, but one waiting for a permission must not be missed.
           <a
