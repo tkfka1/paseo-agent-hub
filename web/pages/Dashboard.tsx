@@ -202,7 +202,7 @@ function GroupsView({
   for (const list of buckets.values()) list.sort((a, b) => lastActivity(b.node.agent).localeCompare(lastActivity(a.node.agent)));
   const unmapped = buckets.get(null) ?? [];
 
-  const renderCards = (items: Array<{ node: AgentNode; inherited: string | null }>) =>
+  const renderCards = (items: Array<{ node: AgentNode; inherited: string | null }>, showContext = true) =>
     items.map(({ node, inherited }) => {
       const ws = node.agent.workspaceId ? wsById.get(`${node.agent.hostId}:${node.agent.workspaceId}`) : undefined;
       return (
@@ -211,12 +211,38 @@ function GroupsView({
           agent={node.agent}
           children={node.children}
           host={hostById.get(node.agent.hostId)}
-          context={workspaceLabel(ws, node.agent.cwd)}
+          context={showContext ? workspaceLabel(ws, node.agent.cwd) : null}
           inheritedGroup={inherited}
           {...cardProps}
         />
       );
     });
+
+  /** Cards of one box, bundled by workspace (newest workspace first), each bundle in its own small box. */
+  const renderByWorkspace = (items: Array<{ node: AgentNode; inherited: string | null }>) => {
+    const bundles = new Map<string, { key: string; hostId: string; ws: Workspace | undefined; label: string; items: typeof items }>();
+    for (const item of items) {
+      const a = item.node.agent;
+      const ws = a.workspaceId ? wsById.get(`${a.hostId}:${a.workspaceId}`) : undefined;
+      const key = ws ? `${a.hostId}:${ws.id}` : `${a.hostId}:cwd:${a.cwd}`;
+      const b = bundles.get(key) ?? { key, hostId: a.hostId, ws, label: workspaceLabel(ws, a.cwd), items: [] };
+      b.items.push(item);
+      bundles.set(key, b);
+    }
+    // Items are already newest first, so the first bundle seen is the most recent one.
+    return [...bundles.values()].map((b) => (
+      <div key={b.key} className="ws-bundle">
+        <div className="ws-bundle-head">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          </svg>
+          {b.ws ? <WorkspaceTitle hostId={b.hostId} workspaceId={b.ws.id} title={b.label} /> : <strong className="ws-title static">{b.label}</strong>}
+          <span className="muted">{b.items.length}</span>
+        </div>
+        {renderCards(b.items, false)}
+      </div>
+    ));
+  };
 
   // One card per row in every box; the box shows three cards and scrolls for the rest.
   const spanFor = (_count: number) => 1;
@@ -232,7 +258,7 @@ function GroupsView({
           count={(buckets.get(group.id) ?? []).length}
           span={spanFor((buckets.get(group.id) ?? []).length)}
         >
-          {renderCards(buckets.get(group.id) ?? [])}
+          {renderByWorkspace(buckets.get(group.id) ?? [])}
         </GroupBoard>
       ))}
 
@@ -242,7 +268,7 @@ function GroupsView({
           <span className="muted">{unmapped.length}</span>
           <span className="spacer" />
         </div>
-        {unmapped.length ? <CardList>{renderCards(unmapped)}</CardList> : null}
+        {unmapped.length ? <CardList>{renderByWorkspace(unmapped)}</CardList> : null}
       </DropZone>
 
       <NewGroupCard />
@@ -720,9 +746,14 @@ function WorkspaceTitle({ hostId, workspaceId, title }: { hostId: string; worksp
   const [error, setError] = useState<string | null>(null);
   if (!editing)
     return (
-      <strong className="ws-title" title="더블클릭해서 이름 바꾸기" onDoubleClick={() => (setValue(title), setEditing(true))}>
-        {title}
-      </strong>
+      <>
+        <strong className="ws-title" title="더블클릭해서 이름 바꾸기" onDoubleClick={() => (setValue(title), setEditing(true))}>
+          {title}
+        </strong>
+        <button type="button" className="icon ws-rename" title="워크스페이스 이름 바꾸기" aria-label="워크스페이스 이름 바꾸기" onClick={(e) => (e.stopPropagation(), setValue(title), setEditing(true))}>
+          ✎
+        </button>
+      </>
     );
   const save = () => {
     setEditing(false);
@@ -756,15 +787,17 @@ function CardList({ children, visible = 3 }: { children: React.ReactNode[]; visi
     const el = ref.current;
     if (!el) return;
     const measure = () => {
-      const items = [...el.children] as HTMLElement[];
-      if (items.length <= visible) return setMax(null);
-      // Up to the top of the first hidden card, so exactly `visible` cards show.
-      const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
-      setMax(items[visible].offsetTop - items[0].offsetTop + pad - 2);
+      const cards = [...el.querySelectorAll<HTMLElement>(".agent-card")];
+      if (cards.length <= visible) return setMax(null);
+      // Up to the top of the first hidden card's bundle (or the card itself), so `visible` cards show.
+      const top = (e: HTMLElement) => e.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      const next = cards[visible];
+      const bundle = next.parentElement?.classList.contains("ws-bundle") && next.parentElement.querySelector(".agent-card") === next ? next.parentElement : next;
+      setMax(top(bundle) - 4);
     };
     measure();
     const ro = new ResizeObserver(measure);
-    for (const item of [...el.children].slice(0, visible + 1)) ro.observe(item);
+    for (const item of [...el.querySelectorAll(".agent-card")].slice(0, visible + 1)) ro.observe(item);
     return () => ro.disconnect();
   }, [children.length, visible]);
   return (

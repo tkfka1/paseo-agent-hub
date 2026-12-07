@@ -869,3 +869,13 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
   .msg.assistant > .msg-copy .copy-label { display: none; }
   .msg.assistant > .msg-copy.ok .copy-label { display: inline; }
 }
+/* workspace bundles inside group boxes */
+.card-list { gap: 8px; }
+.ws-bundle { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 11px; background: color-mix(in srgb, var(--text) 3.5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent); }
+.ws-bundle-head { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 4px 0; font-size: 12px; color: var(--muted); }
+.ws-bundle-head svg { flex: none; }
+.ws-bundle-head .ws-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--text); }
+.ws-bundle-head .ws-title-input { font-size: 12.5px; padding: 2px 6px; min-width: 0; flex: 1; }
+.ws-rename { opacity: 0; font-size: 12px; padding: 0 4px; min-height: 0; height: 20px; }
+.ws-bundle-head:hover .ws-rename, .ws-card-title:hover .ws-rename, .ws-rename:focus-visible { opacity: 0.8; }
+@media (pointer: coarse) { .ws-rename { opacity: 0.6; } }
