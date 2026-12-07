@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { selection, getSelection } from "../selection";
 import { useLive } from "../live";
-import { agentHref, closePaneHref, openAgent, opensInTab, type AgentRef } from "../router";
-import { bucketOf, BUCKET_LABEL, BUCKETS, lastActivity } from "../types";
+import { agentHref, closePaneHref, href, openAgent, opensInTab, type AgentRef } from "../router";
+import { bucketOf, BUCKET_LABEL, BUCKETS, lastActivity, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
+import { excerpt, matchesQuery, useRecords } from "../records";
 import { Modal } from "./Modal";
 
 const typing = (t: EventTarget | null) =>
@@ -68,6 +69,18 @@ export function Shortcuts({ open }: { open: AgentRef[] }) {
   );
 }
 
+type RecordRow = { kind: "메모" | "아이디어" | "위키"; title: string; snippet: string; href: string };
+type Row = { agent: Agent; snippet: string | null } | { record: RecordRow };
+
+/** The line around the first word of `q`, for a search result. */
+function snippetOf(q: string, text: string): string {
+  const word = q.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  const at = word ? text.toLowerCase().indexOf(word) : -1;
+  if (at < 0) return excerpt(text, 70);
+  const start = Math.max(0, at - 24);
+  return `${start ? "…" : ""}${text.slice(start, at + 50).replace(/\s+/g, " ").trim()}…`;
+}
+
 function Palette({ onClose }: { onClose: () => void }) {
   const { agents, hosts, boards } = useLive();
   const [q, setQ] = useState("");
@@ -101,16 +114,36 @@ function Palette({ onClose }: { onClose: () => void }) {
   const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
   const titleHits = new Set(results.map((a) => `${a.hostId}:${a.id}`));
   const textHits = hits.filter((h) => !titleHits.has(`${h.hostId}:${h.agentId}`) && byKey.has(`${h.hostId}:${h.agentId}`));
-  const rows = [
+  const notes = useRecords("notes").items;
+  const ideas = useRecords("ideas").items;
+  const wiki = useRecords("wiki").items;
+  // 메모장 · 아이디어 · 위키 matches, after the agents (only while typing).
+  const recordRows = useMemo<RecordRow[]>(() => {
+    const needle = q.trim();
+    if (!needle) return [];
+    const out: RecordRow[] = [];
+    for (const d of wiki ?? []) if (matchesQuery(needle, d.title, d.tag, d.content)) out.push({ kind: "위키", title: d.title, snippet: snippetOf(needle, d.content), href: href({ page: "wiki", slug: d.slug }) });
+    for (const n of notes ?? []) if (matchesQuery(needle, n.title, n.body)) out.push({ kind: "메모", title: n.title, snippet: snippetOf(needle, n.body), href: href({ page: "notes", id: n.id }) });
+    for (const i of ideas ?? []) if (matchesQuery(needle, i.title, i.body, i.category)) out.push({ kind: "아이디어", title: i.title, snippet: snippetOf(needle, i.body), href: href({ page: "ideas", id: i.id }) });
+    return out.slice(0, 15);
+  }, [q, notes, ideas, wiki]);
+  const rows: Row[] = [
     ...results.map((a) => ({ agent: a, snippet: null as string | null })),
     ...textHits.map((h) => ({ agent: byKey.get(`${h.hostId}:${h.agentId}`)!, snippet: h.snippet })),
+    ...recordRows.map((record) => ({ record })),
   ];
   useEffect(() => {
     list.current?.querySelector(".active")?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
   const go = (i: number, add: boolean) => {
-    const a = rows[i]?.agent;
+    const row = rows[i];
+    if (row && "record" in row) {
+      location.hash = row.record.href;
+      onClose();
+      return;
+    }
+    const a = row?.agent;
     if (!a) return;
     if (opensInTab()) openAgent({ hostId: a.hostId, agentId: a.id });
     else location.hash = agentHref({ hostId: a.hostId, agentId: a.id }, undefined, add ? "add" : "replace");
@@ -118,12 +151,12 @@ function Palette({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal onClose={onClose} label="에이전트 찾기">
+    <Modal onClose={onClose} label="찾기">
       <div className="palette">
         <input
           autoFocus
           value={q}
-          placeholder="에이전트 찾기"
+          placeholder="에이전트, 메모, 위키 찾기"
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") (e.preventDefault(), setIndex((i) => Math.min(i + 1, rows.length - 1)));
@@ -134,7 +167,21 @@ function Palette({ onClose }: { onClose: () => void }) {
         />
         <div className="palette-list" ref={list}>
           {rows.length === 0 ? <div className="muted small palette-empty">{searching ? "찾는 중…" : "없음"}</div> : null}
-          {rows.map(({ agent: a, snippet }, i) => {
+          {rows.map((row, i) => {
+            if ("record" in row)
+              return (
+                <button key={row.record.href} type="button" className={i === index ? "active" : ""} onMouseMove={() => setIndex(i)} onClick={(e) => go(i, e.shiftKey)}>
+                  <span className="palette-kind" aria-hidden="true">
+                    {row.record.kind === "위키" ? "📖" : row.record.kind === "메모" ? "📝" : "💡"}
+                  </span>
+                  <span className="palette-title">
+                    {row.record.title}
+                    {row.record.snippet ? <span className="palette-snippet">{row.record.snippet}</span> : null}
+                  </span>
+                  <span className="muted small palette-host">{row.record.kind}</span>
+                </button>
+              );
+            const { agent: a, snippet } = row;
             const b = bucketOf(a);
             return (
               <button

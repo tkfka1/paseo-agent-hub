@@ -38,7 +38,7 @@ The UI is in Korean.
 **Hub**
 - **Hosts**: add Paseo daemons like the Paseo app does (host and port with a password, or a pairing link). Per host: Paseo version, providers and their versions, update checks and updates, Paseo update, restart.
 - **Usage**: per host, two lists. What Paseo reports (plan limits of the accounts signed in there), and what the hub reads itself with the tools' own CLIs for providers Paseo does not cover: Kiro monthly credits, OpenCode tokens and every account in a codex-multi-auth pool (read-only, no model calls; collected in the background every 30 minutes through a short-lived terminal on the host, the page only reads what was collected).
-- **Search** (`Ctrl K` / `⌘K`) by title, path, memo, or recent conversation.
+- **Search** (`Ctrl K` / `⌘K`) agents by title, path, memo, ID or recent conversation, and 메모장, 아이디어 and 위키 by their text.
 - **Push notifications** for permission requests, finished work, and errors (pick which in settings).
 - **Settings**: theme, text size, cards per box, previews, send behaviour, where agents and links open, notification kinds, new-agent defaults, auto-approve rules, backup.
 - **Backup**: download or restore; optional daily encrypted backups to a folder or an S3-compatible bucket.
