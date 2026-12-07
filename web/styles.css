@@ -1108,3 +1108,14 @@ body.box-resizing .board.resizable { transition: none; }
 }
 .agent-card-note { padding-block: 0; border-block: 5px solid transparent; }
 .note-bar { padding-block: 0; border-block: 7px solid transparent; }
+
+/* every card the same height: one-line title, fixed body slot, footer row always reserved */
+.agent-card a.agent-card-title span { -webkit-line-clamp: 1; }
+.agent-card-body { height: 45px; flex: none; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 3px; }
+.agent-card-body .agent-card-note { border-block-width: 4px; flex: none; }
+.agent-card-body .agent-card-preview { -webkit-line-clamp: 2; flex: none; }
+.agent-card-body.both .agent-card-note { -webkit-line-clamp: 1; border-block-width: 3px; }
+.agent-card-body.both .agent-card-preview { -webkit-line-clamp: 1; }
+.agent-card-body .card-permission { flex-wrap: nowrap; }
+.agent-card-foot { min-height: 22px; }
+.agent-card-foot.hover-only { position: static; }

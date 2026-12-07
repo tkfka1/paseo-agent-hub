@@ -181,6 +181,8 @@ export function AgentCard({
   const key = `${agent.hostId}:${agent.id}`;
   const picked = sel.keys.has(key);
   const go = () => openAgent(ref);
+  const note = boards.notes?.[key] ?? "";
+  const preview = showPreview ? agent.preview : null;
   return (
     <div
       data-agent={key}
@@ -224,19 +226,27 @@ export function AgentCard({
         {agent.model ?? agent.provider}
         {context ? ` · ${context}` : ""}
       </div>
-      {boards.notes?.[`${agent.hostId}:${agent.id}`] ? (
-        <p className="agent-card-note" title={boards.notes[`${agent.hostId}:${agent.id}`]}>
-          {boards.notes[`${agent.hostId}:${agent.id}`]}
-        </p>
-      ) : null}
-      {agent.pendingPermissions[0] ? <CardPermission agent={agent} /> : null}
-      {agent.preview && showPreview ? (
-        <p className={`agent-card-preview ${agent.preview.role}`}>
-          {agent.preview.role === "user" ? <span className="who">나</span> : null}
-          {agent.preview.text}
-        </p>
-      ) : null}
-      <div className={`agent-card-foot ${(showHost && host) || workspaceTag || subAttention || own || inheritedGroup ? "" : "hover-only"}`}>
+      {/* Fixed-height slot so every card is the same size: a waiting permission, else the memo and/or the last message. */}
+      <div className={`agent-card-body ${note && preview ? "both" : ""}`}>
+        {agent.pendingPermissions[0] ? (
+          <CardPermission agent={agent} />
+        ) : (
+          <>
+            {note ? (
+              <p className="agent-card-note" title={note}>
+                {note}
+              </p>
+            ) : null}
+            {preview ? (
+              <p className={`agent-card-preview ${preview.role}`}>
+                {preview.role === "user" ? <span className="who">나</span> : null}
+                {preview.text}
+              </p>
+            ) : null}
+          </>
+        )}
+      </div>
+      <div className={`agent-card-foot ${(showHost && host) || workspaceTag || subAttention || own || inheritedGroup || agent.queued?.length ? "" : "hover-only"}`}>
         {showHost && host ? <span className="tag">{host.label}</span> : null}
         {agent.queued?.length ? (
           <span className="tag queued-tag" title="작업이 끝나면 전달될 메시지">
