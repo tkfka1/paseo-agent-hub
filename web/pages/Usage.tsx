@@ -84,7 +84,7 @@ function ProviderBlock({ p, now, local }: { p: UsageProvider; now: number; local
   );
 }
 
-type LocalHost = UsageHost & { at: string | null };
+type LocalHost = UsageHost & { at: string | null; pending?: boolean };
 
 /** Kiro and OpenCode numbers, read on each host by the hub. Slow (runs the CLIs), so loaded separately. */
 function useLocalUsage(): { hosts: LocalHost[] | null; refresh: () => Promise<unknown> } {
@@ -111,7 +111,10 @@ function HostPanels({ hosts, now, showEmpty, local }: { hosts: UsageHost[]; now:
               {local && at ? <span className="muted small"> · {ago(Date.parse(at), now)}</span> : null}
             </h3>
             {h.error ? <p className={list.length ? "muted small" : "error small"}>{h.error}</p> : null}
-            {!h.error && !list.length ? <p className="muted small">{local ? "Kiro·OpenCode가 설치돼 있지 않습니다." : "한도를 알려 주는 제공자가 없습니다."}</p> : null}
+            {(h as LocalHost).pending ? <p className="muted small">아직 조회 전입니다. 곧 채워집니다.</p> : null}
+            {!h.error && !list.length && !(h as LocalHost).pending ? (
+              <p className="muted small">{local ? "Kiro·OpenCode가 설치돼 있지 않습니다." : "한도를 알려 주는 제공자가 없습니다."}</p>
+            ) : null}
             {list.map((p) => (
               <ProviderBlock key={p.providerId + p.displayName} p={p} now={now} local={local} />
             ))}
@@ -164,10 +167,10 @@ export function Usage() {
       <p className="muted small usage-note">각 호스트의 Paseo가 그 호스트에 로그인된 계정으로 제공자에게 물어 온 한도입니다. 2분마다 새로 가져옵니다.</p>
 
       <h2 className="usage-section">내부 사용량</h2>
-      {!local.hosts ? <p className="muted">각 호스트에서 조회하는 중… (처음엔 10초쯤 걸립니다)</p> : null}
+      {!local.hosts ? <p className="muted">불러오는 중…</p> : null}
       {local.hosts ? <HostPanels hosts={local.hosts} now={now} showEmpty local /> : null}
       <p className="muted small usage-note">
-        Paseo가 지원하지 않는 Kiro(월간 크레딧)와 OpenCode(토큰, 한도 없음)를 허브가 각 호스트에서 해당 CLI로 직접 읽어 옵니다. 모델은 호출하지 않으며, 호스트마다 30분에 한 번 조회합니다.
+        Paseo가 지원하지 않는 Kiro(월간 크레딧)와 OpenCode(토큰, 한도 없음)를 허브가 각 호스트에서 해당 CLI로 직접 읽어 옵니다. 허브가 30분마다 알아서 조회해 두고, 이 화면은 저장된 값만 보여 줍니다. 모델은 호출하지 않습니다.
       </p>
     </div>
   );

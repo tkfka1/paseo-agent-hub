@@ -67,3 +67,23 @@ test("older CLIs: Kiro shows only the plan, OpenCode prints a table", () => {
   assert.equal(kiro.status, "not_supported");
   assert.deepEqual(oc.details.map((d) => d.value), ["0 토큰 · 요청 0", "1.2M 토큰 · 요청 42"]);
 });
+
+test("background collection: due hosts are asked on a tick, requests only read the cache", async () => {
+  const { LocalUsage } = await import("../server/localusage.ts");
+  let probes = 0;
+  const conn = {
+    workspaces: new Map([["w", {}]]),
+    isWindows: false,
+    runProbe: async () => (probes++, "__KIRO__\nEstimated Usage | resets on 2027-01-01 | KIRO POWER\nCredits (10 of 100 covered in plan), 10%\n__KIRO_END__\n__HUB_DONE__"),
+  } as any;
+  const u = new LocalUsage(() => [{ id: "h", status: "online" }], () => conn);
+  assert.equal((await u.get("h", "H", false)).pending, true);
+  assert.equal(probes, 0);
+  u.tick();
+  await new Promise((r) => setTimeout(r, 10));
+  const got = await u.get("h", "H", false);
+  assert.equal(got.providers[0].windows[0].usedPct, 10);
+  u.tick(); // not due again
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(probes, 1);
+});

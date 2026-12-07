@@ -32,7 +32,9 @@ app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }
 const manager = new HostManager(new HostStore(storage));
 const boards = new BoardStore(storage);
 const thumbs = new ThumbStore(storage);
-const localUsage = new LocalUsage();
+
+const localUsage = new LocalUsage(() => manager.hosts(), (id) => manager.connection(id));
+localUsage.start();
 const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg));
 const notifier = new Notifier(
   storage,
@@ -537,7 +539,7 @@ app.get("/api/usage", async (request) => {
 app.get("/api/usage/local", async (request) => {
   const force = (request.query as Any)?.refresh === "1";
   const hosts = manager.hosts().filter((h) => h.status === "online");
-  return { hosts: await Promise.all(hosts.map((h) => localUsage.get(h.id, h.label, manager.connection(h.id), force))) };
+  return { hosts: await Promise.all(hosts.map((h) => localUsage.get(h.id, h.label, force))) };
 });
 
 app.get("/api/hosts/:hostId/providers/:provider/toggles", async (request) => {

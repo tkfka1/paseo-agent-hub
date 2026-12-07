@@ -166,11 +166,45 @@ export function parseProbe(text: string, now = Date.now()): LocalProvider[] {
 }
 
 const EVERY = 30 * 60_000;
+const RETRY = 5 * 60_000;
 const MIN_REFRESH = 2 * 60_000;
 
+/**
+ * Collects in the background, like myai: every host is asked on a fixed cadence (30 minutes, 5 after a
+ * failure) and as soon as it connects. Requests only read the cache; a manual refresh may ask again.
+ */
 export class LocalUsage {
   private readonly cache = new Map<string, { at: number; providers: LocalProvider[]; error?: string }>();
   private readonly running = new Map<string, Promise<void>>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(
+    private readonly hosts: () => Array<{ id: string; status: string }>,
+    private readonly connection: (hostId: string) => HostConnection,
+  ) {}
+
+  start(): void {
+    this.timer ??= setInterval(() => this.tick(), 60_000);
+    this.timer.unref?.();
+    setTimeout(() => this.tick(), 20_000).unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** Asks every online host whose numbers are due. */
+  tick(): void {
+    for (const h of this.hosts()) {
+      if (h.status !== "online") continue;
+      const conn = this.connection(h.id);
+      if (!conn.workspaces.size) continue; // not loaded yet; the probe needs a workspace
+      const hit = this.cache.get(h.id);
+      const age = hit ? Date.now() - hit.at : Infinity;
+      if (age > (hit?.error ? RETRY : EVERY)) void this.refresh(h.id, conn);
+    }
+  }
 
   private refresh(hostId: string, conn: HostConnection): Promise<void> {
     const running = this.running.get(hostId);
@@ -188,16 +222,12 @@ export class LocalUsage {
     return job;
   }
 
-  /** Cached result; asks the host when there is none yet, when it is old, or on a manual refresh (at most every 2 minutes). */
-  async get(hostId: string, label: string, conn: HostConnection, force: boolean): Promise<LocalHost> {
+  /** What was last collected. `force` (the refresh button) asks again if the last answer is over 2 minutes old. */
+  async get(hostId: string, label: string, force: boolean): Promise<LocalHost & { pending?: boolean }> {
     const hit = this.cache.get(hostId);
-    const age = hit ? Date.now() - hit.at : Infinity;
-    if (!hit) await this.refresh(hostId, conn);
-    else if (age > EVERY || (force && age > MIN_REFRESH)) {
-      if (force) await this.refresh(hostId, conn);
-      else void this.refresh(hostId, conn);
-    }
+    if (force && (!hit || Date.now() - hit.at > MIN_REFRESH)) await this.refresh(hostId, this.connection(hostId)).catch(() => {});
     const now = this.cache.get(hostId);
-    return { hostId, label, at: now ? new Date(now.at).toISOString() : null, providers: now?.providers ?? [], ...(now?.error ? { error: now.error } : {}) };
+    if (!now) return { hostId, label, at: null, providers: [], pending: true };
+    return { hostId, label, at: new Date(now.at).toISOString(), providers: now.providers, ...(now.error ? { error: now.error } : {}) };
   }
 }
