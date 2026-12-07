@@ -3,143 +3,12 @@ import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { authFailureOf, connectionFailureMessage, probeConnection, withPassword, type AuthFailure } from "./probe.js";
 import { describeConnection, type HostStore, type SavedHost } from "./store.js";
-
-export type HostStatus = "connecting" | "online" | "offline" | "error" | "disabled";
-
-export interface HostView {
-  id: string;
-  label: string;
-  target: string;
-  enabled: boolean;
-  status: HostStatus;
-  error: string | null;
-  /** Set when the daemon rejected our password; we stop retrying until it changes. */
-  authFailure: AuthFailure | null;
-  serverId: string | null;
-  hostname: string | null;
-  version: string | null;
-  agentCount: number;
-}
-
-/** The parts of a Paseo agent snapshot the browser needs. */
-export interface AgentView {
-  hostId: string;
-  id: string;
-  title: string | null;
-  provider: string;
-  model: string | null;
-  status: string;
-  cwd: string;
-  workspaceId: string | null;
-  createdAt: string;
-  updatedAt: string;
-  lastUserMessageAt: string | null;
-  requiresAttention: boolean;
-  attentionReason: string | null;
-  attentionTimestamp: string | null;
-  pendingPermissions: unknown[];
-  currentModeId: string | null;
-  availableModes: unknown[];
-  thinkingOptionId: string | null;
-  parentAgentId: string | null;
-  archivedAt: string | null;
-  activeTurn: unknown;
-  /** Background work the agent left running after its turn (Paseo's backgroundWork: shells, sub-agents). */
-  backgroundRunning: number;
-  /** When the running turn started (Paseo's activeTurn), null when not running. */
-  turnStartedAt: string | null;
-  /** The last finished turn, recorded by the hub when the agent stopped running. */
-  lastTurn: { startedAt: string; endedAt: string } | null;
-  lastError: string | null;
-  toggles: Array<{ key: string; label: string; description: string | null; on: boolean }>;
-  /** Messages sent while the agent was busy that Paseo is holding until the turn ends (hub-tracked). */
-  queued: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean }>;
-  /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
-  preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
-}
-
-export interface WorkspaceView {
-  hostId: string;
-  id: string;
-  name: string;
-  title: string | null;
-  directory: string;
-  project: string;
-  projectId: string | null;
-  parentWorkspaceId: string | null;
-  kind: string;
-  branch: string | null;
-  status: string;
-}
+import { plain, toAgentView, toWorkspaceView, type AgentView, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
+import { HeldStore, TurnStore } from "./stores.js";
 
 type Any = Record<string, any>;
 
-export function toAgentView(hostId: string, agent: Any): AgentView {
-  return {
-    hostId,
-    id: agent.id,
-    title: agent.title ?? null,
-    provider: agent.provider,
-    model: agent.model ?? null,
-    status: agent.status,
-    cwd: agent.cwd,
-    workspaceId: agent.workspaceId ?? null,
-    createdAt: agent.createdAt,
-    updatedAt: agent.updatedAt,
-    lastUserMessageAt: agent.lastUserMessageAt ?? null,
-    requiresAttention: !!agent.requiresAttention,
-    attentionReason: agent.attentionReason ?? null,
-    attentionTimestamp: agent.attentionTimestamp ?? null,
-    pendingPermissions: agent.pendingPermissions ?? [],
-    currentModeId: agent.currentModeId ?? null,
-    availableModes: agent.availableModes ?? [],
-    thinkingOptionId: agent.thinkingOptionId ?? null,
-    parentAgentId: agent.labels?.["paseo.parent-agent-id"] ?? null,
-    archivedAt: agent.archivedAt ?? null,
-    activeTurn: agent.activeTurn ?? null,
-    turnStartedAt: agent.status === "running" ? (agent.activeTurn?.startedAt ?? null) : null,
-    backgroundRunning: Number(agent.backgroundWork?.runningCount ?? agent.backgroundWork?.count ?? 0) || 0,
-    lastTurn: null,
-    lastError: agent.lastError ?? null,
-    // Provider switches the agent offers (for example ACP "auto_accept") and their current values.
-    toggles: ((agent.controls ?? []) as Any[])
-      .filter((c) => c?.type === "toggle" && typeof c.key === "string")
-      .map((c) => ({ key: c.key, label: c.label ?? c.key, description: c.description ?? null, on: agent.options?.[c.key] === true })),
-    preview: null,
-    queued: [],
-  };
-}
-
-function toWorkspaceView(hostId: string, ws: Any): WorkspaceView {
-  return {
-    hostId,
-    id: ws.id,
-    name: ws.name,
-    title: ws.title ?? null,
-    directory: ws.workspaceDirectory ?? ws.projectRootPath ?? "",
-    project: ws.projectCustomName ?? ws.projectDisplayName ?? "",
-    projectId: ws.projectId ?? null,
-    parentWorkspaceId: ws.parentWorkspaceId ?? null,
-    kind: ws.workspaceKind ?? "directory",
-    branch: ws.worktreeSlug ?? ws.gitBranch ?? null,
-    status: ws.status ?? "",
-  };
-}
-
 const ALL_STATUSES = ["initializing", "idle", "running", "error", "closed"];
-
-/** Markdown to one line of plain text, for previews and search snippets. */
-function plain(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/^\s*(#{1,6}|[-*+]|\d+\.|>)\s+/gm, "")
-    .replace(/(\*\*|__|\*|_|~~)(?=\S)([^*_~]+?)\1/g, "$2")
-    .replace(/\*\*|__/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 export class HostConnection {
   status: HostStatus = "connecting";
@@ -429,7 +298,6 @@ export class HostConnection {
     }
     for (const q of taken) await this.send(agentId, q.id === id ? text : q.text, { activeTurnBehavior: "queue" });
   }
-
 
   /** Re-reads the end of the timeline when an agent changed, a few at a time and debounced. */
   private queuePreview(view: AgentView): void {
@@ -867,69 +735,6 @@ export class HostConnection {
 interface TimelineWatch {
   listeners: Set<(event: unknown) => void>;
   release: () => unknown;
-}
-
-/** Messages the hub holds back to hand over one turn at a time; persisted by the caller. */
-/** How long each agent's last turn took, kept across restarts (storage key `turns`). */
-export class TurnStore {
-  private items: Record<string, { startedAt: string; endedAt: string }> = {};
-  constructor(private readonly save: (items: TurnStore["items"]) => void) {}
-  load(items: TurnStore["items"] | undefined): void {
-    this.items = items ?? {};
-  }
-  get(hostId: string, agentId: string): { startedAt: string; endedAt: string } | null {
-    return this.items[`${hostId}:${agentId}`] ?? null;
-  }
-  set(hostId: string, agentId: string, turn: { startedAt: string; endedAt: string }): void {
-    if (!(Date.parse(turn.endedAt) >= Date.parse(turn.startedAt))) return;
-    this.items[`${hostId}:${agentId}`] = turn;
-    // Keep the newest 1000.
-    const keys = Object.keys(this.items);
-    if (keys.length > 1000)
-      for (const k of keys.sort((a, b) => this.items[a].endedAt.localeCompare(this.items[b].endedAt)).slice(0, keys.length - 1000)) delete this.items[k];
-    this.save(this.items);
-  }
-  forgetHost(hostId: string): void {
-    for (const k of Object.keys(this.items)) if (k.startsWith(`${hostId}:`)) delete this.items[k];
-    this.save(this.items);
-  }
-}
-
-export class HeldStore {
-  private items: Record<string, Array<{ id: string; text: string; at: string }>> = {};
-  constructor(private readonly save: (items: HeldStore["items"]) => void) {}
-  load(items: HeldStore["items"] | undefined): void {
-    this.items = items ?? {};
-  }
-  private key = (hostId: string, agentId: string) => `${hostId}:${agentId}`;
-  list(hostId: string, agentId: string) {
-    return this.items[this.key(hostId, agentId)] ?? [];
-  }
-  add(hostId: string, agentId: string, text: string): void {
-    const k = this.key(hostId, agentId);
-    (this.items[k] ??= []).push({ id: `h_${Math.random().toString(36).slice(2, 10)}`, text, at: new Date().toISOString() });
-    this.save(this.items);
-  }
-  remove(hostId: string, agentId: string, id: string): boolean {
-    const k = this.key(hostId, agentId);
-    const before = this.items[k]?.length ?? 0;
-    this.items[k] = (this.items[k] ?? []).filter((q) => q.id !== id);
-    if (!this.items[k].length) delete this.items[k];
-    const changed = (this.items[k]?.length ?? 0) !== before;
-    if (changed) this.save(this.items);
-    return changed;
-  }
-  edit(hostId: string, agentId: string, id: string, text: string): boolean {
-    const item = this.items[this.key(hostId, agentId)]?.find((q) => q.id === id);
-    if (!item) return false;
-    item.text = text;
-    this.save(this.items);
-    return true;
-  }
-  forgetHost(hostId: string): void {
-    for (const k of Object.keys(this.items)) if (k.startsWith(`${hostId}:`)) delete this.items[k];
-    this.save(this.items);
-  }
 }
 
 export class HostManager extends EventEmitter {

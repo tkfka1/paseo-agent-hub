@@ -3,7 +3,7 @@ import { agentKey } from "./types";
 
 export type Placement = { groupId: string; via: "agent" | "workspace" | "parent" } | null;
 
-export const agentMapKey = (hostId: string, agentId: string) => `${hostId}:a:${agentId}`;
+const agentMapKey = (hostId: string, agentId: string) => `${hostId}:a:${agentId}`;
 export const workspaceMapKey = (hostId: string, workspaceId: string) => `${hostId}:w:${workspaceId}`;
 
 /** Where an agent shows up on "그룹": its own mapping, then its workspace's, then its parent's. */

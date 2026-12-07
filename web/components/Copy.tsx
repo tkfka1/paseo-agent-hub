@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 /** Clipboard write with a fallback for plain-HTTP or older browsers. */
-export async function copyText(text: string): Promise<boolean> {
+async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;

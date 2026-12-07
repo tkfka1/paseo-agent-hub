@@ -5,7 +5,7 @@ import { ToolPane } from "./ToolPane";
 import { agentHref, closePaneHref, dropHref, resizeHref, type AgentRef } from "../router";
 import type { LayoutNode, Zone } from "../layout";
 
-export const PANE_TYPE = "application/x-agent-hub-pane";
+const PANE_TYPE = "application/x-agent-hub-pane";
 const key = (r: AgentRef) => `${r.hostId}:${r.agentId}${r.tool ? `:${r.tool}` : ""}`;
 
 /** Which part of a pane the pointer is over: an edge (split that way) or the middle (replace). */

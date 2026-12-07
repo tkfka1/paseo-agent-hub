@@ -7,8 +7,8 @@
  *
  * Kept in the URL next to `open`, so a layout survives reloads and can be shared.
  */
-export type Pane = { t: "p"; i: number };
-export type Split = { t: "s"; d: "r" | "c"; c: LayoutNode[]; w?: number[] };
+type Pane = { t: "p"; i: number };
+type Split = { t: "s"; d: "r" | "c"; c: LayoutNode[]; w?: number[] };
 export type LayoutNode = Pane | Split;
 export type Zone = "left" | "right" | "top" | "bottom" | "center";
 
@@ -155,4 +155,3 @@ export function resize(node: LayoutNode, path: number[], w: number[]): LayoutNod
   return { ...node, c: node.c.map((c, j) => (j === k ? resize(c, rest, w) : c)) };
 }
 
-export const panesOf = leaves;

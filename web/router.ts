@@ -103,7 +103,7 @@ export function backHref(ref: AgentRef): string {
   return href({ page: "dashboard", view, open: [ref] });
 }
 
-export const MAX_PANES = 6;
+const MAX_PANES = 6;
 const same = (a: AgentRef, b: AgentRef) => a.hostId === b.hostId && a.agentId === b.agentId && (a.tool ?? null) === (b.tool ?? null);
 
 /**
@@ -163,15 +163,6 @@ export function isOpen(ref: AgentRef): boolean {
   return current.page === "dashboard" && current.open.some((r) => same(r, ref));
 }
 
-/** Moves an open pane to position `to` (0 = leftmost). */
-export function movePaneHref(ref: AgentRef, to: number): string {
-  const current = parse(location.hash);
-  if (current.page !== "dashboard") return location.hash;
-  const open = current.open.filter((r) => !same(r, ref));
-  open.splice(Math.max(0, Math.min(to, open.length)), 0, ref);
-  return href({ page: "dashboard", view: current.view, open });
-}
-
 /**
  * Drops `ref` on an open pane. On an edge the target splits that way and `ref` takes the new half;
  * in the center `ref` takes the target's place (two open panes trade places).
@@ -210,11 +201,6 @@ export function resizeHref(path: number[], sizes: number[]): string {
   const current = parse(location.hash);
   if (current.page !== "dashboard") return location.hash;
   return href({ page: "dashboard", view: current.view, open: current.open, layout: resize(current.layout, path, sizes) });
-}
-
-export function currentLayout(): { open: AgentRef[]; layout: LayoutNode } | null {
-  const current = parse(location.hash);
-  return current.page === "dashboard" ? { open: current.open, layout: current.layout } : null;
 }
 
 /** "Open agents in a new tab" (setting): read straight from storage so plain handlers can use it. */

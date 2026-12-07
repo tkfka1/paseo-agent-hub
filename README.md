@@ -121,6 +121,13 @@ npm run typecheck
 npm test
 ```
 
+Layout:
+
+- `server/index.ts` sets up storage, auth and services; `server/routes/*.ts` hold the HTTP and WebSocket routes by area.
+- `server/hosts.ts` is one connection per Paseo daemon (`HostConnection`) and the `HostManager`; `server/views.ts` turns Paseo payloads into what browsers get; `server/stores.ts` keeps held messages and turn times.
+- `web/pages/` are the screens; `web/pages/agent/` and `web/pages/dashboard/` are the parts of the agent pane and the list.
+- `web/a11y.ts` has the menu and focus-trap hooks; `web/components/` the shared pieces.
+
 ## License
 
 MIT

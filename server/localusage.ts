@@ -6,7 +6,7 @@
  */
 import type { HostConnection } from "./hosts.js";
 
-export interface LocalWindow { id: string; label: string; usedPct: number | null; resetsAt: string | null }
+interface LocalWindow { id: string; label: string; usedPct: number | null; resetsAt: string | null }
 export interface LocalProvider {
   providerId: string;
   displayName: string;
@@ -81,7 +81,7 @@ const between = (text: string, a: string, b: string | RegExp): string | null => 
 const maskEmail = (e: string) => e.replace(/^(.{2}).*(@.*)$/, "$1…$2");
 
 /** `Estimated Usage | resets on 2027-01-01 | KIRO POWER` / `Credits (3243.50 of 10000 covered in plan), 32.4%` */
-export function parseKiro(block: string): LocalProvider {
+function parseKiro(block: string): LocalProvider {
   const head = block.match(/resets on (\d{4}-\d{2}-\d{2})\s*\|\s*([^\n|]+)/i);
   const planOnly = block.match(/Plan:\s*([^|\n]+?)\s*\|/i);
   const credits = block.match(/Credits \(([\d.,]+) of ([\d.,]+)[^)]*\),\s*([\d.]+)%/i);
@@ -121,7 +121,7 @@ function human(v: string | undefined): number {
 const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n));
 
 /** Head of `opencode stats --json` per period: prompts and tokens (cache reads left out, as in myai). */
-export function parseOpenCode(text: string, now = Date.now()): LocalProvider | null {
+function parseOpenCode(text: string, now = Date.now()): LocalProvider | null {
   const details: LocalProvider["details"] = [];
   for (const p of periods(now)) {
     const raw = between(text, `__OC_${p.id}__`, /__OC_|__HUB_DONE__/);

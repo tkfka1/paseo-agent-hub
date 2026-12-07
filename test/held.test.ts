@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HeldStore } from "../server/hosts.ts";
+import { HeldStore } from "../server/stores.ts";
 
 test("held messages keep order, edit in place, and persist on every change", () => {
   const saves: unknown[] = [];
@@ -26,7 +26,7 @@ test("held messages keep order, edit in place, and persist on every change", () 
 });
 
 test("turn store keeps the last finished turn per agent and drops bad ranges", async () => {
-  const { TurnStore } = await import("../server/hosts.ts");
+  const { TurnStore } = await import("../server/stores.ts");
   let saved = 0;
   const t = new TurnStore(() => saved++);
   t.set("h", "a", { startedAt: "2026-12-07T10:00:00Z", endedAt: "2026-12-07T10:03:12Z" });

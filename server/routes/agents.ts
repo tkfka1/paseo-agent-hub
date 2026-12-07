@@ -1,0 +1,172 @@
+import type { FastifyInstance } from "fastify";
+import type { Any, Ctx } from "./ctx.js";
+import { z } from "zod";
+import { toAgentView } from "../views.js";
+import { randomUUID } from "node:crypto";
+
+/** Routes: directory; agents. */
+export async function agentsRoutes(app: FastifyInstance, { manager, thumbs }: Ctx): Promise<void> {
+  app.get("/api/state", async () => ({ hosts: manager.hosts(), agents: manager.agents(), workspaces: manager.workspaces() }));
+
+  app.get("/api/hosts/:hostId/archived", async (request) => {
+    const { hostId } = request.params as Any;
+    const result = await manager.api(hostId).agents.list({
+      filter: { includeArchived: true },
+      sort: [{ key: "updated_at", direction: "desc" }],
+      page: { limit: 200 },
+    } as any);
+    return result.entries.map((entry: Any) => toAgentView(hostId, entry.agent)).filter((agent) => agent.archivedAt);
+  });
+
+  app.post("/api/hosts/:hostId/agents/:agentId/mode", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    const { modeId } = z.object({ modeId: z.string().min(1).max(100) }).parse(request.body);
+    await manager.controlAgent(hostId, agentId, { mode: modeId });
+    return { ok: true };
+  });
+  app.post("/api/hosts/:hostId/agents/:agentId/seen", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    await manager.controlAgent(hostId, agentId, { seen: true });
+    return { ok: true };
+  });
+  app.post("/api/seen", async (request) => {
+    const { agents } = z.object({ agents: z.array(z.object({ hostId: z.string().min(1), agentId: z.string().min(1) })).max(500) }).parse(request.body);
+    const byHost = new Map<string, string[]>();
+    for (const a of agents) byHost.set(a.hostId, [...(byHost.get(a.hostId) ?? []), a.agentId]);
+    await Promise.all([...byHost].map(([hostId, ids]) => manager.controlAgent(hostId, ids, { seen: true })));
+    return { ok: true };
+  });
+  app.post("/api/hosts/:hostId/agents/:agentId/options", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    const patch = z.record(z.string().regex(/^[a-z0-9_.-]{1,60}$/i), z.union([z.boolean(), z.string().max(200), z.null()])).parse(request.body);
+    await manager.api(hostId).agents.ref(agentId).setOptions(patch);
+    return { ok: true };
+  });
+  app.delete("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
+    const { hostId, agentId, id } = request.params as Any;
+    return { withdrawn: await manager.connection(hostId).withdrawQueued(agentId, id) };
+  });
+  // Model and thinking level. Paseo applies them to a running agent too; the current turn keeps going and the next one uses them.
+  app.post("/api/hosts/:hostId/agents/:agentId/model", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    const body = z.object({ modelId: z.string().min(1).max(200).optional(), thinkingOptionId: z.string().max(100).nullable().optional() }).parse(request.body);
+    await manager.controlAgent(hostId, agentId, {
+      ...(body.modelId ? { model: body.modelId } : {}),
+      ...(body.thinkingOptionId !== undefined ? { thinking: body.thinkingOptionId } : {}),
+    });
+    return { ok: true };
+  });
+  app.post("/api/hosts/:hostId/agents/:agentId/queued/:id/promote", async (request) => {
+    const { hostId, agentId, id } = request.params as Any;
+    const { behavior } = z.object({ behavior: z.enum(["steer", "interrupt"]) }).parse(request.body);
+    return { promoted: await manager.connection(hostId).promoteQueued(agentId, id, behavior) };
+  });
+  app.put("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
+    const { hostId, agentId, id } = request.params as Any;
+    const { text } = z.object({ text: z.string().trim().min(1).max(200_000) }).parse(request.body);
+    await manager.connection(hostId).editQueued(agentId, id, text);
+    return { ok: true };
+  });
+  app.post("/api/hosts/:hostId/agents/:agentId/unarchive", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    await manager.connection(hostId).unarchive(agentId);
+    return { ok: true };
+  });
+  app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    await manager.controlAgent(hostId, agentId, { stop: true });
+    return { ok: true };
+  });
+  app.post("/api/hosts/:hostId/agents/:agentId/rename", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    const body = z.object({ name: z.string().trim().min(1, "이름을 입력해 주세요.").max(200) }).parse(request.body);
+    await manager.renameAgent(hostId, agentId, body.name);
+    return { ok: true };
+  });
+  app.get("/api/hosts/:hostId/agents/:agentId/timeline", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    const query = request.query as Any;
+    const options: Any = { direction: "before", limit: Math.min(Number(query.limit ?? 200), 500), projection: "projected" };
+    if (query.cursor) options.cursor = JSON.parse(String(query.cursor));
+    const page: Any = await manager.api(hostId).agents.ref(agentId).timeline.refetch(options);
+    return {
+      entries: page.entries,
+      startCursor: page.startCursor ?? null,
+      endCursor: page.endCursor ?? null,
+      hasOlder: page.hasOlder ?? false,
+      hasNewer: page.hasNewer ?? false,
+      agent: page.agent ? toAgentView(hostId, page.agent) : null,
+    };
+  });
+
+  const imageSchema = z.object({
+    mimeType: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+    data: z.string().max(14_000_000).regex(/^[A-Za-z0-9+/=]+$/),
+  });
+  app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 1024 }, async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    const { text, images, thumbs: previews, behavior, oneByOne } = z
+      .object({
+        text: z.string().max(200_000),
+        // With "queue": hold it in the hub and hand it over after the agent finishes the turn before.
+        oneByOne: z.boolean().optional(),
+        // What happens when the agent is busy: wait for the turn, join it, or stop it and start over.
+        behavior: z.enum(["queue", "steer", "interrupt"]).optional(),
+        images: z.array(imageSchema).max(6).optional(),
+        thumbs: z.array(z.string().max(120_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(6).optional(),
+      })
+      .refine((b) => b.text.trim() || b.images?.length, "empty message")
+      .parse(request.body);
+    const view = manager.agents().find((a) => a.hostId === hostId && a.id === agentId);
+    const busy = view && (view.status === "running" || view.status === "initializing" || (view.queued?.length ?? 0) > 0);
+    if (behavior === "queue" && oneByOne && busy && !images?.length) {
+      manager.connection(hostId).hold(agentId, text);
+      return { ok: true, messageId: null, queued: true };
+    }
+    const messageId = images?.length ? randomUUID() : undefined;
+    const options: Any = {};
+    if (images?.length) Object.assign(options, { images, messageId });
+    if (behavior) options.activeTurnBehavior = behavior;
+    const result = await manager.connection(hostId).send(agentId, text, options);
+    if (messageId && previews?.length) await thumbs.put(messageId, previews);
+    return { ok: true, messageId: messageId ?? null, queued: result.queued };
+  });
+
+  app.post("/api/thumbs", async (request) => {
+    const { ids } = z.object({ ids: z.array(z.string().max(100)).max(200) }).parse(request.body);
+    return { thumbs: await thumbs.get(ids) };
+  });
+
+  app.get("/api/hosts/:hostId/agents/:agentId/image", async (request, reply) => {
+    const { hostId, agentId } = request.params as Any;
+    const { path } = z.object({ path: z.string().min(1).max(4096) }).parse(request.query);
+    const image = await manager.connection(hostId).readImage(agentId, path);
+    reply.header("content-type", image.mime);
+    reply.header("cache-control", "private, max-age=86400");
+    reply.header("x-content-type-options", "nosniff");
+    return reply.send(Buffer.from(image.bytes));
+  });
+
+  app.post("/api/hosts/:hostId/workspaces/:workspaceId/title", async (request) => {
+    const { hostId, workspaceId } = request.params as Any;
+    const { title } = z.object({ title: z.string().trim().max(200) }).parse(request.body);
+    await manager.connection(hostId).setWorkspaceTitle(workspaceId, title || null);
+    return { ok: true };
+  });
+
+  app.get("/api/hosts/:hostId/agents/:agentId/stats", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    return manager.connection(hostId).agentStats(agentId);
+  });
+
+  app.get("/api/hosts/:hostId/info", async (request) => manager.connection((request.params as Any).hostId).daemonInfo());
+  app.post("/api/hosts/:hostId/maintain", async (request) => {
+    const { hostId } = request.params as Any;
+    const body = z
+      .object({ action: z.enum(["check", "update-provider", "update-daemon", "restart"]), provider: z.string().max(50).optional() })
+      .refine((b) => (b.action === "check" || b.action === "update-provider" ? Boolean(b.provider) : true), "provider required")
+      .parse(request.body);
+    app.log.info({ hostId, ...body }, "host maintenance");
+    return { result: await manager.connection(hostId).maintain(body.action, body.provider) };
+  });
+}

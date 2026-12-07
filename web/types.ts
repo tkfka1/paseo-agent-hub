@@ -1,4 +1,4 @@
-export type HostStatus = "connecting" | "online" | "offline" | "error" | "disabled";
+type HostStatus = "connecting" | "online" | "offline" | "error" | "disabled";
 
 export interface Host {
   id: string;
@@ -14,7 +14,7 @@ export interface Host {
   agentCount: number;
 }
 
-export interface PermissionAction {
+interface PermissionAction {
   id: string;
   label: string;
   behavior: "allow" | "deny";

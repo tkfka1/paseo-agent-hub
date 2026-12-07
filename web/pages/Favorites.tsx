@@ -6,6 +6,7 @@ import { useLive } from "../live";
 import { agentHref, href } from "../router";
 import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type ProviderInfo } from "../types";
 import { AgentPage } from "./AgentPage";
+import { PaneIcon } from "../components/PaneIcon";
 
 /**
  * Favorite agents: one line each in the middle, and on the right the chat with the controller agent
@@ -66,9 +67,7 @@ export function FavoritesPage() {
                     aria-label={`${a.title ?? "에이전트"} 즐겨찾기에서 빼기`}
                     onClick={() => void api.setFavorite(a.hostId, a.id, false)}
                   >
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-                      <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
-                    </svg>
+                    <PaneIcon name="star" size={14} filled />
                   </button>
                 </li>
               );

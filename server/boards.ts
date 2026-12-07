@@ -32,7 +32,7 @@ export type MapTarget = { kind: "agent" | "workspace"; hostId: string; id: strin
 
 export const COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "gray"];
 
-export function targetKey(target: MapTarget): string {
+function targetKey(target: MapTarget): string {
   return `${target.hostId}:${target.kind === "agent" ? "a" : "w"}:${target.id}`;
 }
 

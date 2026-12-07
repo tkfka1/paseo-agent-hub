@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useMenuKeys } from "../a11y";
+import { useMenu } from "../a11y";
 import { api } from "../api";
 import { ProviderLogo } from "./ProviderLogo";
 import { requestSummary } from "./Permission";
@@ -8,12 +8,12 @@ import { workspaceMapKey } from "../boards";
 import { selection, useSelection } from "../selection";
 import { usePrefs } from "../hooks";
 import { agentHref, isOpen, openAgent, opensInTab } from "../router";
-import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type BoardGroup, type Boards, type Host } from "../types";
+import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
 
 /** Small popover for choosing which of the user's groups something belongs to. */
-export function GroupPicker({
+function GroupPicker({
   groups,
   current,
   inherited,
@@ -34,23 +34,14 @@ export function GroupPicker({
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!ref.current?.contains(t) && !menu.current?.contains(t)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
     // The menu is fixed to the viewport, so it follows the button when the list scrolls.
     const follow = (e: Event) => {
       if (menu.current?.contains(e.target as Node)) return;
       setTick((t) => t + 1);
     };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
     window.addEventListener("resize", follow);
     document.addEventListener("scroll", follow, true);
     return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
       window.removeEventListener("resize", follow);
       document.removeEventListener("scroll", follow, true);
     };
@@ -75,7 +66,7 @@ export function GroupPicker({
     });
   }, [open, groups.length, current, tick]);
   const currentGroup = groups.find((g) => g.id === current);
-  useMenuKeys(open, menu, button, () => setOpen(false));
+  useMenu(open, () => setOpen(false), { inside: [ref, menu], menu, trigger: button });
   return (
     <div
       className={`picker ${open ? "open" : ""}`}
@@ -165,7 +156,7 @@ function CardTime({ agent, now }: { agent: Agent; now: number }) {
   );
 }
 
-export function StatusPill({ agent }: { agent: Agent }) {
+function StatusPill({ agent }: { agent: Agent }) {
   const bucket = bucketOf(agent);
   return (
     <span className={`pill ${bucket}`}>

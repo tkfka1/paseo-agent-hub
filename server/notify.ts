@@ -1,5 +1,6 @@
 import * as webpush from "web-push";
-import type { AgentView, HostManager } from "./hosts.js";
+import type { HostManager } from "./hosts.js";
+import type { AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 
 type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };

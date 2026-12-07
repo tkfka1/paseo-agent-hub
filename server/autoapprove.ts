@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { AgentView, HostManager } from "./hosts.js";
+import type { HostManager } from "./hosts.js";
+import type { AgentView } from "./views.js";
 import type { BoardStore } from "./boards.js";
 import type { Storage } from "./storage.js";
 
@@ -36,7 +37,7 @@ type Request = { id: string; kind?: string; name?: string; input?: Record<string
 const SHELL_TOOLS = new Set(["Bash", "bash", "shell", "Shell", "exec_command", "run_shell_command", "terminal"]);
 const UNSAFE_SHELL = /[;&|`$<>\n\r\\(){}]/;
 
-export function commandOf(input: Record<string, unknown> | undefined): string | null {
+function commandOf(input: Record<string, unknown> | undefined): string | null {
   const v = input?.command ?? input?.cmd;
   if (typeof v === "string") return v.trim();
   if (Array.isArray(v) && v.every((x) => typeof x === "string")) return (v as string[]).join(" ").trim();

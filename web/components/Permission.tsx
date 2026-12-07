@@ -15,7 +15,7 @@ const DESTINATION: Record<string, string> = {
   cliArg: "이 실행",
 };
 
-export function commandOf(input: Record<string, unknown> | undefined): string | null {
+function commandOf(input: Record<string, unknown> | undefined): string | null {
   const v = input?.command ?? input?.cmd;
   if (typeof v === "string") return v.trim();
   if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.join(" ").trim();

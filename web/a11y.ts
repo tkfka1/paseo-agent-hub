@@ -103,3 +103,29 @@ export function useFocusTrap(active: boolean, box: RefObject<HTMLElement | null>
     };
   }, [active]);
 }
+
+/** Closes a popover on a mouse press outside every element in `inside`. */
+export function useDismiss(open: boolean, inside: Array<RefObject<HTMLElement | null>>, close: () => void): void {
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!inside.some((r) => r.current?.contains(t))) closeRef.current();
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+}
+
+/** A menu button's popover: outside click and Esc close it, plus the keyboard behaviour of `useMenuKeys`. */
+export function useMenu(
+  open: boolean,
+  close: () => void,
+  refs: { inside: Array<RefObject<HTMLElement | null>>; menu: RefObject<HTMLElement | null>; trigger: RefObject<HTMLElement | null> },
+): void {
+  useDismiss(open, refs.inside, close);
+  useMenuKeys(open, refs.menu, refs.trigger, close);
+}
+

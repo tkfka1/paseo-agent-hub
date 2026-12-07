@@ -1,0 +1,181 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../../api";
+import {  useMenu } from "../../a11y";
+import { usePrefs } from "../../hooks";
+import type { SendBehavior } from "../../api";
+import { thumbnail } from "./timeline";
+
+export const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string }> = [
+  { id: "queue", label: "끝나면 보내기", detail: "지금 작업이 끝난 뒤 이어서 전달" },
+  { id: "steer", label: "지금 끼어들기", detail: "작업을 멈추지 않고 바로 반영" },
+  { id: "interrupt", label: "멈추고 보내기", detail: "지금 작업을 멈추고 이 메시지로 새로 시작" },
+];
+
+/** Shown above the input only while the agent works: how the next message is delivered. */
+export function SendModeLine({ value, onChange }: { value: SendBehavior; onChange: (v: SendBehavior) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const current = SEND_MODES.find((m) => m.id === value) ?? SEND_MODES[0];
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useMenu(open, () => setOpen(false), { inside: [ref], menu: list, trigger: btn });
+  return (
+    <div className="send-mode agent-menu" ref={ref}>
+      <button ref={btn} type="button" className={`send-mode-btn mode-${value}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="send-mode-dot" aria-hidden="true" />
+        작업 중 · <strong>{current.label}</strong> ▾
+      </button>
+      {open ? (
+        <div ref={list} className="agent-menu-list send-mode-list" role="menu" aria-label="작업 중에 보내면">
+          <div className="agent-menu-label">작업 중에 보내면</div>
+          {SEND_MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={m.id === value}
+              className={m.id === value ? "active" : ""}
+              onClick={() => {
+                onChange(m.id);
+                setOpen(false);
+              }}
+            >
+              <span className="check">{m.id === value ? "✓" : ""}</span>
+              <span className="send-mode-text">
+                <strong>{m.label}</strong>
+                <span className="muted small">{m.detail}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function Composer({ hostId, agentId, running, agentQueued }: { hostId: string; agentId: string; running: boolean; agentQueued?: number }) {
+  const [text, setText] = useState("");
+  const [images, setImages] = useState<Array<{ mimeType: string; data: string; url: string; thumb: string }>>([]);
+  const [prefs] = usePrefs();
+  const [behavior, setBehavior] = useState<SendBehavior>(prefs.sendWhileRunning);
+  useEffect(() => setBehavior(prefs.sendWhileRunning), [prefs.sendWhileRunning, running]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const addFiles = (files: Iterable<File>) => {
+    for (const file of files) {
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) continue;
+      if (file.size > 10 * 1024 * 1024) {
+        setError("이미지는 10MB까지");
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = String(reader.result);
+        void thumbnail(url).then((thumb) =>
+          setImages((list) => (list.length >= 6 ? list : [...list, { mimeType: file.type, data: url.slice(url.indexOf(",") + 1), url, thumb }])),
+        );
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+  const draftKey = useMemo(() => `agent-hub:draft:${hostId}:${agentId}`, [hostId, agentId]);
+  useEffect(() => setText(sessionStorage.getItem(draftKey) ?? ""), [draftKey]);
+
+  const send = async () => {
+    const value = text.trim();
+    if (!value && !images.length) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.send(
+        hostId,
+        agentId,
+        value,
+        images.map(({ mimeType, data }) => ({ mimeType, data })),
+        images.map((i) => i.thumb).filter(Boolean),
+        running || (agentQueued ?? 0) > 0 ? behavior : undefined,
+        prefs.queueOneByOne,
+      );
+      setText("");
+      setImages([]);
+      sessionStorage.removeItem(draftKey);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="composer"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        addFiles(e.dataTransfer.files);
+      }}
+    >
+      {running ? <SendModeLine value={behavior} onChange={setBehavior} /> : null}
+      {images.length ? (
+        <div className="composer-images">
+          {images.map((img, i) => (
+            <span key={i} className="composer-thumb">
+              <img src={img.url} alt="" />
+              <button type="button" aria-label="빼기" onClick={() => setImages((list) => list.filter((_, j) => j !== i))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <textarea
+        onPaste={(e) => {
+          const files = [...e.clipboardData.items].filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter((f): f is File => !!f);
+          if (files.length) {
+            e.preventDefault();
+            addFiles(files);
+          }
+        }}
+        value={text}
+        placeholder="메시지"
+        onChange={(e) => {
+          setText(e.target.value);
+          sessionStorage.setItem(draftKey, e.target.value);
+        }}
+        onKeyDown={(e) => {
+          // On touch keyboards Enter inserts a newline; the send button sends.
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia("(pointer: coarse)").matches) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+        rows={matchMedia("(pointer: coarse)").matches ? 1 : 3}
+        onInput={(e) => {
+          // Grow with the text on phones, up to about six lines.
+          const t = e.currentTarget;
+          if (!matchMedia("(pointer: coarse)").matches) return;
+          t.style.height = "auto";
+          t.style.height = `${Math.min(t.scrollHeight, 160)}px`;
+        }}
+        enterKeyHint="enter"
+      />
+      <div className="composer-actions">
+        {error ? <span className="error small">{error}</span> : null}
+        <label className="pane-icon composer-attach" title="이미지" aria-label="이미지">
+          <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => (addFiles(e.target.files ?? []), (e.target.value = ""))} />
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <circle cx="9" cy="10" r="1.8" />
+            <path d="m4 18 5-5 4 4 3-3 4 4" />
+          </svg>
+        </label>
+        <button className="button primary" disabled={busy || (!text.trim() && !images.length)} onClick={() => void send()}>
+          {busy ? "보내는 중…" : "보내기"}
+        </button>
+      </div>
+    </div>
+  );
+}

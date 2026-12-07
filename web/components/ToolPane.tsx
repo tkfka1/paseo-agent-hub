@@ -2,6 +2,7 @@ import { useLive } from "../live";
 import { closePaneHref, type AgentRef, type PaneTool } from "../router";
 import { FilesPanel } from "./FilesPanel";
 import { TerminalPanel } from "./TerminalPanel";
+import { PaneIcon } from "./PaneIcon";
 
 /** An agent's files or terminal as a pane of its own, next to the chat. The header is the drag handle. */
 export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
@@ -14,14 +15,9 @@ export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
       <header className="agent-head tool-head">
         <span className="tool-icon" aria-hidden="true">
           {tool === "files" ? (
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            </svg>
+            <PaneIcon name="folder" />
           ) : (
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="4" width="18" height="16" rx="2.5" />
-              <path d="m7 9 3 3-3 3M13 15h4" />
-            </svg>
+            <PaneIcon name="terminal" />
           )}
         </span>
         <div className="tool-title">
@@ -32,9 +28,7 @@ export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
           </span>
         </div>
         <a className="pane-icon" href={closePaneHref(ref_)} title="닫기" aria-label="닫기">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
+          <PaneIcon name="close" />
         </a>
       </header>
       <div className="tool-body">

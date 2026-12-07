@@ -15,7 +15,7 @@ const listeners = new Set<(h: UsageHost[]) => void>();
 let cache: { at: number; hosts: UsageHost[] } | null = null;
 let inflight: Promise<UsageHost[]> | null = null;
 
-export function loadUsage(refresh = false): Promise<UsageHost[]> {
+function loadUsage(refresh = false): Promise<UsageHost[]> {
   if (!refresh && cache && Date.now() - cache.at < 60_000) return Promise.resolve(cache.hosts);
   inflight ??= api
     .usage(refresh)

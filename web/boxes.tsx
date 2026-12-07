@@ -59,7 +59,7 @@ type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
  * whole cards (up/down); double-click resets it.
  */
 export function ResizeHandles({ id, box }: { id: string; box: React.RefObject<HTMLElement | null> }) {
-  const [size, setSize, grid] = useBoxSize(id);
+  const [, setSize, grid] = useBoxSize(id);
   const [live, setLive] = useState<BoxSize | null>(null);
   const start = (edge: Edge) => (e: React.PointerEvent) => {
     e.preventDefault();
