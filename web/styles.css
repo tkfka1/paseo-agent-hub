@@ -1116,3 +1116,6 @@ body.box-resizing .board.resizable { transition: none; }
 .file-more { padding: 6px 54px; }
 .file-image { display: block; max-width: 100%; margin: 10px auto; border-radius: 8px; }
 .pane-icon.small-text { font-size: 14px; }
+/* held messages now live at the end of the conversation and scroll with it */
+.timeline .queued { max-height: none; overflow: visible; padding: 6px 0 4px; margin-top: 6px; }
+.queued-row { width: 100%; } .queued-row .bubble { max-width: min(80%, 680px); white-space: pre-wrap; word-break: break-word; }

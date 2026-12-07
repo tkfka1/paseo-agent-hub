@@ -194,6 +194,29 @@ export function AgentPage({
     if (stick.current) bottomRef.current?.scrollIntoView({ block: "end" });
   }, [rows]);
 
+  // Things below the timeline (held messages, permission prompts, a growing input) change its
+  // height without changing its rows; stay pinned to the bottom when the reader was there.
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+  const [timelineEl, setTimelineEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = timelineEl;
+    if (!el) return;
+    let last = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      const h = el.clientHeight;
+      if (h !== last && stick.current) el.scrollTop = el.scrollHeight;
+      last = h;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [timelineEl]);
+  const queuedCount = agent?.queued?.length ?? 0;
+  const pendingCount = agent?.pendingPermissions.length ?? 0;
+  useEffect(() => {
+    const el = timelineRef.current;
+    if (el && stick.current) requestAnimationFrame(() => (el.scrollTop = el.scrollHeight));
+  }, [queuedCount, pendingCount]);
+
   const loadOlder = async () => {
     if (!older.cursor) return;
     stick.current = false;
@@ -366,6 +389,10 @@ export function AgentPage({
 
       <div className={`agent-body ${showTerminal || showFiles ? "split" : ""}`}>
         <div
+          ref={(el) => {
+            timelineRef.current = el;
+            setTimelineEl(el);
+          }}
           className="timeline"
           onScroll={(e) => {
             const el = e.currentTarget;
@@ -392,13 +419,13 @@ export function AgentPage({
           )}
           {agent?.status === "running" ? <div className="typing muted small">작업 중…</div> : null}
           {agent?.lastError && agent.status === "error" ? <div className="tl-error">{agent.lastError}</div> : null}
+          {agent?.queued?.length ? <QueuedMessages agent={agent} /> : null}
           <div ref={bottomRef} />
         </div>
         {showTerminal && agent?.workspaceId ? <TerminalPanel hostId={hostId} workspaceId={agent.workspaceId} /> : null}
         {showFiles && agent ? <FilesPanel hostId={hostId} agentId={agentId} onClose={() => setShowFiles(false)} /> : null}
       </div>
 
-      {agent?.queued?.length ? <QueuedMessages agent={agent} /> : null}
       {agent?.pendingPermissions.map((request) => (
         <PermissionPrompt key={request.id} agent={agent} request={request} />
       ))}
