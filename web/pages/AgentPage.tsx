@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { PermissionPrompt } from "../components/Permission";
+import { CopyButton } from "../components/Copy";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
@@ -419,6 +420,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
       return (
         <div className="msg assistant">
           <Markdown text={item.text} />
+          <CopyButton text={item.text} label="답변 복사" className="msg-copy" />
         </div>
       );
     case "reasoning":

@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { CopyButton, InlineCode } from "./Copy";
 
 /**
  * Small, safe Markdown renderer for agent replies: fenced code, headings, lists, quotes, inline
@@ -17,10 +18,15 @@ export function Markdown({ text }: { text: string }) {
       i += 1;
       while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
       i += 1;
+      const body = code.join("\n");
       blocks.push(
-        <pre key={key++} className="code">
-          <code>{code.join("\n")}</code>
-        </pre>,
+        <div key={key++} className="code-wrap">
+          {fence[1] ? <span className="code-lang">{fence[1]}</span> : null}
+          <CopyButton text={body} />
+          <pre className="code">
+            <code>{body}</code>
+          </pre>
+        </div>,
       );
       continue;
     }
@@ -112,7 +118,7 @@ function inline(text: string): ReactNode[] {
   while ((match = pattern.exec(text))) {
     if (match.index > last) out.push(text.slice(last, match.index));
     const token = match[0];
-    if (match[1]) out.push(<code key={key++}>{token.slice(1, -1)}</code>);
+    if (match[1]) out.push(<InlineCode key={key++} text={token.slice(1, -1)} />);
     else if (match[2]) out.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
     else if (match[3]) {
       const label = token.slice(1, token.indexOf("]("));
