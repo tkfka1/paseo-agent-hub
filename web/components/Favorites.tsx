@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useNow, useStored } from "../hooks";
 import { useLive } from "../live";
-import { agentHref, isOpen, openAgent, opensInTab } from "../router";
+import { isOpen, openAgent, opensInTab, toggleHref } from "../router";
 import { BUCKET_LABEL, bucketOf, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 import { api } from "../api";
@@ -34,7 +34,7 @@ export function Favorites() {
                   key={`${a.hostId}:${a.id}`}
                   {...rowProps(`${a.hostId}:${a.id}`)}
                   className={`dock-row reorder-row ${isOpen(ref) ? "open" : ""}`}
-                  href={agentHref(ref, undefined, "replace")}
+                  href={toggleHref(ref)}
                   onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}
                   title={a.title ?? ""}
                 >

@@ -212,6 +212,17 @@ export function opensInTab(): boolean {
   }
 }
 
+/** Where a list click goes: open the agent on the right, or close it if it is already open there. */
+export function toggleHref(ref: AgentRef): string {
+  return isOpen(ref) ? closePaneHref(ref) : agentHref(ref, undefined, "replace");
+}
+
+/** A list click: the same agent again closes its pane; a new tab (setting) always opens. */
+export function toggleAgent(ref: AgentRef): void {
+  if (!opensInTab() && isOpen(ref)) location.hash = closePaneHref(ref);
+  else openAgent(ref);
+}
+
 /** Opens an agent the way the user chose: the right pane, or its own page in a new tab. */
 export function openAgent(ref: AgentRef, mode: "add" | "replace" = "replace"): void {
   if (opensInTab()) window.open(`${location.pathname}${href({ page: "agent", ...ref })}`, "_blank", "noopener");

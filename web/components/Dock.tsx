@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useNow, usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
-import { agentHref, isOpen, openAgent, opensInTab, useRoute } from "../router";
+import { isOpen, openAgent, opensInTab, useRoute, toggleHref } from "../router";
 import { bucketOf, lastActivity, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 
@@ -35,7 +35,7 @@ export function Dock() {
       <a
         key={`${a.hostId}:${a.id}`}
         className={`dock-row ${isOpen(ref) ? "open" : ""}`}
-        href={agentHref(ref, undefined, "replace")}
+        href={toggleHref(ref)}
         onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}
         title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}`}
       >
