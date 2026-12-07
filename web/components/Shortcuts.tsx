@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { selection, getSelection } from "../selection";
 import { useLive } from "../live";
-import { agentHref, closePaneHref, type AgentRef } from "../router";
+import { agentHref, closePaneHref, openAgent, opensInTab, type AgentRef } from "../router";
 import { bucketOf, BUCKET_LABEL, BUCKETS, lastActivity } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 
@@ -117,7 +117,8 @@ function Palette({ onClose }: { onClose: () => void }) {
   const go = (i: number, add: boolean) => {
     const a = rows[i]?.agent;
     if (!a) return;
-    location.hash = agentHref({ hostId: a.hostId, agentId: a.id }, undefined, add ? "add" : "replace");
+    if (opensInTab()) openAgent({ hostId: a.hostId, agentId: a.id });
+    else location.hash = agentHref({ hostId: a.hostId, agentId: a.id }, undefined, add ? "add" : "replace");
     onClose();
   };
 

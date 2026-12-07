@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
-import { agentHref, isOpen, useRoute } from "../router";
+import { agentHref, isOpen, openAgent, opensInTab, useRoute } from "../router";
 import { bucketOf, lastActivity, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 
@@ -31,7 +31,13 @@ export function Dock() {
               ? ["작업 끝남", "attention"]
               : ["확인 필요", "attention"];
     return (
-      <a key={`${a.hostId}:${a.id}`} className={`dock-row ${isOpen(ref) ? "open" : ""}`} href={agentHref(ref, undefined, "replace")} title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}`}>
+      <a
+        key={`${a.hostId}:${a.id}`}
+        className={`dock-row ${isOpen(ref) ? "open" : ""}`}
+        href={agentHref(ref, undefined, "replace")}
+        onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}
+        title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}`}
+      >
         <ProviderLogo provider={a.provider} size={14} />
         <span className="dock-title">{a.title || "(제목 없음)"}</span>
         <span className={`dock-why ${tone}`}>{why}</span>

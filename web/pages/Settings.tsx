@@ -101,6 +101,26 @@ export function Settings() {
             onChange={(v) => setPrefs({ ...prefs, dock: v === "on" })}
           />
         </Row>
+        <Row label="에이전트를 누르면" hint="카드, 오른쪽 아래 목록, 찾기(Ctrl K)">
+          <Segmented
+            value={prefs.openAgentIn}
+            options={[
+              ["pane", "오른쪽 창에 열기"],
+              ["tab", "새 탭으로 열기"],
+            ]}
+            onChange={(openAgentIn) => setPrefs({ ...prefs, openAgentIn })}
+          />
+        </Row>
+        <Row label="대화 속 링크" hint="에이전트 답변 안의 주소">
+          <Segmented
+            value={prefs.linksNewTab ? "tab" : "same"}
+            options={[
+              ["tab", "새 탭"],
+              ["same", "같은 탭"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, linksNewTab: v === "tab" })}
+          />
+        </Row>
         <Row label="카드에 마지막 메시지">
           <Segmented
             value={prefs.showPreview ? "on" : "off"}

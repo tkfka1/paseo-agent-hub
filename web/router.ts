@@ -193,3 +193,18 @@ export function currentLayout(): { open: AgentRef[]; layout: LayoutNode } | null
   const current = parse(location.hash);
   return current.page === "dashboard" ? { open: current.open, layout: current.layout } : null;
 }
+
+/** "Open agents in a new tab" (setting): read straight from storage so plain handlers can use it. */
+export function opensInTab(): boolean {
+  try {
+    return JSON.parse(localStorage.getItem("agent-hub:prefs") ?? "{}").openAgentIn === "tab";
+  } catch {
+    return false;
+  }
+}
+
+/** Opens an agent the way the user chose: the right pane, or its own page in a new tab. */
+export function openAgent(ref: AgentRef, mode: "add" | "replace" = "replace"): void {
+  if (opensInTab()) window.open(`${location.pathname}${href({ page: "agent", ...ref })}`, "_blank", "noopener");
+  else location.hash = agentHref(ref, undefined, mode);
+}

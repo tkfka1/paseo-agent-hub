@@ -1,11 +1,14 @@
 import { Fragment, type ReactNode } from "react";
 import { CopyButton, InlineCode } from "./Copy";
+import { usePrefs } from "../hooks";
 
 /**
  * Small, safe Markdown renderer for agent replies: fenced code, headings, lists, quotes, inline
  * code, bold, italics, and links. It builds React nodes and never injects HTML.
  */
 export function Markdown({ text }: { text: string }) {
+  const [{ linksNewTab }] = usePrefs();
+  const inline = (t: string) => inlineNodes(t, linksNewTab);
   const blocks: ReactNode[] = [];
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let i = 0;
@@ -109,7 +112,8 @@ export function Markdown({ text }: { text: string }) {
   return <div className="md">{blocks}</div>;
 }
 
-function inline(text: string): ReactNode[] {
+function inlineNodes(text: string, newTab: boolean): ReactNode[] {
+  const target = newTab ? { target: "_blank", rel: "noreferrer noopener" } : { rel: "noreferrer" };
   const out: ReactNode[] = [];
   const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)|(\*[^*\s][^*]*\*)/g;
   let last = 0;
@@ -123,13 +127,13 @@ function inline(text: string): ReactNode[] {
     else if (match[3]) {
       const label = token.slice(1, token.indexOf("]("));
       out.push(
-        <a key={key++} href={match[4]} target="_blank" rel="noreferrer noopener">
+        <a key={key++} href={match[4]} {...target}>
           {label}
         </a>,
       );
     } else if (match[5])
       out.push(
-        <a key={key++} href={token} target="_blank" rel="noreferrer noopener">
+        <a key={key++} href={token} {...target}>
           {token}
         </a>,
       );

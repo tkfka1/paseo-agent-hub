@@ -6,7 +6,7 @@ import { requestSummary } from "./Permission";
 import { workspaceMapKey } from "../boards";
 import { selection, useSelection } from "../selection";
 import { usePrefs } from "../hooks";
-import { agentHref, isOpen } from "../router";
+import { agentHref, isOpen, openAgent, opensInTab } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, lastActivity, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
@@ -180,7 +180,7 @@ export function AgentCard({
   const [{ showPreview }] = usePrefs();
   const key = `${agent.hostId}:${agent.id}`;
   const picked = sel.keys.has(key);
-  const go = () => (location.hash = agentHref(ref, undefined, "replace"));
+  const go = () => openAgent(ref);
   return (
     <div
       data-agent={key}
@@ -213,6 +213,7 @@ export function AgentCard({
         href={agentHref(ref, undefined, "replace")}
         onClick={(e) => {
           if (sel.active || e.metaKey || e.ctrlKey) e.preventDefault();
+          else if (opensInTab()) (e.preventDefault(), e.stopPropagation(), openAgent(ref));
           else e.stopPropagation();
         }}
       >
