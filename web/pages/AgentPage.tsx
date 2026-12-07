@@ -1199,6 +1199,13 @@ function ModelPicker({ agent }: { agent: Agent }) {
         >
           <div className="agent-menu-label">모델</div>
           {!info && !error ? <div className="muted small agent-menu-error">불러오는 중…</div> : null}
+          {info && agent.model && !current ? (
+            // The host no longer lists the model this agent runs on (e.g. a removed local model).
+            <button type="button" role="menuitemradio" aria-checked className="active" disabled title="이 호스트의 모델 목록에 더 이상 없습니다">
+              <span className="check">✓</span>
+              {agent.model} <span className="muted small">(현재 · 목록에 없음)</span>
+            </button>
+          ) : null}
           {info?.models.map((m) => (
             <button
               key={m.id}
