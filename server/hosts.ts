@@ -47,7 +47,7 @@ export interface AgentView {
   lastError: string | null;
   toggles: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   /** Messages sent while the agent was busy that Paseo is holding until the turn ends (hub-tracked). */
-  queued: Array<{ id: string; text: string; at: string; failed?: boolean }>;
+  queued: Array<{ id: string; text: string; at: string; held?: boolean }>;
   /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
@@ -259,22 +259,61 @@ class HostConnection {
   }
 
   /**
-   * Paseo holds a "queue" message until the running turn ends but has no API to list held
-   * messages, so the hub remembers what it queued and drops each one once the agent's
-   * last user message moves past it. If the agent stops without taking it, it is marked failed.
+   * Messages Paseo holds until the running turn ends ("queue" sends). The hub follows each busy
+   * agent's queue through the daemon's queue subscription and stops following once it is empty
+   * and the agent is idle.
    */
-  private readonly queued = new Map<string, Array<{ id: string; text: string; at: string; failed?: boolean }>>();
-  private readonly queueChecks = new Map<string, NodeJS.Timeout>();
+  private readonly queued = new Map<string, Array<{ id: string; text: string; at: string; held?: boolean }>>();
+  private readonly queueSubs = new Map<string, { stop: () => void; idleTimer?: NodeJS.Timeout }>();
 
   async send(agentId: string, text: string, options: Any): Promise<{ queued: boolean }> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const receipt: Any = await (this.client as Any).sendAgentMessage(agentId, text, options ?? {});
-    if (receipt?.deliveryStatus !== "queued") return { queued: false };
-    const list = this.queued.get(agentId) ?? [];
-    list.push({ id: Math.random().toString(36).slice(2, 10), text: text.slice(0, 2000), at: new Date().toISOString() });
-    this.queued.set(agentId, list);
-    this.refreshQueued(agentId);
-    return { queued: true };
+    const queued = receipt?.deliveryStatus === "queued";
+    if (queued) this.watchQueue(agentId);
+    return { queued };
+  }
+
+  private watchQueue(agentId: string): void {
+    if (!this.client || this.queueSubs.has(agentId)) return;
+    let store: Any;
+    try {
+      store = (this.client as Any).agentQueue(agentId);
+    } catch {
+      return; // host too old for queue sync
+    }
+    const apply = () => {
+      const snap = store.getSnapshot();
+      const data = snap?.data;
+      const items = ((data?.items ?? []) as Any[])
+        .slice()
+        .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+        .map((q) => ({ id: q.id, text: String(q.text ?? ""), at: q.enqueuedAt ?? new Date().toISOString(), ...(data?.meta?.held ? { held: true } : {}) }));
+      const before = JSON.stringify(this.queued.get(agentId) ?? []);
+      if (items.length) this.queued.set(agentId, items);
+      else this.queued.delete(agentId);
+      if (JSON.stringify(items) !== before) this.refreshQueued(agentId);
+      this.maybeUnwatch(agentId);
+    };
+    const unsubscribe = store.subscribe(apply);
+    this.queueSubs.set(agentId, { stop: unsubscribe });
+    apply();
+  }
+
+  /** Stop following a queue once it is empty and the agent has been idle for a bit. */
+  private maybeUnwatch(agentId: string): void {
+    const sub = this.queueSubs.get(agentId);
+    if (!sub) return;
+    clearTimeout(sub.idleTimer);
+    const view = this.agents.get(agentId);
+    const busy = view && (view.status === "running" || view.status === "initializing");
+    if (busy || this.queued.get(agentId)?.length) return;
+    sub.idleTimer = setTimeout(() => {
+      const again = this.agents.get(agentId);
+      if ((again && (again.status === "running" || again.status === "initializing")) || this.queued.get(agentId)?.length) return;
+      sub.stop();
+      this.queueSubs.delete(agentId);
+    }, 30_000);
   }
 
   private refreshQueued(agentId: string): void {
@@ -285,42 +324,43 @@ class HostConnection {
     this.emit("agent", next);
   }
 
-  /** Called on every agent update: settle held messages that have been delivered or lost. */
+  /** Follow the queue of every busy agent; idle ones are only checked when something was queued. */
   private settleQueued(view: AgentView): void {
-    const list = this.queued.get(view.id);
-    if (!list?.length) return;
-    const seen = view.lastUserMessageAt;
-    let changed = false;
-    while (list.length && seen && seen > list[0].at && !list[0].failed) {
-      list.shift();
-      changed = true;
-    }
-    clearTimeout(this.queueChecks.get(view.id));
-    const busy = view.status === "running" || view.status === "initializing";
-    if (list.length && !busy) {
-      // Give Paseo a moment to start the next turn with the held message.
-      this.queueChecks.set(
-        view.id,
-        setTimeout(() => {
-          const now = this.agents.get(view.id);
-          const pending = this.queued.get(view.id);
-          if (!now || !pending?.length) return;
-          if (now.status === "running" || now.status === "initializing") return;
-          for (const item of pending) item.failed = true;
-          this.refreshQueued(view.id);
-        }, 20_000),
-      );
-    }
-    if (!list.length) this.queued.delete(view.id);
-    if (changed) view.queued = [...list];
+    if (view.status === "running" || view.status === "initializing") this.watchQueue(view.id);
+    else this.maybeUnwatch(view.id);
   }
 
-  dismissQueued(agentId: string, id: string): void {
-    const list = (this.queued.get(agentId) ?? []).filter((q) => q.id !== id);
-    if (list.length) this.queued.set(agentId, list);
-    else this.queued.delete(agentId);
-    this.refreshQueued(agentId);
+  async withdrawQueued(agentId: string, id: string): Promise<boolean> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const r: Any = await (this.client as Any).withdrawAgentQueueItem(agentId, id);
+    return Boolean(r?.withdrawn);
   }
+
+  /** Send a held message right away: join the running turn, or stop it and start with this one. */
+  async promoteQueued(agentId: string, id: string, behavior: "steer" | "interrupt"): Promise<boolean> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const r: Any = await (this.client as Any).promoteAgentQueueItem(agentId, id, behavior);
+    return Boolean(r?.promoted);
+  }
+
+  /**
+   * Edit a held message in place: withdraw it and every message behind it, then queue the edited
+   * text and the rest again in the same order (Paseo has no edit call).
+   */
+  async editQueued(agentId: string, id: string, text: string): Promise<void> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const list = this.queued.get(agentId) ?? [];
+    const at = list.findIndex((q) => q.id === id);
+    if (at < 0) throw Object.assign(new Error("이미 전달되었거나 없는 메시지입니다."), { statusCode: 409 });
+    const tail = list.slice(at);
+    const taken: typeof tail = [];
+    for (const q of tail) {
+      if (await this.withdrawQueued(agentId, q.id)) taken.push(q);
+      else if (q.id === id) throw Object.assign(new Error("이미 전달되기 시작한 메시지입니다."), { statusCode: 409 });
+    }
+    for (const q of taken) await this.send(agentId, q.id === id ? text : q.text, { activeTurnBehavior: "queue" });
+  }
+
 
   /** Re-reads the end of the timeline when an agent changed, a few at a time and debounced. */
   private queuePreview(view: AgentView): void {
@@ -607,6 +647,16 @@ class HostConnection {
         /* already gone */
       }
     }
+    for (const sub of this.queueSubs.values()) {
+      clearTimeout(sub.idleTimer);
+      try {
+        sub.stop();
+      } catch {
+        /* connection already gone */
+      }
+    }
+    this.queueSubs.clear();
+    this.queued.clear();
     const client = this.client;
     this.client = null;
     this.api = null;

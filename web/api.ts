@@ -159,8 +159,12 @@ export const api = {
   stop: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/stop`),
   setOptions: (hostId: string, agentId: string, patch: Record<string, boolean | string | null>) =>
     request<void>("POST", `${agentPath(hostId, agentId)}/options`, patch),
-  dismissQueued: (hostId: string, agentId: string, id: string) =>
-    request<void>("DELETE", `${agentPath(hostId, agentId)}/queued/${encodeURIComponent(id)}`),
+  withdrawQueued: (hostId: string, agentId: string, id: string) =>
+    request<{ withdrawn: boolean }>("DELETE", `${agentPath(hostId, agentId)}/queued/${encodeURIComponent(id)}`),
+  promoteQueued: (hostId: string, agentId: string, id: string, behavior: "steer" | "interrupt") =>
+    request<{ promoted: boolean }>("POST", `${agentPath(hostId, agentId)}/queued/${encodeURIComponent(id)}/promote`, { behavior }),
+  editQueued: (hostId: string, agentId: string, id: string, text: string) =>
+    request<void>("PUT", `${agentPath(hostId, agentId)}/queued/${encodeURIComponent(id)}`, { text }),
   setModel: (hostId: string, agentId: string, body: { modelId?: string; thinkingOptionId?: string | null }) =>
     request<void>("POST", `${agentPath(hostId, agentId)}/model`, body),
   seen: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/seen`),

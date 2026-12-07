@@ -966,4 +966,24 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 .model-btn { all: unset; cursor: pointer; border-radius: 4px; }
 .model-btn:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 .model-list { left: 0; right: auto; max-height: 60vh; overflow-y: auto; min-width: 220px; }
-.agent-head-main .muted.small:has(.model-picker) { overflow: visible; }
+/* queued messages: list with edit / delete / send now */
+.queued { gap: 6px; padding-top: 4px; border-top: 1px dashed color-mix(in srgb, var(--accent) 30%, transparent); }
+.queued-head { display: flex; align-items: center; gap: 6px; justify-content: flex-end; color: var(--muted); }
+.queued-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s infinite; }
+.queued-head + .queued-msg .queued-label { display: none; }
+.queued-msg { gap: 2px; }
+.queued-row { display: flex; align-items: flex-start; gap: 6px; justify-content: flex-end; max-width: 100%; }
+.queued-row .bubble { max-width: 80%; }
+.queued-index { flex: none; width: 18px; height: 18px; margin-top: 6px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.queued-actions { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
+.link-btn { all: unset; cursor: pointer; font-size: 12px; color: var(--muted); }
+.link-btn:hover { color: var(--text); text-decoration: underline; }
+.link-btn.danger:hover { color: var(--danger); }
+.link-btn:disabled { opacity: 0.5; cursor: default; }
+.queued-now { position: relative; }
+.queued-now .agent-menu-list { right: 0; left: auto; top: auto; bottom: calc(100% + 4px); min-width: 230px; }
+.queued-msg.editing { align-items: stretch; }
+.queued-msg.editing textarea { width: 100%; font-size: 13.5px; }
+@media (max-width: 640px) { .queued-now .agent-menu-list { position: fixed; left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); } }
+.queued { max-height: 42vh; overflow-y: auto; }
+@media (max-width: 640px) { .agent-menu-list.model-list { left: 8px; right: 8px; max-height: 70vh; } }

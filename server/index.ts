@@ -334,16 +334,17 @@ app.post("/api/hosts/:hostId/agents/:agentId/options", async (request) => {
 });
 app.delete("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
   const { hostId, agentId, id } = request.params as Any;
-  manager.connection(hostId).dismissQueued(agentId, id);
-  return { ok: true };
+  return { withdrawn: await manager.connection(hostId).withdrawQueued(agentId, id) };
 });
-app.post("/api/hosts/:hostId/agents/:agentId/model", async (request) => {
-  const { hostId, agentId } = request.params as Any;
-  const body = z.object({ modelId: z.string().min(1).max(200).optional(), thinkingOptionId: z.string().max(100).nullable().optional() }).parse(request.body);
-  await manager.controlAgent(hostId, agentId, {
-    ...(body.modelId ? { model: body.modelId } : {}),
-    ...(body.thinkingOptionId !== undefined ? { thinking: body.thinkingOptionId } : {}),
-  });
+app.post("/api/hosts/:hostId/agents/:agentId/queued/:id/promote", async (request) => {
+  const { hostId, agentId, id } = request.params as Any;
+  const { behavior } = z.object({ behavior: z.enum(["steer", "interrupt"]) }).parse(request.body);
+  return { promoted: await manager.connection(hostId).promoteQueued(agentId, id, behavior) };
+});
+app.put("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
+  const { hostId, agentId, id } = request.params as Any;
+  const { text } = z.object({ text: z.string().trim().min(1).max(200_000) }).parse(request.body);
+  await manager.connection(hostId).editQueued(agentId, id, text);
   return { ok: true };
 });
 app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {

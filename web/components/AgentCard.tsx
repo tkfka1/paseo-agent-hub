@@ -237,8 +237,8 @@ export function AgentCard({
       <div className={`agent-card-foot ${(showHost && host) || workspaceTag || subAttention || own || inheritedGroup ? "" : "hover-only"}`}>
         {showHost && host ? <span className="tag">{host.label}</span> : null}
         {agent.queued?.length ? (
-          <span className={`tag queued-tag ${agent.queued.some((q) => q.failed) ? "warn" : ""}`} title="작업이 끝나면 전달될 메시지">
-            {agent.queued.some((q) => q.failed) ? "전달 안 됨" : `대기 ${agent.queued.length}`}
+          <span className="tag queued-tag" title="작업이 끝나면 전달될 메시지">
+            대기 {agent.queued.length}
           </span>
         ) : null}
         {workspaceTag ? (

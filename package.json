@@ -20,7 +20,7 @@
     "@aws-sdk/client-s3": "^3.1185.0",
     "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.3.8",
-    "@getpaseo/client": "^0.18.2",
+    "@getpaseo/client": "^0.19.1",
     "@getpaseo/protocol": "^0.18.2",
     "fastify": "^5.12.8",
     "mysql2": "^3.26.1",

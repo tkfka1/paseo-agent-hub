@@ -1101,41 +1101,106 @@ function AutoAcceptChip({ agent }: { agent: Agent }) {
   );
 }
 
-/** Messages Paseo is holding until the running turn ends, so a queued send is visibly "on hold". */
+/** Messages Paseo holds until the running turn ends: edit, delete, or send one right away. */
 function QueuedMessages({ agent }: { agent: Agent }) {
-  const [busy, setBusy] = useState<string | null>(null);
   const list = agent.queued ?? [];
+  const running = agent.status === "running" || agent.status === "initializing";
   return (
     <div className="queued">
-      {list.map((q) => (
-        <div key={q.id} className={`msg user queued-msg ${q.failed ? "failed" : ""}`}>
-          <div className="queued-label small">
-            {q.failed ? "전달 안 됨 · 작업이 끝났는데 메시지가 들어가지 않았습니다" : "대기 중 · 지금 작업이 끝나면 전달"}
-          </div>
-          <div className="bubble">{q.text}</div>
-          {q.failed ? (
-            <div className="queued-actions">
-              <button
-                type="button"
-                className="button small primary"
-                disabled={!!busy}
-                onClick={() => {
-                  setBusy(q.id);
-                  api
-                    .send(agent.hostId, agent.id, q.text)
-                    .then(() => api.dismissQueued(agent.hostId, agent.id, q.id))
-                    .finally(() => setBusy(null));
-                }}
-              >
-                다시 보내기
-              </button>
-              <button type="button" className="button small" disabled={!!busy} onClick={() => void api.dismissQueued(agent.hostId, agent.id, q.id)}>
-                지우기
+      <div className="queued-head small">
+        <span className="queued-dot" aria-hidden="true" />
+        대기 중 {list.length}개 · {running ? "지금 작업이 끝나면 차례로 전달" : "다음 작업 때 전달"}
+      </div>
+      {list.map((q, i) => (
+        <QueuedItem key={q.id} agent={agent} item={q} index={i} running={running} />
+      ))}
+    </div>
+  );
+}
+
+function QueuedItem({ agent, item, index, running }: { agent: Agent; item: { id: string; text: string }; index: number; running: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(item.text);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
+  const act = (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    setMenu(false);
+    fn()
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setBusy(false));
+  };
+  if (editing)
+    return (
+      <div className="msg user queued-msg editing">
+        <textarea
+          autoFocus
+          value={text}
+          rows={Math.min(8, Math.max(2, text.split("\n").length))}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") (e.stopPropagation(), setEditing(false), setText(item.text));
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), act(() => api.editQueued(agent.hostId, agent.id, item.id, text).then(() => setEditing(false))));
+          }}
+        />
+        <div className="queued-actions">
+          <button type="button" className="button small" disabled={busy} onClick={() => (setEditing(false), setText(item.text))}>
+            취소
+          </button>
+          <button
+            type="button"
+            className="button small primary"
+            disabled={busy || !text.trim() || text === item.text}
+            onClick={() => act(() => api.editQueued(agent.hostId, agent.id, item.id, text).then(() => setEditing(false)))}
+          >
+            저장
+          </button>
+        </div>
+        {error ? <span className="error small">{error}</span> : null}
+      </div>
+    );
+  return (
+    <div className="msg user queued-msg">
+      <div className="queued-row">
+        <span className="queued-index small">{index + 1}</span>
+        <div className="bubble">{item.text}</div>
+      </div>
+      <div className="queued-actions">
+        <button type="button" className="link-btn" disabled={busy} onClick={() => (setText(item.text), setEditing(true))}>
+          수정
+        </button>
+        <button type="button" className="link-btn danger" disabled={busy} onClick={() => act(() => api.withdrawQueued(agent.hostId, agent.id, item.id))}>
+          삭제
+        </button>
+        <span className="agent-menu queued-now">
+          <button type="button" className="link-btn" disabled={busy} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+            지금 보내기 ▾
+          </button>
+          {menu ? (
+            <div className="agent-menu-list" role="menu">
+              {running ? (
+                <button type="button" role="menuitem" onClick={() => act(() => api.promoteQueued(agent.hostId, agent.id, item.id, "steer"))}>
+                  <span className="check" />
+                  <span className="send-mode-text">
+                    <strong>지금 끼어들기</strong>
+                    <span className="muted small">작업을 멈추지 않고 바로 반영</span>
+                  </span>
+                </button>
+              ) : null}
+              <button type="button" role="menuitem" onClick={() => act(() => api.promoteQueued(agent.hostId, agent.id, item.id, "interrupt"))}>
+                <span className="check" />
+                <span className="send-mode-text">
+                  <strong>{running ? "멈추고 보내기" : "지금 보내기"}</strong>
+                  <span className="muted small">{running ? "지금 작업을 멈추고 이 메시지로 시작" : "바로 전달"}</span>
+                </span>
               </button>
             </div>
           ) : null}
-        </div>
-      ))}
+        </span>
+      </div>
+      {error ? <span className="error small">{error}</span> : null}
     </div>
   );
 }
@@ -1176,6 +1241,10 @@ function ModelPicker({ agent }: { agent: Agent }) {
       document.removeEventListener("keydown", esc);
     };
   }, [open, agent.hostId, agent.provider]);
+  // Warm the catalog as soon as the header shows, so the menu opens with the list ready.
+  useEffect(() => {
+    void catalogOf(agent.hostId).catch(() => {});
+  }, [agent.hostId]);
   const current = info?.models.find((m) => m.id === agent.model);
   const apply = (body: { modelId?: string; thinkingOptionId?: string | null }) => {
     setBusy(true);
