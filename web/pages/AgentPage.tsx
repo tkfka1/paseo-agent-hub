@@ -430,7 +430,7 @@ export function AgentPage({
         <PermissionPrompt key={request.id} agent={agent} request={request} />
       ))}
       {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} agentQueued={agent.queued?.length ?? 0} /> : null}
-      {agent?.archivedAt ? <div className="composer muted">보관됨</div> : null}
+      {agent?.archivedAt ? <Unarchive hostId={hostId} agentId={agentId} onDone={() => setFetched((f) => (f ? { ...f, archivedAt: null } : f))} /> : null}
     </div>
     </AgentCtx.Provider>
   );
@@ -1379,5 +1379,34 @@ function ModelPicker({ agent }: { agent: Agent }) {
         document.body,
       ) : null}
     </span>
+  );
+}
+
+/** Archived agents are read-only until restored; restoring keeps the whole conversation. */
+function Unarchive({ hostId, agentId, onDone }: { hostId: string; agentId: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="composer archived-bar">
+      <span className="muted">보관된 에이전트</span>
+      <span className="spacer" />
+      {error ? <span className="error small">{error}</span> : null}
+      <button
+        type="button"
+        className="button primary"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          setError(null);
+          api
+            .unarchive(hostId, agentId)
+            .then(onDone)
+            .catch((e) => setError((e as Error).message))
+            .finally(() => setBusy(false));
+        }}
+      >
+        {busy ? "되살리는 중…" : "다시 시작"}
+      </button>
+    </div>
   );
 }

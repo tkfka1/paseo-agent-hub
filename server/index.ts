@@ -56,6 +56,35 @@ const loginLimiter = new AttemptLimiter(10, 60_000);
 
 /** Static files and the login endpoint are public; everything else under /api needs a session. */
 const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout", "/api/version"]);
+// Security headers for every response. The UI is one bundled script and its own styles, talks only to
+// this origin (HTTP and WebSocket), shows images from here or data:/blob: URLs, and is never framed.
+app.addHook("onSend", async (request, reply, payload) => {
+  const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "").split(",")[0].trim();
+  const ws = /^[\w.:[\]-]+$/.test(host) ? ` wss://${host} ws://${host}` : "";
+  reply.header(
+    "content-security-policy",
+    [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      "font-src 'self' data:",
+      `connect-src 'self'${ws}`,
+      "worker-src 'self'",
+      "manifest-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join("; "),
+  );
+  reply.header("x-content-type-options", "nosniff");
+  reply.header("x-frame-options", "DENY");
+  reply.header("referrer-policy", "no-referrer");
+  reply.header("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  return payload;
+});
+
 app.addHook("onRequest", async (request, reply) => {
   const url = request.url.split("?")[0];
   if (!url.startsWith("/api/") || PUBLIC_API.has(url)) return;
@@ -346,6 +375,11 @@ app.put("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
   const { hostId, agentId, id } = request.params as Any;
   const { text } = z.object({ text: z.string().trim().min(1).max(200_000) }).parse(request.body);
   await manager.connection(hostId).editQueued(agentId, id, text);
+  return { ok: true };
+});
+app.post("/api/hosts/:hostId/agents/:agentId/unarchive", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  await manager.connection(hostId).unarchive(agentId);
   return { ok: true };
 });
 app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {

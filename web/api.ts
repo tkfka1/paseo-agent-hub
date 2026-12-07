@@ -178,6 +178,7 @@ export const api = {
     request<void>("PUT", `${agentPath(hostId, agentId)}/queued/${encodeURIComponent(id)}`, { text }),
   setModel: (hostId: string, agentId: string, body: { modelId?: string; thinkingOptionId?: string | null }) =>
     request<void>("POST", `${agentPath(hostId, agentId)}/model`, body),
+  unarchive: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/unarchive`),
   seen: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/seen`),
   seenMany: (agents: Array<{ hostId: string; agentId: string }>) => request<void>("POST", "/api/seen", { agents }),
   setNote: (hostId: string, agentId: string, text: string) => request<void>("PUT", `${agentPath(hostId, agentId)}/note`, { text }),

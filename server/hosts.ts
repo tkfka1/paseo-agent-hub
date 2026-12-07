@@ -672,6 +672,12 @@ class HostConnection {
   }
 
   /** Low-level daemon calls the high-level SDK does not expose. */
+  /** Brings an archived agent back (Paseo's "reload agent"), with its conversation. */
+  async unarchive(agentId: string): Promise<void> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    await (this.client as Any).refreshAgent(agentId);
+  }
+
   async control(
     agentId: string | string[],
     action: { mode?: string; stop?: boolean; seen?: boolean; model?: string; thinking?: string | null },

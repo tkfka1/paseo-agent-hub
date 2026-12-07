@@ -6,8 +6,9 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { AgentCard, DRAG_TYPE, WorkspaceGroupPicker } from "../components/AgentCard";
 import { useNow, usePrefs, useStored } from "../hooks";
 import { BoxGrid, ResizeHandles, useBoxSize } from "../boxes";
+import { dropIndex } from "../order";
 import { useLive } from "../live";
-import { href, type View } from "../router";
+import { href, type View, openAgent } from "../router";
 import {
   BUCKETS,
   BUCKET_LABEL,
@@ -257,8 +258,6 @@ function GroupsView({
       );
     });
 
-  // One card per row in every box; the box shows three cards and scrolls for the rest.
-  const spanFor = (_count: number) => 1;
 
   return (
     <BoxGrid className="board-flow">
@@ -269,7 +268,6 @@ function GroupsView({
           index={index}
           groups={boards.groups}
           count={(buckets.get(group.id) ?? []).length}
-          span={spanFor((buckets.get(group.id) ?? []).length)}
           orderSet={Boolean(boards.order?.[group.id]?.length)}
         >
           {renderCards(buckets.get(group.id) ?? [], group.id)}
@@ -300,7 +298,6 @@ function DropZone({
   groupId: string | null;
   className: string;
   children: React.ReactNode;
-  span?: number;
   boxId: string;
 }) {
   const [over, setOver] = useState(false);
@@ -328,24 +325,18 @@ function DropZone({
         // Anywhere in the box counts: above the first card (header, top gap) puts it first,
         // below the last one puts it last, otherwise between the cards around the pointer.
         const moved = `${target.hostId}:${target.id}`;
-        const cards = [...e.currentTarget.querySelectorAll<HTMLElement>(".agent-card[data-agent]")];
-        const keys = cards.map((c) => c.dataset.agent!).filter((k) => k !== moved);
-        // Above the list (the header) is first, below it is last; inside it, only cards that are
-        // actually visible count, since a scrolled box has cards out of view above and below.
-        const list = e.currentTarget.querySelector<HTMLElement>(".card-list")?.getBoundingClientRect();
-        let at = keys.length;
-        if (!list || e.clientY < list.top) at = 0;
-        else if (e.clientY <= list.bottom) {
-          for (const c of cards) {
-            if (c.dataset.agent === moved) continue;
+        const cardEls = [...e.currentTarget.querySelectorAll<HTMLElement>(".agent-card[data-agent]")];
+        const listRect = e.currentTarget.querySelector<HTMLElement>(".card-list")?.getBoundingClientRect() ?? null;
+        const { keys, at } = dropIndex(
+          cardEls.map((c) => {
             const r = c.getBoundingClientRect();
-            if (r.bottom < list.top || r.top > list.bottom) continue;
-            if (e.clientY < r.top + r.height / 2) {
-              at = keys.indexOf(c.dataset.agent!);
-              break;
-            }
-          }
-        }
+            return { key: c.dataset.agent!, top: r.top, bottom: r.bottom };
+          }),
+          moved,
+          e.clientY,
+          listRect,
+        );
+        const cards = cardEls;
         void (async () => {
           const inside = cards.some((c) => c.dataset.agent === moved);
           if (!inside) await api.assign({ kind: "agent", ...target }, groupId);
@@ -367,7 +358,6 @@ function GroupBoard({
   index,
   groups,
   count,
-  span,
   orderSet,
   children,
 }: {
@@ -376,7 +366,6 @@ function GroupBoard({
   index: number;
   groups: BoardGroup[];
   count: number;
-  span: number;
   children: React.ReactNode[];
 }) {
   const [editing, setEditing] = useState(false);
@@ -696,6 +685,23 @@ function Archived({ hosts, filterHost, search, now }: { hosts: Host[]; filterHos
             <div className="agent-card-meta muted small">
               <ProviderLogo provider={agent.provider} size={13} /> {agent.cwd}
               {hosts.length > 1 ? ` · ${hostById.get(agent.hostId)?.label ?? ""}` : ""}
+            </div>
+            <div className="agent-card-foot">
+              <span className="spacer" />
+              <button
+                type="button"
+                className="button small primary"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void api.unarchive(agent.hostId, agent.id).then(() => {
+                    setState((s) => (s ? { ...s, agents: s.agents.filter((x) => !(x.id === agent.id && x.hostId === agent.hostId)) } : s));
+                    openAgent({ hostId: agent.hostId, agentId: agent.id });
+                  });
+                }}
+              >
+                다시 시작
+              </button>
             </div>
           </a>
         ))}

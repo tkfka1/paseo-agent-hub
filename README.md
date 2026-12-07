@@ -8,29 +8,33 @@ The UI is in Korean.
 
 ## Features
 
-- **Card dashboard** with two views:
-  - **My groups**: create your own groups and map agents into them by drag and drop or a picker. Mapping a whole workspace sends every agent in it, including future ones, to that group.
-  - **Workspaces**: project → workspace (worktrees nested) → agent → sub-agent.
-- **Split panes**: click a card to open it on the right. Drag a card or a pane header onto a pane: an edge splits that pane left, right, above, or below; the middle swaps or replaces it. Drag the gaps between panes to resize (double-click to even out). The layout lives in the URL. Up to six agents. Each pane has a live timeline with grouped tool calls, permission prompts (allow/deny), and a composer that accepts pasted or dropped images.
-- **Model**: click the model name in an agent's header to switch its model or thinking level.
-- **Files**: the folder icon in a pane opens the agent's working folder beside the chat: browse, preview text (with line numbers) and images, copy, or download. Access stays inside that folder.
-- **Pane toolbar**: memo, terminal, and a ⋯ menu for mode, stop, and archive. Double-click a title to rename the agent.
-- **Permissions**: answer tool requests from the card or the pane, deny with a message (and optionally stop the turn), or apply the provider's own "always allow" suggestion. The pane header shows the permission mode; click it to switch.
-- **Questions**: when an agent asks a question with choices (for example Claude's AskUserQuestion), the hub shows the choices, single or multiple, with a free-text answer.
-- **Host management**: each host shows its Paseo version, uptime, and installed providers; check for and run provider updates, update Paseo, or restart the daemon.
-- **Settings**: theme, text size, how many cards a group box shows, last-message preview, which alerts to send, and defaults for new agents.
-- **Hub auto-approve rules** (off until you add one): allow a tool, or shell commands that start with a given prefix, for one agent, a group, or everything. Plans, questions, and mode changes are never auto-approved, and shell rules skip any command with `; & | $ > <`, backticks, or parentheses. Rules and a log of what they approved are on the Hosts page.
-- **Memos**: attach a note to any agent. It shows on the card and in the pane, and search matches it.
-- **Search**: `Ctrl K` / `⌘K` finds agents by title, path, memo, or recent conversation text.
-- **Multi-select**: 선택 (Select) in the list toolbar, or Ctrl/⌘-click cards, then move them to a group or archive them together.
-- **Push notifications**: turn them on from the sidebar to get an alert when an agent asks for permission, needs attention, finishes, or fails. On iPhone this works after adding the hub to the home screen.
-- **Backup**: download or restore hosts, groups, memos, and notification subscriptions from the Hosts page. Optional daily backups to a directory or an S3-compatible bucket, encrypted with `HUB_ENCRYPTION_KEY` when it is set.
-- **Usage**: plan limits per provider (session, weekly, premium requests) as reported by each daemon.
-- **Groups**: drag a group header to reorder, `+` on a group creates an agent in it. Double-click a workspace name to rename it.
-- **New agent**: choose host, workspace or folder, provider, model, mode, and thinking level.
-- **Terminal panel** for an agent's workspace (line input with periodic capture; full-screen TUIs are not supported).
-- **Hosts**: add Paseo daemons the same way the Paseo app does (direct host/port with a password prompt, or a pairing link). Disable, rename, or remove them later.
-- Light and dark themes; phone-friendly layout; can be added to the home screen.
+**List**
+- **My groups**: your own groups, filled by drag and drop or a picker. Mapping a workspace sends all of its agents (including future ones) to a group. Drag cards to order them inside a group; drag a group header to reorder groups.
+- **Workspaces**: one box per workspace (worktrees marked), newest first. Rename a workspace with ✎ or a double-click.
+- Boxes snap to a grid: drag any edge or corner to resize (whole columns, whole cards), double-click to reset. Each box shows a few cards and scrolls for the rest.
+- Filters for host, workspace, and provider; tiny status counters; a bottom-right list of agents that need attention or are running.
+- **Memos** on any agent, **multi-select** for moving, archiving, or answering many at once, and **restore** for archived agents ("다시 시작").
+
+**Agent**
+- **Split panes**: click a card to open it on the right. Drop a card or a pane header on an edge of a pane to split left, right, above, or below; in the middle to swap or replace. Drag the gaps to resize. The layout lives in the URL. Up to six agents.
+- Live timeline with grouped tool calls, one-click copy for code and replies, and images you paste or drop.
+- Header: rename, permission mode, model and thinking level, provider switches such as Auto Accept, memo, files, terminal, and ⋯ (stop, archive, details).
+- **Files** beside the chat: browse the agent's working folder, preview text and images, copy, download. Access stays inside that folder.
+- **Terminal** for the agent's workspace (line input with periodic capture).
+- **Sending while it works**: wait for the turn, join it, or stop it and start over. "Send when done" messages are handed over one turn at a time (or all together, if you prefer), and can be edited, deleted, or sent right away.
+
+**Permissions**
+- Answer tool requests from the card or the pane, deny with a message, apply the provider's "always allow" suggestion, or answer multiple-choice questions.
+- **Hub auto-approve rules** (off until you add one) for a tool, or shell commands with a given prefix, per agent, group, or everywhere. Plans, questions, and mode changes are never auto-approved; shell rules skip commands with `; & | $ > <`, backticks, or parentheses.
+
+**Hub**
+- **Hosts**: add Paseo daemons like the Paseo app does (host and port with a password, or a pairing link). Per host: Paseo version, providers and their versions, update checks and updates, Paseo update, restart.
+- **Usage**: plan limits per signed-in account as each daemon reports them, merged across hosts, with the fullest one in the sidebar.
+- **Search** (`Ctrl K` / `⌘K`) by title, path, memo, or recent conversation.
+- **Push notifications** for permission requests, finished work, and errors (pick which in settings).
+- **Settings**: theme, text size, cards per box, previews, send behaviour, where agents and links open, notification kinds, new-agent defaults, auto-approve rules, backup.
+- **Backup**: download or restore; optional daily encrypted backups to a folder or an S3-compatible bucket.
+- Light and dark themes, phone layout, home-screen install, and the UI reloads itself after a deploy.
 
 ### Keyboard
 
@@ -76,6 +80,8 @@ All settings are environment variables.
 | `HUB_BACKUP_KEEP` | `14` | Number of daily backups to keep in each target |
 
 ## Security
+
+- **Headers.** Every response sets a strict Content-Security-Policy (only this origin; no inline scripts; no framing), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`. Files from an agent's folder that could run in a browser (HTML, SVG, …) are only offered as downloads.
 
 - **Access token.** The browser sends the token once and gets back an HttpOnly, SameSite=Lax session cookie that is signed and expires. The cookie is marked Secure when the request arrived over HTTPS. Changing the token logs everyone out. Scripts can send `Authorization: Bearer <token>` instead. Login attempts are limited to 10 per minute per client address.
 - **The hub can control your agents.** Anyone with the token can read timelines, send prompts, approve tool calls, and open terminals on every connected daemon. Treat the token like a root password. Serve the hub over HTTPS, and do not expose it to the internet without another layer in front, such as a VPN or an authenticating reverse proxy.
