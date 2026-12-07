@@ -631,6 +631,26 @@ class HostConnection {
     return value;
   }
 
+  /**
+   * Files in the agent's working folder. Paths are relative to it; the daemon refuses anything
+   * outside it, so the hub never chooses the root itself.
+   */
+  async listFiles(agentId: string, path: string): Promise<unknown> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const cwd = this.agents.get(agentId)?.cwd;
+    if (!cwd) throw Object.assign(new Error("Unknown agent"), { statusCode: 404 });
+    const dir: Any = await (this.client as Any).listDirectory(cwd, path || ".");
+    return { root: cwd, path: dir?.path ?? path, entries: dir?.entries ?? [] };
+  }
+
+  async readAgentFile(agentId: string, path: string, maxBytes: number): Promise<{ bytes: Uint8Array; mime: string; size: number; kind: string }> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const cwd = this.agents.get(agentId)?.cwd;
+    if (!cwd) throw Object.assign(new Error("Unknown agent"), { statusCode: 404 });
+    const f: Any = await (this.client as Any).readFile(cwd, path, undefined, maxBytes, 30_000);
+    return { bytes: f.bytes, mime: f.mime ?? "application/octet-stream", size: f.size ?? f.bytes?.length ?? 0, kind: f.kind ?? "binary" };
+  }
+
   /** Counts from the last 500 timeline items. */
   async agentStats(agentId: string): Promise<{ messages: number; replies: number; tools: number; since: string | null; partial: boolean }> {
     if (!this.api) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });

@@ -100,6 +100,15 @@ export const api = {
       "GET",
       `/api/hosts/${encodeURIComponent(hostId)}/providers/${encodeURIComponent(provider)}/toggles${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
     ),
+  files: (hostId: string, agentId: string, path: string) =>
+    request<{ root: string; path: string; entries: FileEntry[] }>("GET", `${agentPath(hostId, agentId)}/files?path=${encodeURIComponent(path)}`),
+  file: (hostId: string, agentId: string, path: string) =>
+    request<{ path: string; mime: string; size: number; kind: "text" | "image" | "binary"; truncated: boolean; text?: string }>(
+      "GET",
+      `${agentPath(hostId, agentId)}/file?path=${encodeURIComponent(path)}`,
+    ),
+  fileRawUrl: (hostId: string, agentId: string, path: string, download = false) =>
+    `.${agentPath(hostId, agentId)}/file/raw?path=${encodeURIComponent(path)}${download ? "&download=1" : ""}`,
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),
   pushStatus: (endpoint: string) => request<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }),
   pushSubscribe: (subscription: PushSubscriptionJSON, label?: string) =>
@@ -256,3 +265,11 @@ export interface HubSettings {
 
 /** While the agent is busy: wait for its turn to end, join the running turn, or stop it and start over. */
 export type SendBehavior = "queue" | "steer" | "interrupt";
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  kind: "file" | "directory" | "symlink" | string;
+  size?: number;
+  modifiedAt?: string;
+}

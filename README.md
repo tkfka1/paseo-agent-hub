@@ -13,6 +13,7 @@ The UI is in Korean.
   - **Workspaces**: project → workspace (worktrees nested) → agent → sub-agent.
 - **Split panes**: click a card to open it on the right. Drag a card or a pane header onto a pane: an edge splits that pane left, right, above, or below; the middle swaps or replaces it. Drag the gaps between panes to resize (double-click to even out). The layout lives in the URL. Up to six agents. Each pane has a live timeline with grouped tool calls, permission prompts (allow/deny), and a composer that accepts pasted or dropped images.
 - **Model**: click the model name in an agent's header to switch its model or thinking level.
+- **Files**: the folder icon in a pane opens the agent's working folder beside the chat: browse, preview text (with line numbers) and images, copy, or download. Access stays inside that folder.
 - **Pane toolbar**: memo, terminal, and a ⋯ menu for mode, stop, and archive. Double-click a title to rename the agent.
 - **Permissions**: answer tool requests from the card or the pane, deny with a message (and optionally stop the turn), or apply the provider's own "always allow" suggestion. The pane header shows the permission mode; click it to switch.
 - **Questions**: when an agent asks a question with choices (for example Claude's AskUserQuestion), the hub shows the choices, single or multiple, with a free-text answer.

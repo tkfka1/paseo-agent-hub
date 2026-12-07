@@ -485,6 +485,47 @@ app.get("/api/hosts/:hostId/providers/:provider/toggles", async (request) => {
   return { toggles: await manager.connection(hostId).providerToggles(provider, cwd || "/") };
 });
 
+// ---- files in an agent's working folder --------------------------------------
+// Relative to the agent's folder only: no "..", no absolute or drive paths.
+const filePath = z
+  .string()
+  .max(4096)
+  .refine((p) => !p.split(/[\\/]/).includes("..") && !/^([\\/]|[a-zA-Z]:)/.test(p), "invalid path");
+app.get("/api/hosts/:hostId/agents/:agentId/files", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const { path } = z.object({ path: filePath.optional() }).parse(request.query);
+  return manager.connection(hostId).listFiles(agentId, path ?? ".");
+});
+const PREVIEW_BYTES = 1_000_000;
+app.get("/api/hosts/:hostId/agents/:agentId/file", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const { path } = z.object({ path: filePath.min(1) }).parse(request.query);
+  const f = await manager.connection(hostId).readAgentFile(agentId, path, PREVIEW_BYTES + 1);
+  const truncated = f.bytes.length > PREVIEW_BYTES || f.size > PREVIEW_BYTES;
+  const text = f.kind === "text" || /^text\/|json|xml|javascript|typescript|yaml|toml|x-sh/.test(f.mime);
+  return {
+    path,
+    mime: f.mime,
+    size: f.size,
+    kind: text ? "text" : f.mime.startsWith("image/") ? "image" : "binary",
+    truncated,
+    ...(text ? { text: Buffer.from(f.bytes.subarray(0, PREVIEW_BYTES)).toString("utf8") } : {}),
+  };
+});
+app.get("/api/hosts/:hostId/agents/:agentId/file/raw", async (request, reply) => {
+  const { hostId, agentId } = request.params as Any;
+  const { path, download } = z.object({ path: filePath.min(1), download: z.string().optional() }).parse(request.query);
+  const f = await manager.connection(hostId).readAgentFile(agentId, path, 50_000_000);
+  const name = path.split("/").pop() || "file";
+  // Images render inline; everything else downloads, so a file can never run as a page on the hub's origin.
+  const inline = /^image\/(png|jpeg|gif|webp|avif)$/.test(f.mime) && download === undefined;
+  reply.header("content-type", inline ? f.mime : "application/octet-stream");
+  reply.header("content-disposition", `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`);
+  reply.header("x-content-type-options", "nosniff");
+  reply.header("cache-control", "private, no-store");
+  return reply.send(Buffer.from(f.bytes));
+});
+
 app.get("/api/hosts/:hostId/providers/:provider/modes", async (request) => {
   const { hostId, provider } = request.params as Any;
   const { cwd } = z.object({ cwd: z.string().max(4096).optional() }).parse(request.query);

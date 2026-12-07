@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api } from "../api";
 import { PermissionPrompt } from "../components/Permission";
 import { CopyButton } from "../components/Copy";
+import { FilesPanel } from "../components/FilesPanel";
 import { usePrefs } from "../hooks";
 import type { SendBehavior } from "../api";
 
@@ -141,7 +142,11 @@ export function AgentPage({
   const [older, setOlder] = useState<{ cursor: Cursor | null; hasOlder: boolean }>({ cursor: null, hasOlder: false });
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showTerminal, setShowTerminal] = useState(false);
+  const [showTerminal, setShowTerminalRaw] = useState(false);
+  const [showFiles, setShowFilesRaw] = useState(false);
+  // One side panel at a time: files or terminal.
+  const setShowTerminal = (v: boolean) => (setShowTerminalRaw(v), v && setShowFilesRaw(false));
+  const setShowFiles = (v: boolean) => (setShowFilesRaw(v), v && setShowTerminalRaw(false));
   const bottomRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const seq = useRef(0);
@@ -253,6 +258,20 @@ export function AgentPage({
                 <path d="M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 13h3" />
               </svg>
             </button>
+            {agent ? (
+              <button
+                type="button"
+                className={`pane-icon ${showFiles ? "on" : ""}`}
+                title={showFiles ? "파일 닫기" : "파일"}
+                aria-label="파일"
+                aria-pressed={showFiles}
+                onClick={() => setShowFiles(!showFiles)}
+              >
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+              </button>
+            ) : null}
             {agent?.workspaceId ? (
               <button
                 type="button"
@@ -303,6 +322,20 @@ export function AgentPage({
                   <path d="M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 13h3" />
                 </svg>
               </button>
+              {agent ? (
+                <button
+                  type="button"
+                  className={`pane-icon ${showFiles ? "on" : ""}`}
+                  title={showFiles ? "파일 닫기" : "파일"}
+                  aria-label="파일"
+                  aria-pressed={showFiles}
+                  onClick={() => setShowFiles(!showFiles)}
+                >
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                  </svg>
+                </button>
+              ) : null}
               {agent?.workspaceId ? (
                 <button
                   type="button"
@@ -331,7 +364,7 @@ export function AgentPage({
         setEditing={setNoteEditing}
       />
 
-      <div className={`agent-body ${showTerminal ? "split" : ""}`}>
+      <div className={`agent-body ${showTerminal || showFiles ? "split" : ""}`}>
         <div
           className="timeline"
           onScroll={(e) => {
@@ -362,6 +395,7 @@ export function AgentPage({
           <div ref={bottomRef} />
         </div>
         {showTerminal && agent?.workspaceId ? <TerminalPanel hostId={hostId} workspaceId={agent.workspaceId} /> : null}
+        {showFiles && agent ? <FilesPanel hostId={hostId} agentId={agentId} onClose={() => setShowFiles(false)} /> : null}
       </div>
 
       {agent?.queued?.length ? <QueuedMessages agent={agent} /> : null}
