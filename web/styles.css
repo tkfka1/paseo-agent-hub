@@ -950,3 +950,14 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
   .mode-chip.auto-accept svg { width: 15px; height: 15px; }
   .agent-page .mode-chip:not(.auto-accept) { max-width: 92px; }
 }
+/* held (queued) messages */
+.queued { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 8px; }
+.queued-msg { flex-direction: column; align-items: flex-end; gap: 3px; }
+.queued-msg .bubble { opacity: 0.55; border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, transparent) !important; background: color-mix(in srgb, var(--accent) 10%, var(--panel)) !important; color: var(--text) !important; }
+.queued-msg.failed .bubble { opacity: 0.8; border-color: color-mix(in srgb, var(--danger) 60%, transparent) !important; }
+.queued-label { color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+.queued-label::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s infinite; }
+.queued-msg.failed .queued-label { color: var(--danger); }
+.queued-msg.failed .queued-label::before { background: var(--danger); animation: none; }
+.queued-actions { display: flex; gap: 6px; }
+.queued-tag { color: var(--accent); }

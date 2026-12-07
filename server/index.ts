@@ -332,6 +332,11 @@ app.post("/api/hosts/:hostId/agents/:agentId/options", async (request) => {
   await manager.api(hostId).agents.ref(agentId).setOptions(patch);
   return { ok: true };
 });
+app.delete("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
+  const { hostId, agentId, id } = request.params as Any;
+  manager.connection(hostId).dismissQueued(agentId, id);
+  return { ok: true };
+});
 app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {
   const { hostId, agentId } = request.params as Any;
   await manager.controlAgent(hostId, agentId, { stop: true });
@@ -379,9 +384,9 @@ app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 102
   const options: Any = {};
   if (images?.length) Object.assign(options, { images, messageId });
   if (behavior) options.activeTurnBehavior = behavior;
-  await manager.api(hostId).agents.ref(agentId).send(text, Object.keys(options).length ? options : undefined);
+  const result = await manager.connection(hostId).send(agentId, text, options);
   if (messageId && previews?.length) await thumbs.put(messageId, previews);
-  return { ok: true, messageId: messageId ?? null };
+  return { ok: true, messageId: messageId ?? null, queued: result.queued };
 });
 
 app.post("/api/thumbs", async (request) => {

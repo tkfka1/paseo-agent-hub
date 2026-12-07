@@ -363,6 +363,7 @@ export function AgentPage({
         {showTerminal && agent?.workspaceId ? <TerminalPanel hostId={hostId} workspaceId={agent.workspaceId} /> : null}
       </div>
 
+      {agent?.queued?.length ? <QueuedMessages agent={agent} /> : null}
       {agent?.pendingPermissions.map((request) => (
         <PermissionPrompt key={request.id} agent={agent} request={request} />
       ))}
@@ -1096,5 +1097,44 @@ function AutoAcceptChip({ agent }: { agent: Agent }) {
       </svg>
       <span className="auto-accept-text">자동 허용{toggle.on ? " 켜짐" : ""}</span>
     </button>
+  );
+}
+
+/** Messages Paseo is holding until the running turn ends, so a queued send is visibly "on hold". */
+function QueuedMessages({ agent }: { agent: Agent }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const list = agent.queued ?? [];
+  return (
+    <div className="queued">
+      {list.map((q) => (
+        <div key={q.id} className={`msg user queued-msg ${q.failed ? "failed" : ""}`}>
+          <div className="queued-label small">
+            {q.failed ? "전달 안 됨 · 작업이 끝났는데 메시지가 들어가지 않았습니다" : "대기 중 · 지금 작업이 끝나면 전달"}
+          </div>
+          <div className="bubble">{q.text}</div>
+          {q.failed ? (
+            <div className="queued-actions">
+              <button
+                type="button"
+                className="button small primary"
+                disabled={!!busy}
+                onClick={() => {
+                  setBusy(q.id);
+                  api
+                    .send(agent.hostId, agent.id, q.text)
+                    .then(() => api.dismissQueued(agent.hostId, agent.id, q.id))
+                    .finally(() => setBusy(null));
+                }}
+              >
+                다시 보내기
+              </button>
+              <button type="button" className="button small" disabled={!!busy} onClick={() => void api.dismissQueued(agent.hostId, agent.id, q.id)}>
+                지우기
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </div>
   );
 }

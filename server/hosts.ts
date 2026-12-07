@@ -46,6 +46,8 @@ export interface AgentView {
   activeTurn: unknown;
   lastError: string | null;
   toggles: Array<{ key: string; label: string; description: string | null; on: boolean }>;
+  /** Messages sent while the agent was busy that Paseo is holding until the turn ends (hub-tracked). */
+  queued: Array<{ id: string; text: string; at: string; failed?: boolean }>;
   /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }
@@ -95,6 +97,7 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
       .filter((c) => c?.type === "toggle" && typeof c.key === "string")
       .map((c) => ({ key: c.key, label: c.label ?? c.key, description: c.description ?? null, on: agent.options?.[c.key] === true })),
     preview: null,
+    queued: [],
   };
 }
 
@@ -252,7 +255,71 @@ class HostConnection {
   private previewBusy = 0;
 
   private withPreview(view: AgentView): AgentView {
-    return { ...view, preview: this.previews.get(view.id)?.value ?? null };
+    return { ...view, preview: this.previews.get(view.id)?.value ?? null, queued: this.queued.get(view.id) ?? [] };
+  }
+
+  /**
+   * Paseo holds a "queue" message until the running turn ends but has no API to list held
+   * messages, so the hub remembers what it queued and drops each one once the agent's
+   * last user message moves past it. If the agent stops without taking it, it is marked failed.
+   */
+  private readonly queued = new Map<string, Array<{ id: string; text: string; at: string; failed?: boolean }>>();
+  private readonly queueChecks = new Map<string, NodeJS.Timeout>();
+
+  async send(agentId: string, text: string, options: Any): Promise<{ queued: boolean }> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const receipt: Any = await (this.client as Any).sendAgentMessage(agentId, text, options ?? {});
+    if (receipt?.deliveryStatus !== "queued") return { queued: false };
+    const list = this.queued.get(agentId) ?? [];
+    list.push({ id: Math.random().toString(36).slice(2, 10), text: text.slice(0, 2000), at: new Date().toISOString() });
+    this.queued.set(agentId, list);
+    this.refreshQueued(agentId);
+    return { queued: true };
+  }
+
+  private refreshQueued(agentId: string): void {
+    const view = this.agents.get(agentId);
+    if (!view) return;
+    const next = { ...view, queued: [...(this.queued.get(agentId) ?? [])] };
+    this.agents.set(agentId, next);
+    this.emit("agent", next);
+  }
+
+  /** Called on every agent update: settle held messages that have been delivered or lost. */
+  private settleQueued(view: AgentView): void {
+    const list = this.queued.get(view.id);
+    if (!list?.length) return;
+    const seen = view.lastUserMessageAt;
+    let changed = false;
+    while (list.length && seen && seen > list[0].at && !list[0].failed) {
+      list.shift();
+      changed = true;
+    }
+    clearTimeout(this.queueChecks.get(view.id));
+    const busy = view.status === "running" || view.status === "initializing";
+    if (list.length && !busy) {
+      // Give Paseo a moment to start the next turn with the held message.
+      this.queueChecks.set(
+        view.id,
+        setTimeout(() => {
+          const now = this.agents.get(view.id);
+          const pending = this.queued.get(view.id);
+          if (!now || !pending?.length) return;
+          if (now.status === "running" || now.status === "initializing") return;
+          for (const item of pending) item.failed = true;
+          this.refreshQueued(view.id);
+        }, 20_000),
+      );
+    }
+    if (!list.length) this.queued.delete(view.id);
+    if (changed) view.queued = [...list];
+  }
+
+  dismissQueued(agentId: string, id: string): void {
+    const list = (this.queued.get(agentId) ?? []).filter((q) => q.id !== id);
+    if (list.length) this.queued.set(agentId, list);
+    else this.queued.delete(agentId);
+    this.refreshQueued(agentId);
   }
 
   /** Re-reads the end of the timeline when an agent changed, a few at a time and debounced. */
@@ -492,6 +559,7 @@ class HostConnection {
             this.agents.delete(view.id);
             this.emit("agent_rm", { hostId, agentId: view.id });
           } else {
+            this.settleQueued(view);
             const merged = this.withPreview(view);
             this.agents.set(view.id, merged);
             this.emit("agent", merged);
