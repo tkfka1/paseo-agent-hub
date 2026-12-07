@@ -5,11 +5,61 @@ import { CopyButton } from "../components/Copy";
 import { usePrefs } from "../hooks";
 import type { SendBehavior } from "../api";
 
-const BEHAVIOR_HINT: Record<SendBehavior, string> = {
-  queue: "작업 중 · 지금 작업이 끝나면 전달",
-  steer: "작업 중 · 지금 작업에 바로 끼워 넣기",
-  interrupt: "작업 중 · 지금 작업을 멈추고 새로 시작",
-};
+const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string }> = [
+  { id: "queue", label: "끝나면 보내기", detail: "지금 작업이 끝난 뒤 이어서 전달" },
+  { id: "steer", label: "지금 끼어들기", detail: "작업을 멈추지 않고 바로 반영" },
+  { id: "interrupt", label: "멈추고 보내기", detail: "지금 작업을 멈추고 이 메시지로 새로 시작" },
+];
+
+/** Shown above the input only while the agent works: how the next message is delivered. */
+function SendModeLine({ value, onChange }: { value: SendBehavior; onChange: (v: SendBehavior) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const current = SEND_MODES.find((m) => m.id === value) ?? SEND_MODES[0];
+  return (
+    <div className="send-mode agent-menu" ref={ref}>
+      <button type="button" className={`send-mode-btn mode-${value}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="send-mode-dot" aria-hidden="true" />
+        작업 중 · <strong>{current.label}</strong> ▾
+      </button>
+      {open ? (
+        <div className="agent-menu-list send-mode-list" role="menu">
+          <div className="agent-menu-label">작업 중에 보내면</div>
+          {SEND_MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={m.id === value}
+              className={m.id === value ? "active" : ""}
+              onClick={() => {
+                onChange(m.id);
+                setOpen(false);
+              }}
+            >
+              <span className="check">{m.id === value ? "✓" : ""}</span>
+              <span className="send-mode-text">
+                <strong>{m.label}</strong>
+                <span className="muted small">{m.detail}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
@@ -578,6 +628,7 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
         addFiles(e.dataTransfer.files);
       }}
     >
+      {running ? <SendModeLine value={behavior} onChange={setBehavior} /> : null}
       {images.length ? (
         <div className="composer-images">
           {images.map((img, i) => (
@@ -599,7 +650,7 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
           }
         }}
         value={text}
-        placeholder={running ? BEHAVIOR_HINT[behavior] : "메시지"}
+        placeholder="메시지"
         onChange={(e) => {
           setText(e.target.value);
           sessionStorage.setItem(draftKey, e.target.value);
@@ -623,13 +674,6 @@ function Composer({ hostId, agentId, running }: { hostId: string; agentId: strin
       />
       <div className="composer-actions">
         {error ? <span className="error small">{error}</span> : null}
-        {running ? (
-          <select className="send-behavior" value={behavior} onChange={(e) => setBehavior(e.target.value as SendBehavior)} aria-label="작업 중일 때 보내기 방식" title={BEHAVIOR_HINT[behavior]}>
-            <option value="queue">기다렸다 보내기</option>
-            <option value="steer">지금 끼어들기</option>
-            <option value="interrupt">멈추고 보내기</option>
-          </select>
-        ) : null}
         <label className="pane-icon composer-attach" title="이미지" aria-label="이미지">
           <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => (addFiles(e.target.files ?? []), (e.target.value = ""))} />
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
