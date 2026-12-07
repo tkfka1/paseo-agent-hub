@@ -37,3 +37,14 @@ test("turn store keeps the last finished turn per agent and drops bad ranges", a
   t.forgetHost("h");
   assert.equal(t.get("h", "a"), null);
 });
+
+test("held messages keep their images and hand them over unchanged", async () => {
+  const { HeldStore } = await import("../server/stores.ts");
+  const s = new HeldStore(() => {});
+  s.add("h", "a", "text only");
+  s.add("h", "a", "with image", { images: [{ mimeType: "image/png", data: "AAAA" }], messageId: "m1" });
+  const [one, two] = s.list("h", "a");
+  assert.equal(one.images, undefined);
+  assert.deepEqual(two.images, [{ mimeType: "image/png", data: "AAAA" }]);
+  assert.equal(two.messageId, "m1");
+});

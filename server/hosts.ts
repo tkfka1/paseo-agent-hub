@@ -4,7 +4,7 @@ import { createHostClient } from "@getpaseo/client/node";
 import { authFailureOf, connectionFailureMessage, probeConnection, withPassword, type AuthFailure } from "./probe.js";
 import { describeConnection, type HostStore, type SavedHost } from "./store.js";
 import { plain, toAgentView, toWorkspaceView, type AgentView, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
-import { HeldStore, TurnStore } from "./stores.js";
+import { HeldStore, TurnStore, type HeldImages } from "./stores.js";
 
 type Any = Record<string, any>;
 
@@ -206,7 +206,8 @@ export class HostConnection {
 
   /** Paseo's own queue first (it goes in next), then what the hub is holding back. */
   private queuedOf(agentId: string): AgentView["queued"] {
-    const hub = this.held.list(this.saved.id, agentId).map((q) => ({ ...q, hub: true }));
+    // Images stay on the hub; browsers only need to know how many there are.
+    const hub = this.held.list(this.saved.id, agentId).map(({ images, messageId: _id, ...q }) => ({ ...q, hub: true, ...(images?.length ? { images: images.length } : {}) }));
     return [...(this.queued.get(agentId) ?? []), ...hub];
   }
 
@@ -215,8 +216,8 @@ export class HostConnection {
    * agent has finished the previous turn, so each message gets its own turn (Paseo would deliver
    * everything it holds together).
    */
-  hold(agentId: string, text: string): void {
-    this.held.add(this.saved.id, agentId, text);
+  hold(agentId: string, text: string, attached?: HeldImages): void {
+    this.held.add(this.saved.id, agentId, text, attached);
     this.refreshQueued(agentId);
   }
 
@@ -229,7 +230,10 @@ export class HostConnection {
     if (!idle || (since && Date.now() - since < 20_000)) return;
     this.dispatching.set(view.id, Date.now());
     (this.client as Any)
-      .sendAgentMessage(view.id, next.text, { activeTurnBehavior: "queue" })
+      .sendAgentMessage(view.id, next.text, {
+        activeTurnBehavior: "queue",
+        ...(next.images?.length ? { images: next.images, messageId: next.messageId } : {}),
+      })
       .then(() => {
         this.held.remove(this.saved.id, view.id, next.id);
         this.refreshQueued(view.id);
@@ -268,7 +272,10 @@ export class HostConnection {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const mine = this.held.list(this.saved.id, agentId).find((q) => q.id === id);
     if (mine) {
-      await (this.client as Any).sendAgentMessage(agentId, mine.text, { activeTurnBehavior: behavior });
+      await (this.client as Any).sendAgentMessage(agentId, mine.text, {
+        activeTurnBehavior: behavior,
+        ...(mine.images?.length ? { images: mine.images, messageId: mine.messageId } : {}),
+      });
       this.held.remove(this.saved.id, agentId, id);
       this.refreshQueued(agentId);
       return true;

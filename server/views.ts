@@ -53,7 +53,7 @@ export interface AgentView {
   lastError: string | null;
   toggles: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   /** Messages sent while the agent was busy that Paseo is holding until the turn ends (hub-tracked). */
-  queued: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean }>;
+  queued: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean; images?: number }>;
   /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
 }

@@ -119,18 +119,23 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs }: Ct
       .parse(request.body);
     const view = manager.agents().find((a) => a.hostId === hostId && a.id === agentId);
     const busy = view && (view.status === "running" || view.status === "initializing" || (view.queued?.length ?? 0) > 0);
-    if (behavior === "queue" && oneByOne && busy && !images?.length) {
-      manager.connection(hostId).hold(agentId, text);
-      return { ok: true, messageId: null, queued: true };
-    }
     const messageId = images?.length ? randomUUID() : undefined;
+    const savePreviews = async () => {
+      // The message is already sent (or held); a failed preview save must not report it as failed.
+      if (messageId && previews?.length)
+        await thumbs.put(messageId, previews).catch((error) => request.log.warn({ error: (error as Error).message.split("\n")[0] }, "thumbnail not saved"));
+    };
+    // One at a time: held in order with the text-only ones, images and all.
+    if (behavior === "queue" && oneByOne && busy) {
+      manager.connection(hostId).hold(agentId, text, images?.length && messageId ? { images, messageId } : undefined);
+      await savePreviews();
+      return { ok: true, messageId: messageId ?? null, queued: true };
+    }
     const options: Any = {};
     if (images?.length) Object.assign(options, { images, messageId });
     if (behavior) options.activeTurnBehavior = behavior;
     const result = await manager.connection(hostId).send(agentId, text, options);
-    // The message is already sent; a failed preview save must not report the send as failed.
-    if (messageId && previews?.length)
-      await thumbs.put(messageId, previews).catch((error) => request.log.warn({ error: (error as Error).message.split("\n")[0] }, "thumbnail not saved"));
+    await savePreviews();
     return { ok: true, messageId: messageId ?? null, queued: result.queued };
   });
 

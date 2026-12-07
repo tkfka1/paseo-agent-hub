@@ -1201,3 +1201,4 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .reorder-row[data-reorder="before"]::before { top: -2px; }
 .reorder-row[data-reorder="after"]::after { bottom: -2px; }
 .fav-row { -webkit-user-drag: none; }
+.queued-images { display: block; font-size: 11.5px; opacity: 0.85; margin-bottom: 2px; }

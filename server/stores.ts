@@ -26,8 +26,12 @@ export class TurnStore {
   }
 }
 
+/** Attached images of a held message, handed to Paseo with it (same shape as a send). */
+export type HeldImages = { images: Array<Record<string, unknown>>; messageId: string };
+type HeldItem = { id: string; text: string; at: string } & Partial<HeldImages>;
+
 export class HeldStore {
-  private items: Record<string, Array<{ id: string; text: string; at: string }>> = {};
+  private items: Record<string, HeldItem[]> = {};
   constructor(private readonly save: (items: HeldStore["items"]) => void) {}
   load(items: HeldStore["items"] | undefined): void {
     this.items = items ?? {};
@@ -36,9 +40,9 @@ export class HeldStore {
   list(hostId: string, agentId: string) {
     return this.items[this.key(hostId, agentId)] ?? [];
   }
-  add(hostId: string, agentId: string, text: string): void {
+  add(hostId: string, agentId: string, text: string, attached?: HeldImages): void {
     const k = this.key(hostId, agentId);
-    (this.items[k] ??= []).push({ id: `h_${Math.random().toString(36).slice(2, 10)}`, text, at: new Date().toISOString() });
+    (this.items[k] ??= []).push({ id: `h_${Math.random().toString(36).slice(2, 10)}`, text, at: new Date().toISOString(), ...(attached?.images.length ? attached : {}) });
     this.save(this.items);
   }
   remove(hostId: string, agentId: string, id: string): boolean {

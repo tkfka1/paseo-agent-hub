@@ -151,7 +151,7 @@ function CardTime({ agent, now }: { agent: Agent; now: number }) {
   if (!t) return <span className="muted small">{ago}</span>;
   return (
     <span className={`muted small card-time ${t.running ? "running" : ""}`} title={t.title}>
-      {t.running ? `${t.title} · ${t.text}` : `${t.text} · ${ago}`}
+      {t.running ? (t.text === "방금 시작" ? t.title : `${t.title} · ${t.text}`) : `${t.text} · ${ago}`}
     </span>
   );
 }

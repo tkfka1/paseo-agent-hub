@@ -20,7 +20,7 @@ export function QueuedMessages({ agent }: { agent: Agent }) {
   );
 }
 
-export function QueuedItem({ agent, item, index, running }: { agent: Agent; item: { id: string; text: string }; index: number; running: boolean }) {
+export function QueuedItem({ agent, item, index, running }: { agent: Agent; item: { id: string; text: string; images?: number }; index: number; running: boolean }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(item.text);
   const [busy, setBusy] = useState(false);
@@ -70,7 +70,10 @@ export function QueuedItem({ agent, item, index, running }: { agent: Agent; item
     <div className="msg user queued-msg">
       <div className="queued-row">
         <span className="queued-index small">{index + 1}</span>
-        <div className="bubble">{item.text}</div>
+        <div className="bubble">
+          {item.images ? <span className="queued-images">🖼 사진 {item.images}장</span> : null}
+          {item.text}
+        </div>
       </div>
       <div className="queued-actions">
         <button type="button" className="link-btn" disabled={busy} onClick={() => (setText(item.text), setEditing(true))}>
