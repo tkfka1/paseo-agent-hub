@@ -283,7 +283,7 @@ function GroupsView({
           <span className="spacer" />
           {boards.order?.unmapped?.length ? <ResetOrder box="unmapped" /> : null}
         </div>
-        {unmapped.length ? <BoxCards boxId="g:unmapped">{renderCards(unmapped, null)}</BoxCards> : null}
+        <BoxCards boxId="g:unmapped">{renderCards(unmapped, null)}</BoxCards>
       </DropZone>
 
       <NewGroupCard />
@@ -438,7 +438,7 @@ function GroupBoard({
           )}
         </div>
       </div>
-      {children.length ? <BoxCards boxId={`g:${group.id}`}>{children}</BoxCards> : null}
+      <BoxCards boxId={`g:${group.id}`}>{children}</BoxCards>
     </DropZone>
   );
 }
@@ -582,7 +582,7 @@ function WorkspaceCard({ box, project, boards, cardProps }: { box: WorkspaceBox;
   const running = box.nodes.filter((n) => bucketOf(n.agent) === "running").length;
   const attention = box.nodes.filter((n) => bucketOf(n.agent) === "attention").length;
   const boxRef = useRef<HTMLDivElement>(null);
-  const [size] = useBoxSize(`w:${box.key}`);
+  const [size, , , sized] = useBoxSize(`w:${box.key}`);
   return (
     <div
       ref={boxRef}
@@ -609,8 +609,8 @@ function WorkspaceCard({ box, project, boards, cardProps }: { box: WorkspaceBox;
           {box.ws ? <WorkspaceGroupPicker boards={boards} hostId={box.hostId} workspaceId={box.ws.id} /> : null}
         </div>
       </div>
-      {box.nodes.length ? (
-        <CardList visible={size.h}>
+      {box.nodes.length || sized ? (
+        <CardList visible={size.h} fill={sized}>
           {[...box.nodes]
             .sort((x, y) => lastActivity(y.agent).localeCompare(lastActivity(x.agent)))
             .map((node) => (
@@ -823,16 +823,18 @@ function WorkspaceTitle({ hostId, workspaceId, title }: { hostId: string; worksp
 }
 
 /** A box's cards in one column, tall enough for `visible` cards; the rest scroll inside. */
-function CardList({ children, visible: override }: { children: React.ReactNode[]; visible?: number }) {
+function CardList({ children, visible: override, fill }: { children: React.ReactNode[]; visible?: number; fill?: boolean }) {
   const [{ cardsVisible }] = usePrefs();
   const visible = override ?? cardsVisible;
   const ref = useRef<HTMLDivElement>(null);
   const [max, setMax] = useState<number | null>(null);
+  const [step, setStep] = useState(150);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const measure = () => {
       const cards = [...el.querySelectorAll<HTMLElement>(".agent-card")];
+      if (cards[0]) setStep(cards[0].getBoundingClientRect().height + 8);
       if (cards.length <= visible) return setMax(null);
       // Up to the top of the first hidden card's bundle (or the card itself), so `visible` cards show.
       const top = (e: HTMLElement) => e.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
@@ -844,7 +846,12 @@ function CardList({ children, visible: override }: { children: React.ReactNode[]
     return () => ro.disconnect();
   }, [children.length, visible]);
   return (
-    <div className="card-grid card-list" ref={ref} style={max ? { maxHeight: max } : undefined}>
+    <div
+      className="card-grid card-list"
+      ref={ref}
+      // A box the user sized keeps that height even with fewer cards (or none) in it.
+      style={{ ...(max ? { maxHeight: max } : {}), ...(fill ? { minHeight: visible * step - 8 } : {}) }}
+    >
       {children}
     </div>
   );
@@ -918,6 +925,11 @@ function CardSlot({
 
 /** A box's card list, as tall as the box's chosen number of cards. */
 function BoxCards({ boxId, children }: { boxId: string; children: React.ReactNode[] }) {
-  const [size] = useBoxSize(boxId);
-  return <CardList visible={size.h}>{children}</CardList>;
+  const [size, , , sized] = useBoxSize(boxId);
+  if (!children.length && !sized) return null;
+  return (
+    <CardList visible={size.h} fill={sized}>
+      {children}
+    </CardList>
+  );
 }

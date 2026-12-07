@@ -37,7 +37,7 @@ export function BoxGrid({ className, children }: { className: string; children: 
   );
 }
 
-export function useBoxSize(id: string): [BoxSize, (s: BoxSize | null) => void, Grid] {
+export function useBoxSize(id: string): [BoxSize, (s: BoxSize | null) => void, Grid, boolean] {
   const [prefs] = usePrefs();
   const [sizes, setSizes] = useStored<Record<string, BoxSize>>("box-sizes", {});
   const grid = useContext(GridCtx);
@@ -49,7 +49,7 @@ export function useBoxSize(id: string): [BoxSize, (s: BoxSize | null) => void, G
     else delete next[id];
     setSizes(next);
   };
-  return [size, set, grid];
+  return [size, set, grid, Boolean(saved)];
 }
 
 type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -66,7 +66,7 @@ export function ResizeHandles({ id, box }: { id: string; box: React.RefObject<HT
     e.stopPropagation();
     const el = box.current;
     if (!el) return;
-    const card = el.querySelector<HTMLElement>(".agent-card");
+    const card = el.querySelector<HTMLElement>(".agent-card") ?? document.querySelector<HTMLElement>(".board .agent-card");
     const step = (card?.getBoundingClientRect().height ?? 140) + 8;
     const x0 = e.clientX;
     const y0 = e.clientY;
