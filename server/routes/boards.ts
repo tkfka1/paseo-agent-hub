@@ -94,6 +94,12 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     return { result: await controller.decide((request.params as Any).id, run) };
   });
 
+  app.put("/api/boards/favorites", async (request) => {
+    const { keys } = z.object({ keys: z.array(z.string().max(300)).max(200) }).parse(request.body);
+    await boards.orderFavorites(keys);
+    publishBoards();
+    return { ok: true };
+  });
   app.put("/api/boards/controller", async (request) => {
     const { hostId, agentId } = z.object({ hostId: z.string().min(1).max(100).optional(), agentId: z.string().min(1).max(200).optional() }).parse(request.body ?? {});
     await boards.setController(hostId && agentId ? `${hostId}:${agentId}` : null);

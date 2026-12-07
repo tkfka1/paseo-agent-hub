@@ -189,6 +189,7 @@ export const api = {
   briefController: () => request<unknown>("POST", "/api/favorites/brief", {}),
   decideControllerAction: (id: string, run: boolean) => request<{ result: string }>("POST", `/api/favorites/actions/${encodeURIComponent(id)}`, { run }),
   setController: (ref: { hostId: string; agentId: string } | null) => request<void>("PUT", "/api/boards/controller", ref ?? {}),
+  orderFavorites: (keys: string[]) => request<void>("PUT", "/api/boards/favorites", { keys }),
   setFavorite: (hostId: string, agentId: string, on: boolean) => request<void>("PUT", `${agentPath(hostId, agentId)}/favorite`, { on }),
   setNote: (hostId: string, agentId: string, text: string) => request<void>("PUT", `${agentPath(hostId, agentId)}/note`, { text }),
   archive: (hostId: string, agentId: string) => request<void>("POST", `${agentPath(hostId, agentId)}/archive`),

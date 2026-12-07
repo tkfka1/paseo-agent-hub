@@ -4,6 +4,8 @@ import { useLive } from "../live";
 import { agentHref, isOpen, openAgent, opensInTab } from "../router";
 import { BUCKET_LABEL, bucketOf, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
+import { api } from "../api";
+import { useReorder } from "../reorder";
 
 /** Starred agents, between the memo and the dock. Shown once something is starred. Click to open. */
 export function Favorites() {
@@ -12,6 +14,7 @@ export function Favorites() {
   const now = useNow(30_000);
   const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
   const list = (boards.favorites ?? []).map((k) => byKey.get(k)).filter((a): a is Agent => !!a && !a.archivedAt);
+  const { rowProps } = useReorder(boards.favorites ?? [], (next) => void api.orderFavorites(next), "dock-favorites");
   if (!list.length) return null;
   return (
     <aside className={`dock favorites ${state.collapsed ? "collapsed" : ""}`} aria-label="즐겨찾기">
@@ -29,7 +32,8 @@ export function Favorites() {
               return (
                 <a
                   key={`${a.hostId}:${a.id}`}
-                  className={`dock-row ${isOpen(ref) ? "open" : ""}`}
+                  {...rowProps(`${a.hostId}:${a.id}`)}
+                  className={`dock-row reorder-row ${isOpen(ref) ? "open" : ""}`}
                   href={agentHref(ref, undefined, "replace")}
                   onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}
                   title={a.title ?? ""}

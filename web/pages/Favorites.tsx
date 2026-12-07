@@ -6,6 +6,7 @@ import { useLive } from "../live";
 import { agentHref, href } from "../router";
 import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type ProviderInfo } from "../types";
 import { AgentPage } from "./AgentPage";
+import { useReorder } from "../reorder";
 import { PaneIcon } from "../components/PaneIcon";
 
 /**
@@ -18,6 +19,7 @@ export function FavoritesPage() {
   const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
   const hostLabel = useMemo(() => new Map(hosts.map((h) => [h.id, h.label])), [hosts]);
   const list = (boards.favorites ?? []).map((k) => byKey.get(k)).filter((a): a is Agent => !!a && !a.archivedAt);
+  const { rowProps } = useReorder(boards.favorites ?? [], (next) => void api.orderFavorites(next), "favorites-page");
   const controllerKey = boards.controller ?? null;
   const controller = controllerKey ? byKey.get(controllerKey) : undefined;
   const [msg, setMsg] = useState<string | null>(null);
@@ -46,7 +48,7 @@ export function FavoritesPage() {
               const b = bucketOf(a);
               const t = turnTiming(a, now);
               return (
-                <li key={`${a.hostId}:${a.id}`}>
+                <li key={`${a.hostId}:${a.id}`} {...rowProps(`${a.hostId}:${a.id}`)} className="reorder-row">
                   <a className={`fav-row b-${b}`} href={agentHref({ hostId: a.hostId, agentId: a.id }, undefined, "replace")}>
                     <ProviderLogo provider={a.provider} size={16} />
                     <span className="fav-title">{a.title || "(제목 없음)"}</span>

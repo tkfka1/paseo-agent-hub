@@ -142,6 +142,14 @@ export class BoardStore {
     await this.save();
   }
 
+  /** New order for the starred agents; keys not already starred are ignored, missing ones keep their place at the end. */
+  async orderFavorites(keys: string[]): Promise<void> {
+    const have = new Set(this.boards.favorites);
+    const ordered = [...new Set(keys)].filter((k) => have.has(k));
+    this.boards.favorites = [...ordered, ...this.boards.favorites.filter((k) => !ordered.includes(k))];
+    await this.save();
+  }
+
   async setController(key: string | null): Promise<void> {
     this.boards.controller = key;
     await this.save();

@@ -1194,3 +1194,10 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .hub-result summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 6px; background: var(--soft); }
 .hub-result summary::before { content: "↩"; }
 .hub-result pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--soft); white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); max-height: 280px; overflow: auto; }
+/* drag to reorder (favorites) */
+.reorder-row { position: relative; cursor: grab; }
+.reorder-row[data-reorder="dragging"] { opacity: 0.45; }
+.reorder-row[data-reorder="before"]::before, .reorder-row[data-reorder="after"]::after { content: ""; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.reorder-row[data-reorder="before"]::before { top: -2px; }
+.reorder-row[data-reorder="after"]::after { bottom: -2px; }
+.fav-row { -webkit-user-drag: none; }

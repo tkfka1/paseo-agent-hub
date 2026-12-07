@@ -40,3 +40,13 @@ test("manual card order per box", async () => {
   assert.equal(boards.get().order[g.id], undefined, "empty list resets to recent order");
   await assert.rejects(boards.setOrder("g_missing", ["h1:x"]));
 });
+
+test("favorites can be reordered; unknown keys are ignored and missing ones stay at the end", async () => {
+  const { BoardStore } = await import("../server/boards.ts");
+  const mem = new Map<string, unknown>();
+  const store = new BoardStore({ kind: "memory", get: async (k: string) => mem.get(k), set: async (k: string, v: unknown) => void mem.set(k, v), close: async () => {} } as any);
+  await store.load();
+  for (const k of ["a", "b", "c"]) await store.setFavorite("h", k, true);
+  await store.orderFavorites(["h:c", "h:zzz", "h:a"]);
+  assert.deepEqual(store.get().favorites, ["h:c", "h:a", "h:b"]);
+});
