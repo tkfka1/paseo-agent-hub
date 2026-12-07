@@ -2,13 +2,17 @@ import { useEffect, useState } from "react";
 import { decode, encode, insertBeside, normalize, removeAt, resize, type LayoutNode, type Zone } from "./layout";
 
 export type View = "groups" | "workspaces";
-export type AgentRef = { hostId: string; agentId: string };
+/** A pane: an agent's chat, or its files or terminal (`tool`) as a pane of its own. */
+export type PaneTool = "files" | "term";
+export type AgentRef = { hostId: string; agentId: string; tool?: PaneTool };
+const TOOLS: PaneTool[] = ["files", "term"];
 
 /**
  * Minimal hash router.
  *   #/                       my groups
  *   #/workspaces             workspaces
  *   #/...?open=<host>/<agent>,<host>/<agent>  the list with those agents open on the right
+ *                            (<host>/<agent>/files or /term: that agent's files or terminal as a pane)
  *   #/agent/<host>/<agent>   one agent on its own page
  *   #/hosts, #/new
  */
@@ -32,7 +36,7 @@ function parse(hash: string): Route {
     .split(",")
     .map((pair) => pair.split("/").map(decodeURIComponent))
     .filter(([hostId, agentId]) => hostId && agentId)
-    .map(([hostId, agentId]) => ({ hostId, agentId }));
+    .map(([hostId, agentId, tool]) => (TOOLS.includes(tool as PaneTool) ? { hostId, agentId, tool: tool as PaneTool } : { hostId, agentId }));
   const layout = normalize(decode(new URLSearchParams(query).get("layout")), open.length);
   return { page: "dashboard", view: parts[0] === "workspaces" ? "workspaces" : "groups", open, layout };
 }
@@ -53,7 +57,7 @@ export function href(route: Route | { page: "dashboard"; view?: View; open?: Age
       const base = route.view === "workspaces" ? "#/workspaces" : "#/";
       const open = route.open ?? [];
       if (!open.length) return base;
-      const list = open.map((r) => `${encodeURIComponent(r.hostId)}/${encodeURIComponent(r.agentId)}`).join(",");
+      const list = open.map((r) => `${encodeURIComponent(r.hostId)}/${encodeURIComponent(r.agentId)}${r.tool ? `/${r.tool}` : ""}`).join(",");
       // The automatic layout is the default, so only a hand-made one goes into the URL.
       const layout = route.layout ? normalize(route.layout, open.length) : null;
       const custom = layout && encode(layout) !== encode(normalize(null, open.length)) ? `&layout=${encode(layout)}` : "";
@@ -96,7 +100,7 @@ export function backHref(ref: AgentRef): string {
 }
 
 export const MAX_PANES = 6;
-const same = (a: AgentRef, b: AgentRef) => a.hostId === b.hostId && a.agentId === b.agentId;
+const same = (a: AgentRef, b: AgentRef) => a.hostId === b.hostId && a.agentId === b.agentId && (a.tool ?? null) === (b.tool ?? null);
 
 /**
  * Opens an agent on the right (phones: its own page). Already-open agents stay where they are.
@@ -108,8 +112,10 @@ export function agentHref(ref: AgentRef, after?: AgentRef, mode: "add" | "replac
   const view = current.page === "dashboard" ? current.view : "groups";
   const open = current.page === "dashboard" ? [...current.open] : [];
   let layout: LayoutNode | null = current.page === "dashboard" && open.length ? current.layout : null;
-  if (!open.some((r) => same(r, ref)) && mode === "replace" && open.length) {
-    open[open.length - 1] = ref;
+  // A click swaps the last chat pane; files and terminal panes stay.
+  const lastChat = open.map((r) => !r.tool).lastIndexOf(true);
+  if (!open.some((r) => same(r, ref)) && mode === "replace" && lastChat >= 0) {
+    open[lastChat] = ref;
   } else if (!open.some((r) => same(r, ref))) {
     const at = after ? open.findIndex((r) => same(r, after)) : -1;
     open.push(ref);
@@ -125,14 +131,27 @@ export function agentHref(ref: AgentRef, after?: AgentRef, mode: "add" | "replac
 export function closePaneHref(ref: AgentRef): string {
   const current = parse(location.hash);
   if (current.page !== "dashboard") return href({ page: "dashboard" });
-  const at = current.open.findIndex((r) => same(r, ref));
-  if (at < 0) return location.hash;
-  return href({
-    page: "dashboard",
-    view: current.view,
-    open: current.open.filter((_, i) => i !== at),
-    layout: removeAt(current.layout, at),
-  });
+  if (!current.open.some((r) => same(r, ref))) return location.hash;
+  // Closing a chat also closes that agent's files and terminal panes.
+  const gone = (r: AgentRef) => same(r, ref) || (!ref.tool && r.hostId === ref.hostId && r.agentId === ref.agentId);
+  let open = current.open;
+  let layout: LayoutNode | null = current.layout;
+  for (let i = open.length - 1; i >= 0; i--)
+    if (gone(open[i])) {
+      layout = layout ? removeAt(layout, i) : null;
+      open = open.filter((_, k) => k !== i);
+    }
+  return href({ page: "dashboard", view: current.view, open, layout });
+}
+
+/** Opens (or closes, if open) an agent's files or terminal as its own pane, right of the agent's chat. */
+export function toolHref(ref: AgentRef, tool: PaneTool): string {
+  const pane = { hostId: ref.hostId, agentId: ref.agentId, tool };
+  if (isOpen(pane)) return closePaneHref(pane);
+  // Right of this agent's last open pane (its chat, or a files/terminal pane opened earlier).
+  const current = parse(location.hash);
+  const mine = current.page === "dashboard" ? current.open.filter((r) => r.hostId === ref.hostId && r.agentId === ref.agentId) : [];
+  return agentHref(pane, mine[mine.length - 1] ?? { hostId: ref.hostId, agentId: ref.agentId }, "add");
 }
 
 export function isOpen(ref: AgentRef): boolean {

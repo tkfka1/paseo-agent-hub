@@ -65,7 +65,7 @@ function SendModeLine({ value, onChange }: { value: SendBehavior; onChange: (v: 
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
-import { href, navigate, backHref } from "../router";
+import { href, navigate, backHref, isOpen, toolHref } from "../router";
 import { BUCKET_LABEL, bucketOf, formatAgo, noteOf, type Agent, type Cursor, type ProviderInfo, type PermissionRequest, type TimelineEntry, type TimelineItem } from "../types";
 import { Markdown } from "../components/Markdown";
 import { TerminalPanel } from "../components/TerminalPanel";
@@ -144,6 +144,9 @@ export function AgentPage({
   const [loading, setLoading] = useState(true);
   const [showTerminal, setShowTerminalRaw] = useState(false);
   const [showFiles, setShowFilesRaw] = useState(false);
+  // In the split view, files and terminal open as panes of their own beside the chat.
+  const filesOpen = variant === "pane" && isOpen({ hostId, agentId, tool: "files" });
+  const termOpen = variant === "pane" && isOpen({ hostId, agentId, tool: "term" });
   // One side panel at a time: files or terminal.
   const setShowTerminal = (v: boolean) => (setShowTerminalRaw(v), v && setShowFilesRaw(false));
   const setShowFiles = (v: boolean) => (setShowFilesRaw(v), v && setShowTerminalRaw(false));
@@ -282,33 +285,31 @@ export function AgentPage({
               </svg>
             </button>
             {agent ? (
-              <button
-                type="button"
-                className={`pane-icon ${showFiles ? "on" : ""}`}
-                title={showFiles ? "파일 닫기" : "파일"}
+              <a
+                className={`pane-icon ${filesOpen ? "on" : ""}`}
+                href={toolHref({ hostId, agentId }, "files")}
+                title={filesOpen ? "파일 닫기" : "파일 (옆 창)"}
                 aria-label="파일"
-                aria-pressed={showFiles}
-                onClick={() => setShowFiles(!showFiles)}
+                aria-pressed={filesOpen}
               >
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                 </svg>
-              </button>
+              </a>
             ) : null}
             {agent?.workspaceId ? (
-              <button
-                type="button"
-                className={`pane-icon ${showTerminal ? "on" : ""}`}
-                title={showTerminal ? "터미널 닫기" : "터미널"}
+              <a
+                className={`pane-icon ${termOpen ? "on" : ""}`}
+                href={toolHref({ hostId, agentId }, "term")}
+                title={termOpen ? "터미널 닫기" : "터미널 (옆 창)"}
                 aria-label="터미널"
-                aria-pressed={showTerminal}
-                onClick={() => setShowTerminal(!showTerminal)}
+                aria-pressed={termOpen}
               >
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="4" width="18" height="16" rx="2.5" />
                   <path d="m7 9 3 3-3 3M13 15h4" />
                 </svg>
-              </button>
+              </a>
             ) : null}
             {agent ? (
               <AgentMenu

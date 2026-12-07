@@ -7,7 +7,7 @@ const size = (n?: number) =>
 const NOISY = new Set([".git", "node_modules", ".next", "dist", "build", ".cache", "__pycache__", ".venv", "target"]);
 
 /** The agent's working folder: browse folders, preview text and images, download anything. */
-export function FilesPanel({ hostId, agentId, onClose }: { hostId: string; agentId: string; onClose: () => void }) {
+export function FilesPanel({ hostId, agentId, onClose }: { hostId: string; agentId: string; onClose?: () => void }) {
   const [path, setPath] = useState(".");
   const [list, setList] = useState<{ root: string; entries: FileEntry[] } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -55,9 +55,11 @@ export function FilesPanel({ hostId, agentId, onClose }: { hostId: string; agent
           ))}
         </nav>
         <span className="spacer" />
-        <button type="button" className="pane-icon" title="닫기" aria-label="파일 닫기" onClick={onClose}>
+        {onClose ? (
+<button type="button" className="pane-icon" title="닫기" aria-label="파일 닫기" onClick={onClose}>
           ×
         </button>
+) : null}
       </div>
       <div className="files-tools">
         <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="이 폴더에서 찾기" />
@@ -96,7 +98,7 @@ export function FilesPanel({ hostId, agentId, onClose }: { hostId: string; agent
   );
 }
 
-function FileView({ hostId, agentId, path, onBack, onClose }: { hostId: string; agentId: string; path: string; onBack: () => void; onClose: () => void }) {
+function FileView({ hostId, agentId, path, onBack, onClose }: { hostId: string; agentId: string; path: string; onBack: () => void; onClose?: () => void }) {
   const [file, setFile] = useState<Awaited<ReturnType<typeof api.file>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wrap, setWrap] = useState(false);
@@ -133,9 +135,11 @@ function FileView({ hostId, agentId, path, onBack, onClose }: { hostId: string; 
         <a className="pane-icon" href={api.fileRawUrl(hostId, agentId, path, true)} title="내려받기" aria-label="내려받기" download>
           ⤓
         </a>
-        <button type="button" className="pane-icon" title="닫기" aria-label="파일 닫기" onClick={onClose}>
+        {onClose ? (
+<button type="button" className="pane-icon" title="닫기" aria-label="파일 닫기" onClick={onClose}>
           ×
         </button>
+) : null}
       </div>
       <div className="file-body">
         {error ? <p className="error small">{error}</p> : null}

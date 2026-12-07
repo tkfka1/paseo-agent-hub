@@ -1110,3 +1110,13 @@ body.box-resizing .board.resizable { transition: none; }
 .usage-prov.empty { opacity: 0.7; }
 .usage-section { margin: 18px 0 8px; font-size: 15px; font-weight: 700; }
 .usage-section:first-of-type { margin-top: 4px; }
+
+/* files / terminal as a pane of their own */
+.tool-pane { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.tool-pane .tool-head { flex-wrap: nowrap !important; align-items: center; gap: 8px; }
+.tool-icon { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 8px; background: var(--soft); color: var(--muted); flex: none; }
+.tool-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.tool-title strong { font-size: 14px; }
+.tool-title .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tool-body > .files-panel, .tool-body > .terminal-panel { border: 0 !important; flex: 1; min-height: 0 !important; background: transparent; }

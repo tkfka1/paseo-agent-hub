@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { DRAG_TYPE } from "./AgentCard";
 import { AgentPage } from "../pages/AgentPage";
+import { ToolPane } from "./ToolPane";
 import { agentHref, closePaneHref, dropHref, resizeHref, type AgentRef } from "../router";
 import type { LayoutNode, Zone } from "../layout";
 
 export const PANE_TYPE = "application/x-agent-hub-pane";
-const key = (r: AgentRef) => `${r.hostId}:${r.agentId}`;
+const key = (r: AgentRef) => `${r.hostId}:${r.agentId}${r.tool ? `:${r.tool}` : ""}`;
 
 /** Which part of a pane the pointer is over: an edge (split that way) or the middle (replace). */
 function zoneAt(rect: DOMRect, x: number, y: number): Zone {
@@ -274,7 +275,11 @@ function PaneSlot({ ref_, focus, dragging, onDragging }: { ref_: AgentRef; focus
         location.hash = dropHref(dragged, ref_, where);
       }}
     >
-      <AgentPage hostId={ref_.hostId} agentId={ref_.agentId} variant="pane" closeHref={closePaneHref(ref_)} />
+      {ref_.tool ? (
+        <ToolPane ref_={ref_} tool={ref_.tool} />
+      ) : (
+        <AgentPage hostId={ref_.hostId} agentId={ref_.agentId} variant="pane" closeHref={closePaneHref(ref_)} />
+      )}
       {zone ? (
         <div className={`drop-zone zone-${zone}`} aria-hidden="true">
           <span>{ZONE_HINT[zone]}</span>
