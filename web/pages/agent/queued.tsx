@@ -37,6 +37,8 @@ export function QueuedItem({ agent, item, index, running }: { agent: Agent; item
       .catch((e) => setError((e as Error).message))
       .finally(() => setBusy(false));
   };
+  // Unchanged text just closes the editor.
+  const save = () => (text === item.text ? setEditing(false) : act(() => api.editQueued(agent.hostId, agent.id, item.id, text).then(() => setEditing(false))));
   if (editing)
     return (
       <div className="msg user queued-msg editing">
@@ -47,7 +49,7 @@ export function QueuedItem({ agent, item, index, running }: { agent: Agent; item
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") (e.stopPropagation(), setEditing(false), setText(item.text));
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), act(() => api.editQueued(agent.hostId, agent.id, item.id, text).then(() => setEditing(false))));
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), save());
           }}
         />
         <div className="queued-actions">
@@ -57,8 +59,8 @@ export function QueuedItem({ agent, item, index, running }: { agent: Agent; item
           <button
             type="button"
             className="button small primary"
-            disabled={busy || !text.trim() || text === item.text}
-            onClick={() => act(() => api.editQueued(agent.hostId, agent.id, item.id, text).then(() => setEditing(false)))}
+            disabled={busy || !text.trim()}
+            onClick={() => save()}
           >
             저장
           </button>
