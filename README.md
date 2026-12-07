@@ -19,6 +19,7 @@ The UI is in Korean.
 - **Split panes**: click a card to open it on the right. Drop a card or a pane header on an edge of a pane to split left, right, above, or below; in the middle to swap or replace. Drag the gaps to resize. The layout lives in the URL. Up to six agents.
 - Live timeline with grouped tool calls, one-click copy for code and replies, and images you paste or drop.
 - Header: rename, permission mode, model and thinking level, provider switches such as Auto Accept, memo, files, terminal, and ⋯ (stop, archive, details).
+- **Notepad**: a small per-agent notepad beside the chat (alone or under files or terminal). It saves as you type; its first lines show on the card.
 - **Files** beside the chat: browse the agent's working folder, preview text and images, copy, download. Access stays inside that folder.
 - **Terminal** for the agent's workspace (line input with periodic capture).
 - **Sending while it works**: wait for the turn, join it, or stop it and start over. "Send when done" messages are handed over one turn at a time (or all together, if you prefer), and can be edited, deleted, or sent right away.

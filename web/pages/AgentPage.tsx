@@ -116,7 +116,6 @@ export function AgentPage({
 }) {
   const { agents, hosts, workspaces, boards } = useLive();
   const ctxValue = useMemo(() => ({ hostId, agentId }), [hostId, agentId]);
-  const [noteEditing, setNoteEditing] = useState(false);
   const now = useNow();
   const live = agents.find((a) => a.hostId === hostId && a.id === agentId);
   const [fetched, setFetched] = useState<typeof live | null>(null);
@@ -144,6 +143,7 @@ export function AgentPage({
   const [loading, setLoading] = useState(true);
   const [showTerminal, setShowTerminalRaw] = useState(false);
   const [showFiles, setShowFilesRaw] = useState(false);
+  const [showPad, setShowPad] = useState(false);
   // One side panel at a time: files or terminal.
   const setShowTerminal = (v: boolean) => (setShowTerminalRaw(v), v && setShowFilesRaw(false));
   const setShowFiles = (v: boolean) => (setShowFilesRaw(v), v && setShowTerminalRaw(false));
@@ -272,10 +272,11 @@ export function AgentPage({
             {agent ? <ModeChip hostId={hostId} agent={agent} /> : null}
             <button
               type="button"
-              className={`pane-icon ${noteOf(boards, hostId, agentId) ? "on" : ""}`}
-              title="메모"
-              aria-label="메모"
-              onClick={() => setNoteEditing(true)}
+              className={`pane-icon ${showPad ? "on" : noteOf(boards, hostId, agentId) ? "has" : ""}`}
+              title={showPad ? "메모장 닫기" : "메모장"}
+              aria-label="메모장"
+              aria-pressed={showPad}
+              onClick={() => setShowPad(!showPad)}
             >
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 13h3" />
@@ -336,10 +337,11 @@ export function AgentPage({
             {agent ? <ModeChip hostId={hostId} agent={agent} /> : null}
             <button
                 type="button"
-                className={`pane-icon ${noteOf(boards, hostId, agentId) ? "on" : ""}`}
-                title="메모"
-                aria-label="메모"
-                onClick={() => setNoteEditing(true)}
+                className={`pane-icon ${showPad ? "on" : noteOf(boards, hostId, agentId) ? "has" : ""}`}
+                title={showPad ? "메모장 닫기" : "메모장"}
+                aria-label="메모장"
+                aria-pressed={showPad}
+                onClick={() => setShowPad(!showPad)}
               >
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 13h3" />
@@ -379,15 +381,9 @@ export function AgentPage({
         ) : null}
       </header>
 
-      <NoteBar
-        hostId={hostId}
-        agentId={agentId}
-        note={noteOf(boards, hostId, agentId)}
-        editing={noteEditing}
-        setEditing={setNoteEditing}
-      />
+      {showPad ? null : <NoteLine note={noteOf(boards, hostId, agentId)} onOpen={() => setShowPad(true)} />}
 
-      <div className={`agent-body ${showTerminal || showFiles ? "split" : ""}`}>
+      <div className={`agent-body ${showTerminal || showFiles || showPad ? "split" : ""} ${showPad && !showTerminal && !showFiles ? "pad-only" : ""}`}>
         <div
           ref={(el) => {
             timelineRef.current = el;
@@ -422,8 +418,13 @@ export function AgentPage({
           {agent?.queued?.length ? <QueuedMessages agent={agent} /> : null}
           <div ref={bottomRef} />
         </div>
-        {showTerminal && agent?.workspaceId ? <TerminalPanel hostId={hostId} workspaceId={agent.workspaceId} /> : null}
-        {showFiles && agent ? <FilesPanel hostId={hostId} agentId={agentId} onClose={() => setShowFiles(false)} /> : null}
+        {showTerminal || showFiles || showPad ? (
+          <div className="agent-side">
+            {showTerminal && agent?.workspaceId ? <TerminalPanel hostId={hostId} workspaceId={agent.workspaceId} /> : null}
+            {showFiles && agent ? <FilesPanel hostId={hostId} agentId={agentId} onClose={() => setShowFiles(false)} /> : null}
+            {showPad ? <NotePad hostId={hostId} agentId={agentId} note={noteOf(boards, hostId, agentId)} onClose={() => setShowPad(false)} /> : null}
+          </div>
+        ) : null}
       </div>
 
       {agent?.pendingPermissions.map((request) => (
@@ -1001,56 +1002,80 @@ function AgentMenu({
   );
 }
 
-/** Memo shown under the header. Click to edit; blur or Ctrl/⌘+Enter saves, Esc cancels. */
-function NoteBar({
-  hostId,
-  agentId,
-  note,
-  editing,
-  setEditing,
-}: {
-  hostId: string;
-  agentId: string;
-  note: string;
-  editing: boolean;
-  setEditing: (v: boolean) => void;
-}) {
-  const [draft, setDraft] = useState(note);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (editing) setDraft(note);
-  }, [editing, note]);
-  if (!editing && !note) return null;
-  const save = () => {
-    setEditing(false);
-    if (draft.trim() === note) return;
-    api.setNote(hostId, agentId, draft).catch((e) => setError((e as Error).message));
-  };
-  if (!editing)
-    return (
-      <div className="note-bar" role="button" tabIndex={0} title="메모 수정" onClick={() => setEditing(true)} onKeyDown={(e) => e.key === "Enter" && setEditing(true)}>
-        <span className="note-text">{note}</span>
-        {error ? <span className="error small">{error}</span> : null}
-      </div>
-    );
+/** The memo's first lines under the header while the notepad is closed. Click to open it. */
+function NoteLine({ note, onOpen }: { note: string; onOpen: () => void }) {
+  if (!note) return null;
   return (
-    <div className="note-bar editing">
+    <div className="note-bar" role="button" tabIndex={0} title="메모장 열기" onClick={onOpen} onKeyDown={(e) => e.key === "Enter" && onOpen()}>
+      <span className="note-text">{note}</span>
+    </div>
+  );
+}
+
+/** Small notepad beside the chat. Saves on its own shortly after typing stops, and on close. */
+function NotePad({ hostId, agentId, note, onClose }: { hostId: string; agentId: string; note: string; onClose: () => void }) {
+  const [draft, setDraft] = useState(note);
+  const [state, setState] = useState<"saved" | "saving" | "error">("saved");
+  const typing = useRef(false);
+  const saved = useRef(note);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Take updates from elsewhere (another tab or device) unless the user is mid-edit.
+  useEffect(() => {
+    if (!typing.current && note !== saved.current) {
+      saved.current = note;
+      setDraft(note);
+    }
+  }, [note]);
+  const save = useCallback(
+    (text: string) => {
+      clearTimeout(timer.current);
+      if (text.trim() === saved.current.trim()) return void (typing.current = false, setState("saved"));
+      setState("saving");
+      api
+        .setNote(hostId, agentId, text)
+        .then(() => {
+          saved.current = text.trim();
+          typing.current = false;
+          setState("saved");
+        })
+        .catch(() => setState("error"));
+    },
+    [hostId, agentId],
+  );
+  const latest = useRef(draft);
+  latest.current = draft;
+  useEffect(() => () => save(latest.current), [save]);
+  return (
+    <div className="note-pad">
+      <div className="files-head">
+        <span className="note-pad-title">메모장</span>
+        <span className={`small ${state === "error" ? "error" : "muted"}`}>{state === "saving" ? "저장 중…" : state === "error" ? "저장 안 됨" : ""}</span>
+        <button type="button" className="pane-icon" title="닫기" aria-label="메모장 닫기" onClick={onClose}>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
       <textarea
-        autoFocus
+        autoFocus={!note}
         value={draft}
-        maxLength={4000}
-        rows={Math.min(6, Math.max(2, draft.split("\n").length))}
-        placeholder="메모"
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={save}
+        maxLength={20000}
+        placeholder="이 에이전트에 대한 메모"
+        spellCheck={false}
+        onChange={(e) => {
+          typing.current = true;
+          setDraft(e.target.value);
+          clearTimeout(timer.current);
+          const text = e.target.value;
+          timer.current = setTimeout(() => save(text), 700);
+        }}
+        onBlur={() => save(draft)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            setEditing(false);
-          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            save();
+            save(draft);
+            onClose();
           }
         }}
       />
