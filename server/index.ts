@@ -376,6 +376,16 @@ app.delete("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
   const { hostId, agentId, id } = request.params as Any;
   return { withdrawn: await manager.connection(hostId).withdrawQueued(agentId, id) };
 });
+// Model and thinking level. Paseo applies them to a running agent too; the current turn keeps going and the next one uses them.
+app.post("/api/hosts/:hostId/agents/:agentId/model", async (request) => {
+  const { hostId, agentId } = request.params as Any;
+  const body = z.object({ modelId: z.string().min(1).max(200).optional(), thinkingOptionId: z.string().max(100).nullable().optional() }).parse(request.body);
+  await manager.controlAgent(hostId, agentId, {
+    ...(body.modelId ? { model: body.modelId } : {}),
+    ...(body.thinkingOptionId !== undefined ? { thinking: body.thinkingOptionId } : {}),
+  });
+  return { ok: true };
+});
 app.post("/api/hosts/:hostId/agents/:agentId/queued/:id/promote", async (request) => {
   const { hostId, agentId, id } = request.params as Any;
   const { behavior } = z.object({ behavior: z.enum(["steer", "interrupt"]) }).parse(request.body);

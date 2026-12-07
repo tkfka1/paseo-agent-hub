@@ -1374,6 +1374,7 @@ function ModelPicker({ agent }: { agent: Agent }) {
               })}
             </>
           ) : null}
+          {agent.status === "running" ? <div className="muted small agent-menu-error">작업 중이면 다음 메시지부터 적용됩니다.</div> : null}
           {error ? <div className="error small agent-menu-error">{error}</div> : null}
         </div>,
         document.body,
