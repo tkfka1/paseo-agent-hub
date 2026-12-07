@@ -1,3 +1,4 @@
+import { gateRequired, probeGate } from "./gate";
 import { useEffect, useSyncExternalStore } from "react";
 import { agentKey, type Agent, type Boards, type Host, type Workspace } from "./types";
 
@@ -58,11 +59,12 @@ class LiveStore {
       const delay = Math.min(15_000, 500 * 2 ** this.retry++);
       setTimeout(() => {
         if (this.stopped) return;
-        // The socket can close because the session expired; check before retrying.
-        void fetch("/api/session", { credentials: "same-origin" })
-          .then((r) => r.json())
-          .then((s) => (s.authenticated ? this.start() : window.dispatchEvent(new Event("agent-hub:logged-out"))))
-          .catch(() => this.start());
+        // The socket can close because the hub session or a sign-in proxy in front of it expired.
+        void probeGate().then((state) => {
+          if (state === "gate") gateRequired();
+          else if (state === "out") window.dispatchEvent(new Event("agent-hub:logged-out"));
+          else this.start();
+        });
       }, delay);
     };
   }

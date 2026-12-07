@@ -13,18 +13,35 @@ export class ApiError extends Error {
 
 export type DirectConnection = { host: string; port: number; useTls: boolean; password?: string };
 
+import { GateError, gateRequired, isGateResponse, probeGate } from "./gate";
+
 /** Sent as text/plain instead of JSON (encrypted backups). */
 class RawText {
   constructor(readonly text: string) {}
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method,
-    credentials: "same-origin",
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      credentials: "same-origin",
+      redirect: "manual",
     headers: body === undefined ? undefined : { "content-type": body instanceof RawText ? "text/plain" : "application/json" },
-    body: body === undefined ? undefined : body instanceof RawText ? body.text : JSON.stringify(body),
-  });
+      body: body === undefined ? undefined : body instanceof RawText ? body.text : JSON.stringify(body),
+    });
+  } catch (error) {
+    // A CORS failure here usually means a sign-in proxy redirected the call; offline is something else.
+    if (navigator.onLine !== false && (await probeGate()) === "gate") {
+      gateRequired();
+      throw new GateError();
+    }
+    throw error;
+  }
+  if (isGateResponse(response)) {
+    gateRequired();
+    throw new GateError();
+  }
   const text = await response.text();
   if (!response.ok) {
     let message = text;

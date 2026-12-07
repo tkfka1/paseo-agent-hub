@@ -4,6 +4,7 @@ import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
 import { useAutoReload } from "./version";
+import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
 import { Usage } from "./pages/Usage";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
@@ -28,20 +29,46 @@ export function App() {
     api
       .session()
       .then((s) => setAuth(s.authenticated ? "in" : "out"))
-      .catch(() => setAuth("out"));
+      // A sign-in proxy redirect is handled by the gate (reload); only real failures show the login.
+      .catch((e) => !(e instanceof GateError) && setAuth("out"));
     const onLoggedOut = () => setAuth("out");
+    const onGate = () => setGate(true);
     window.addEventListener("agent-hub:logged-out", onLoggedOut);
-    return () => window.removeEventListener("agent-hub:logged-out", onLoggedOut);
+    window.addEventListener("agent-hub:gate", onGate);
+    return () => {
+      window.removeEventListener("agent-hub:logged-out", onLoggedOut);
+      window.removeEventListener("agent-hub:gate", onGate);
+    };
   }, []);
+  const [gate, setGate] = useState(false);
+  const gateBanner = gate ? (
+    <div className="gate-banner" role="alert">
+      <span>접속 인증이 필요합니다.</span>
+      <button className="button primary small" onClick={() => location.reload()}>
+        다시 열기
+      </button>
+    </div>
+  ) : null;
 
   useEffect(() => {
     if (auth === "in") live.start();
     else live.stop();
   }, [auth]);
 
-  if (auth === "checking") return <div className="app" />;
-  if (auth === "out") return <Login onLogin={() => setAuth("in")} />;
-  return <Shell onLogout={() => void api.logout().finally(() => setAuth("out"))} />;
+  if (auth === "checking") return <div className="app">{gateBanner}</div>;
+  if (auth === "out")
+    return (
+      <>
+        {gateBanner}
+        <Login onLogin={() => setAuth("in")} />
+      </>
+    );
+  return (
+    <>
+      {gateBanner}
+      <Shell onLogout={() => void api.logout().finally(() => setAuth("out"))} />
+    </>
+  );
 }
 
 const WIDE_QUERY = "(min-width: 1200px)";

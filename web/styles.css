@@ -829,3 +829,4 @@ a.edge-tab { height: 22px; }
 code.copyable { cursor: copy; transition: background .12s; }
 code.copyable:hover { background: color-mix(in srgb, var(--accent) 14%, var(--soft)); }
 code.copyable.copied { background: color-mix(in srgb, #16a34a 22%, transparent); }
+.gate-banner { position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 300; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; border-radius: 12px; background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 45%, var(--border)), 0 10px 30px -8px rgb(0 0 0 / 35%); font-size: 13.5px; }
