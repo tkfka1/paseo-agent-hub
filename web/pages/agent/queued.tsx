@@ -49,7 +49,8 @@ export function QueuedItem({ agent, item, index, running }: { agent: Agent; item
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") (e.stopPropagation(), setEditing(false), setText(item.text));
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), save());
+            // Like the message box: Enter saves, Shift+Enter is a new line (on touch keyboards Enter is a new line; 저장 saves).
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || (!e.shiftKey && !matchMedia("(pointer: coarse)").matches))) (e.preventDefault(), save());
           }}
         />
         <div className="queued-actions">

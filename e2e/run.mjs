@@ -264,6 +264,22 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert((await api("GET", wsPath)).length === 0, "terminal not stopped");
       assert(!(await p.locator(".term-count").count()), "count badge should be gone");
     });
+    if (w > 900) await check(`${label}: a waiting message is edited with Enter`, async () => {
+      const { hostId, agentId } = agents[1];
+      await api("POST", `/api/hosts/${hostId}/agents/${agentId}/send`, { text: "셸에서 sleep 25 를 실행하고 끝나면 '끝' 이라고만 답해" });
+      for (let i = 0; i < 30 && (await api("GET", "/api/state")).agents.find((a) => a.id === agentId)?.status !== "running"; i++) await sleep(500);
+      await api("POST", `/api/hosts/${hostId}/agents/${agentId}/send`, { text: "대기 중인 메시지", behavior: "queue", oneByOne: true });
+      await p.goto(B + `/#/agent/${hostId}/${agentId}`);
+      await p.waitForSelector(".queued-msg", { timeout: 10_000 });
+      await p.locator(".queued-msg button:text-is('수정')").first().click();
+      const box = p.locator(".queued-msg.editing textarea");
+      await box.fill("엔터로 고친 메시지");
+      await box.press("Enter");
+      await p.waitForTimeout(800);
+      assert(!(await p.locator(".queued-msg.editing").count()), "Enter did not save");
+      assert((await p.locator(".queued-msg").first().innerText()).includes("엔터로 고친 메시지"), "text not changed");
+      await api("POST", `/api/hosts/${hostId}/agents/${agentId}/stop`, {}).catch(() => {});
+    });
     await check(`${label}: ⋯ → 다시 로드 reopens the agent and keeps the conversation`, async () => {
       await p.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await p.waitForSelector(".msg.assistant", { timeout: 15_000 });
