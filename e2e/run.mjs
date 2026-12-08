@@ -190,6 +190,21 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert((await v.locator(".note-release summary").first().innerText()).includes("v9.9.9"), "paseo release title");
       await v.close();
     });
+    if (!dark) await check(`${label}: a new hub release is marked 새 on the patch notes menu until opened`, async () => {
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.evaluate(() => localStorage.setItem("agent-hub:patchnotes-seen", JSON.stringify({ id: "11/01|older" })));
+      await v.goto(B + "/#/settings"); await v.reload(); await v.waitForSelector(".app-shell");
+      if (w <= 900) await v.click("[data-hk-action=nav-toggle]");
+      const item = v.locator("a.hk-nav__item", { hasText: "패치노트" });
+      await item.waitFor();
+      assert(/새/.test(await item.innerText()), "badge shown for an unseen release");
+      await item.click(); await v.waitForSelector(".note-release");
+      await v.waitForTimeout(300);
+      if (w <= 900) await v.click("[data-hk-action=nav-toggle]");
+      assert(!/새/.test(await v.locator("a.hk-nav__item", { hasText: "패치노트" }).innerText()), "badge gone after opening");
+      await v.close();
+    });
     if (w > 900 && !dark) await check(`${label}: hosts page can check every host's versions`, async () => {
       const v = await browser.newPage({ viewport: { width: w, height: h } });
       await v.route("**/api/patchnotes/paseo", (r) => r.fulfill({ json: { latest: "9.9.9", releases: [], fetchedAt: null, stale: false, error: null } }));

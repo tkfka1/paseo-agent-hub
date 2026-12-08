@@ -297,7 +297,7 @@ export interface HostInfo {
   providers: Array<{ provider: string; available: boolean; version: string | null; canUpdate: boolean }>;
 }
 export interface HubSettings {
-  notify: { permission: boolean; finished: boolean; error: boolean };
+  notify: { permission: boolean; finished: boolean; error: boolean; updates: boolean };
 }
 
 /** While the agent is busy: wait for its turn to end, join the running turn, or stop it and start over. */

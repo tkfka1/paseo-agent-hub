@@ -6,7 +6,7 @@ import type { Storage } from "./storage.js";
 type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };
 type Vapid = { publicKey: string; privateKey: string };
 
-export type AlertKind = "permission" | "finished" | "error";
+export type AlertKind = "permission" | "finished" | "error" | "updates";
 
 /** Why an agent needs a person right now, or null. */
 function attentionOf(agent: AgentView): string | null {
@@ -30,6 +30,11 @@ export class Notifier {
   private readonly last = new Map<string, string | null>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private allow: (kind: AlertKind) => boolean = () => true;
+
+  /** Whether this kind of alert is switched on (hub settings). */
+  allows(kind: AlertKind): boolean {
+    return this.allow(kind);
+  }
 
   /** Which kinds of alerts are sent (hub settings). */
   setFilter(allow: (kind: AlertKind) => boolean): void {

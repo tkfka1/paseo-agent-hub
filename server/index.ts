@@ -25,6 +25,8 @@ import { settingsRoutes } from "./routes/settings.js";
 import { filesRoutes } from "./routes/files.js";
 import { terminalsRoutes } from "./routes/terminals.js";
 import { patchnotesRoutes } from "./routes/patchnotes.js";
+import { paseoNotes } from "./patchnotes.js";
+import { VersionWatcher } from "./versions.js";
 import { liveRoutes } from "./routes/live.js";
 import type { Ctx } from "./routes/ctx.js";
 import { FavoritesController } from "./controller.js";
@@ -216,10 +218,20 @@ manager.on("turns", (items) => void storage.set("turns", items).catch(() => {}))
 await manager.start();
 await notifier.start(manager);
 await autoApprover.start();
+const versions = new VersionWatcher(storage, {
+  hosts: () => manager.hosts(),
+  connection: (id) => manager.connection(id),
+  notes: () => paseoNotes(),
+  send: (p) => notifier.send(p),
+  enabled: () => notifier.allows("updates"),
+  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
+});
+await versions.start();
 await app.listen({ host: config.host, port: config.port });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
+    versions.stop();
     await app.close();
     await manager.stop();
     await storage.close();

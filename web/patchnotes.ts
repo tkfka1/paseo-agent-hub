@@ -8,8 +8,12 @@ export interface HubNote {
 export const HUB_NOTES: HubNote[] = [
   {
     date: "12/09",
-    title: "패치노트, 업데이트 확인, Paseo 0.20.2",
+    title: "새 버전 알림, 패치노트, Paseo 0.20.2",
     items: [
+      "호스트의 Paseo나 프로바이더(Codex 등)에 새 버전이 나오면 푸시로 알려 줌. 설정 → 알림 → 새 버전에서 끌 수 있고, 6시간마다 확인",
+      "허브가 새로 배포되면 왼쪽 메뉴 '패치노트'에 '새' 표시",
+      "왼쪽 메뉴를 접는 버튼을 ☰ 하나로 정리",
+      "알려진 보안 경고 정리(Paseo 라이브러리 안쪽의 ws, zod를 고친 버전으로)",
       "설정 아래에 패치노트: 에이전트허브와 Paseo 두 탭",
       "호스트 페이지에서 모든 호스트의 Paseo와 프로바이더 새 버전을 한 번에 확인",
       "Paseo 0.20.2 라이브러리로 올림",
@@ -59,3 +63,6 @@ export const HUB_NOTES: HubNote[] = [
     ],
   },
 ];
+
+/** Names the newest entry; the sidebar shows "새" until the patch notes were opened with this one on top. */
+export const LATEST_NOTE = `${HUB_NOTES[0].date}|${HUB_NOTES[0].title}`;

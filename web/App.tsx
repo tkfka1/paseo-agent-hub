@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LATEST_NOTE } from "./patchnotes";
 import { useFocusTrap } from "./a11y";
 import { api } from "./api";
 import { Icon } from "./components/Icon";
@@ -132,6 +133,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const wide = useMedia(WIDE_QUERY);
   const compact = useMedia(COMPACT_QUERY);
   const [sidebar, setSidebar] = useStored("shell-sidebar", { collapsed: false });
+  // 패치노트: "새" on the menu item until the newest entry was seen. A first visit starts out as seen.
+  const [notesSeen, setNotesSeen] = useStored<{ id: string | null }>("patchnotes-seen", { id: null });
+  useEffect(() => {
+    if (notesSeen.id === null || route.page === "patchnotes") if (notesSeen.id !== LATEST_NOTE) setNotesSeen({ id: LATEST_NOTE });
+  }, [notesSeen.id, route.page]);
+  const newNotes = notesSeen.id !== null && notesSeen.id !== LATEST_NOTE;
   const [drawer, setDrawer] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const navButton = useRef<HTMLButtonElement>(null);
@@ -194,7 +201,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   // The phone drawer is modal: focus goes in, Tab stays in, Esc closes, focus returns to the menu button.
   useFocusTrap(drawer && !wide, sidebarRef, navButton);
   const toggleNav = () => (wide ? setSidebar({ collapsed: !sidebar.collapsed }) : setDrawer(!drawer));
-  const navLink = (to: string, label: string, icon: string, current: boolean, badge?: number, warn?: boolean) => (
+  const navLink = (to: string, label: string, icon: string, current: boolean, badge?: number | string, warn?: boolean) => (
     <li>
       <a className="hk-nav__item" href={to} aria-current={current ? "page" : undefined}>
         <Icon name={icon} />
@@ -250,7 +257,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {navLink(href({ page: "usage" }), "사용량", "gauge", route.page === "usage")}
             {navLink(href({ page: "hosts" }), "호스트", "server", route.page === "hosts", offline, true)}
             {navLink(href({ page: "settings" }), "설정", "gear", route.page === "settings")}
-            {navLink(href({ page: "patchnotes" }), "패치노트", "book", route.page === "patchnotes")}
+            {navLink(href({ page: "patchnotes" }), "패치노트", "book", route.page === "patchnotes", newNotes ? "새" : undefined)}
           </ul>
         </nav>
         <div className="hk-sidebar__footer">

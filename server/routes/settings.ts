@@ -5,10 +5,10 @@ import { z } from "zod";
 /** Routes: hub settings (shared by every browser). */
 export async function settingsRoutes(app: FastifyInstance, { manager, storage, localUsage, notifier }: Ctx): Promise<void> {
   const settingsSchema = z.object({
-    notify: z.object({ permission: z.boolean(), finished: z.boolean(), error: z.boolean() }).partial().optional(),
+    notify: z.object({ permission: z.boolean(), finished: z.boolean(), error: z.boolean(), updates: z.boolean() }).partial().optional(),
   });
-  type HubSettings = { notify: { permission: boolean; finished: boolean; error: boolean } };
-  const DEFAULT_SETTINGS: HubSettings = { notify: { permission: true, finished: true, error: true } };
+  type HubSettings = { notify: { permission: boolean; finished: boolean; error: boolean; updates: boolean } };
+  const DEFAULT_SETTINGS: HubSettings = { notify: { permission: true, finished: true, error: true, updates: true } };
   let settings: HubSettings = { ...DEFAULT_SETTINGS, ...((await storage.get<HubSettings>("settings")) ?? {}) };
   settings.notify = { ...DEFAULT_SETTINGS.notify, ...(settings.notify ?? {}) };
   notifier.setFilter((kind) => settings.notify[kind]);

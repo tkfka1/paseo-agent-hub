@@ -240,6 +240,7 @@ function NotifySettings() {
           {kind("permission", "권한 요청", "도구 사용, 질문, 계획 승인")}
           {kind("finished", "작업 끝남", "에이전트가 답을 마쳤을 때")}
           {kind("error", "오류", "에이전트가 실패했을 때")}
+          {kind("updates", "새 버전", "호스트의 Paseo나 프로바이더에 새 버전이 나왔을 때 (6시간마다 확인)")}
         </>
       ) : null}
       {error ? <p className="error small">{error}</p> : null}
