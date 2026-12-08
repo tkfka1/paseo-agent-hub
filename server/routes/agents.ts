@@ -6,7 +6,7 @@ import { fullToolCall, slimEntries } from "../timeline.js";
 import { randomUUID } from "node:crypto";
 
 /** Routes: directory; agents. */
-export async function agentsRoutes(app: FastifyInstance, { manager, thumbs }: Ctx): Promise<void> {
+export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, timelineCache }: Ctx): Promise<void> {
   app.get("/api/state", async () => ({ hosts: manager.hosts(), agents: manager.agents(), workspaces: manager.workspaces() }));
 
   app.get("/api/hosts/:hostId/archived", async (request) => {
@@ -87,6 +87,11 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs }: Ct
   app.get("/api/hosts/:hostId/agents/:agentId/timeline", async (request) => {
     const { hostId, agentId } = request.params as Any;
     const query = request.query as Any;
+    // The latest page: from the hub's memory when it is certainly current, otherwise from the host (and kept).
+    if (!query.cursor && Number(query.limit ?? 150) === 150) {
+      const cached = query.fresh ? undefined : timelineCache.get(hostId, agentId);
+      return cached ?? (await timelineCache.read(hostId, agentId));
+    }
     const options: Any = { direction: "before", limit: Math.min(Number(query.limit ?? 200), 500), projection: "projected" };
     if (query.cursor) options.cursor = JSON.parse(String(query.cursor));
     const page: Any = await manager.api(hostId).agents.ref(agentId).timeline.refetch(options);

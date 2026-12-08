@@ -125,10 +125,10 @@ export const api = {
     request<Boards>("POST", "/api/boards/assign", { ...target, groupId }),
   removeHost: (id: string) => request<void>("DELETE", `/api/hosts/${encodeURIComponent(id)}`),
   archived: (hostId: string) => request<Agent[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/archived`),
-  timeline: (hostId: string, agentId: string, cursor?: unknown) =>
+  timeline: (hostId: string, agentId: string, cursor?: unknown, fresh = false) =>
     request<TimelinePage>(
       "GET",
-      `${agentPath(hostId, agentId)}/timeline?limit=150${cursor ? `&cursor=${encodeURIComponent(JSON.stringify(cursor))}` : ""}`,
+      `${agentPath(hostId, agentId)}/timeline?limit=150${cursor ? `&cursor=${encodeURIComponent(JSON.stringify(cursor))}` : ""}${fresh ? "&fresh=1" : ""}`,
     ),
   send: (
     hostId: string,

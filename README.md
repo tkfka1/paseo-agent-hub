@@ -129,6 +129,7 @@ Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://
 
 - Responses over 1 KB are compressed (brotli or gzip).
 - Chat timelines clip long thinking and long tool output to 6,000 characters (start and end kept); **전체 보기** on a tool call loads it in full.
+- The hub keeps the latest chat page of favorites and the 20 most recently active agents in memory (up to 40), re-reading each when it settles. It serves that copy only while the agent is idle and unchanged; otherwise it asks the host. Nothing is stored in the database.
 - Chats opened before show at once from memory and then refresh; hovering a card or a list row starts loading its chat.
 - The terminal, records, settings and hosts screens load the first time they are opened.
 

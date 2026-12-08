@@ -115,7 +115,8 @@ export function AgentPage({
       seq.current += 1;
       setRows((current) => appendItem(current, event.item, message.timestamp ?? new Date().toISOString(), `l${message.seq ?? seq.current}`));
     } else if (event.type === "replacement" || event.type === "subscription_restored") {
-      void loadTimeline(hostId, agentId).then((page) => {
+      // The host rewrote the timeline: read it from the host, not from the hub's memory.
+      void loadTimeline(hostId, agentId, true).then((page) => {
         setRows(toRows(page.entries));
         setOlder({ cursor: page.startCursor, hasOlder: page.hasOlder });
       });

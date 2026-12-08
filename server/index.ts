@@ -27,6 +27,7 @@ import { terminalsRoutes } from "./routes/terminals.js";
 import { liveRoutes } from "./routes/live.js";
 import type { Ctx } from "./routes/ctx.js";
 import { FavoritesController } from "./controller.js";
+import { TimelineCache } from "./timelineCache.js";
 import { RecordStore } from "./records.js";
 import { recordsRoutes } from "./routes/records.js";
 
@@ -128,7 +129,7 @@ app.setErrorHandler((error: Any, request, reply) => {
 await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ["br", "gzip"], brotliOptions: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } } });
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
-app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null }));
+app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
 app.get("/api/session", async (request) => ({ authenticated: auth.isAuthorized(request.headers) }));
 app.post("/api/login", async (request, reply) => {
   if (!loginLimiter.allow(request.ip)) {
@@ -154,7 +155,9 @@ await records.load();
 const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records);
 await controller.load();
 controller.start();
-const ctx: Ctx = { manager, boards, thumbs, storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records };
+const timelineCache = new TimelineCache(manager, boards);
+timelineCache.start();
+const ctx: Ctx = { manager, boards, thumbs, storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);
 await backupRoutes(app, ctx);

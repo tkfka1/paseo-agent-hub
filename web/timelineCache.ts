@@ -27,12 +27,12 @@ export function storeTimeline(hostId: string, agentId: string, page: TimelinePag
 }
 
 /** The latest page; shares a request already on its way (from a hover, say). */
-export function loadTimeline(hostId: string, agentId: string): Promise<TimelinePage> {
+export function loadTimeline(hostId: string, agentId: string, fresh = false): Promise<TimelinePage> {
   const k = key(hostId, agentId);
-  let p = inflight.get(k);
+  let p = fresh ? undefined : inflight.get(k);
   if (!p) {
     p = api
-      .timeline(hostId, agentId)
+      .timeline(hostId, agentId, undefined, fresh)
       .then((page) => (storeTimeline(hostId, agentId, page), page))
       .finally(() => inflight.delete(k));
     inflight.set(k, p);

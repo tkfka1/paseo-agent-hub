@@ -7,6 +7,7 @@ import type { HostManager } from "../hosts.js";
 import type { LocalUsage } from "../localusage.js";
 import type { Notifier } from "../notify.js";
 import type { Storage } from "../storage.js";
+import type { TimelineCache } from "../timelineCache.js";
 import type { ThumbStore } from "../thumbs.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -28,4 +29,5 @@ export interface Ctx {
   controller: FavoritesController;
   /** 메모장, 아이디어, 위키. */
   records: RecordStore;
+  timelineCache: TimelineCache;
 }
