@@ -5,7 +5,7 @@ import { usePrefs } from "../../hooks";
 import type { SendBehavior } from "../../api";
 import { SnippetPicker } from "../../automation";
 import { useDictation } from "../../speech";
-import { thumbnail } from "./timeline";
+import { prepareImage } from "../../images";
 
 export const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string }> = [
   { id: "queue", label: "끝나면 보내기", detail: "지금 작업이 끝난 뒤 이어서 전달" },
@@ -67,18 +67,13 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
   const addFiles = (files: Iterable<File>) => {
     for (const file of files) {
       if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) continue;
-      if (file.size > 10 * 1024 * 1024) {
-        setError("이미지는 10MB까지");
+      if (file.size > 40 * 1024 * 1024) {
+        setError("이미지는 40MB까지");
         continue;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const url = String(reader.result);
-        void thumbnail(url).then((thumb) =>
-          setImages((list) => (list.length >= 6 ? list : [...list, { mimeType: file.type, data: url.slice(url.indexOf(",") + 1), url, thumb }])),
-        );
-      };
-      reader.readAsDataURL(file);
+      void prepareImage(file)
+        .then((img) => setImages((list) => (list.length >= 6 ? list : [...list, img])))
+        .catch((e) => setError((e as Error).message));
     }
   };
   const draftKey = useMemo(() => `agent-hub:draft:${hostId}:${agentId}`, [hostId, agentId]);

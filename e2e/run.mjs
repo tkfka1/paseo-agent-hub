@@ -190,6 +190,44 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert((await v.locator(".note-release summary").first().innerText()).includes("v9.9.9"), "paseo release title");
       await v.close();
     });
+    if (w > 900 && !dark) await check(`${label}: a large photo is made smaller before it is sent, a small one is not`, async () => {
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const make = (W, H, q) => v.evaluate(async ([W, H, q]) => {
+        const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+        for (let i = 0; i < 200; i++) { x.fillStyle = `hsl(${(i * 7) % 360},50%,${20 + (i % 50)}%)`; x.beginPath(); x.arc(Math.random() * W, Math.random() * H, 20 + Math.random() * 300, 0, 7); x.fill(); }
+        const d = x.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { const n = (Math.random() - 0.5) * 30; d.data[i] += n; d.data[i + 1] += n; d.data[i + 2] += n; } x.putImageData(d, 0, 0);
+        const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", q));
+        const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(bin);
+      }, [W, H, q]);
+      let sent = null;
+      await v.route("**/agents/*/send", (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: { ok: true, queued: false } }); });
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      await v.waitForSelector(".composer textarea");
+      const attach = async (b64, name) => { await v.locator(".composer-attach input[type=file]").setInputFiles({ name, mimeType: "image/jpeg", buffer: Buffer.from(b64, "base64") }); await v.waitForSelector(".composer-thumb"); };
+      const big = await make(4032, 3024, 0.95);
+      assert(big.length * 0.75 > 2_000_000, `test photo should be large: ${big.length * 0.75}`);
+      await attach(big, "big.jpg");
+      await v.locator(".composer textarea").fill("사진");
+      await v.getByRole("button", { name: "보내기", exact: true }).click();
+      await v.waitForFunction(() => true); for (let i = 0; i < 40 && !sent; i++) await v.waitForTimeout(100);
+      assert(sent?.images?.length === 1, "one image sent");
+      const out = sent.images[0];
+      assert(out.data.length < 1_400_000, `sent ${(out.data.length / 1e6).toFixed(2)} MB of base64, original ${(big.length / 1e6).toFixed(2)}`);
+      const dims = await v.evaluate((d) => new Promise((res) => { const i = new Image(); i.onload = () => res([i.width, i.height]); i.src = "data:image/jpeg;base64," + d; }), out.data);
+      assert(Math.max(...dims) === 2048 && dims[0] / dims[1] > 1.3 && dims[0] / dims[1] < 1.36, `sent size ${dims}`);
+      assert(sent.thumbs?.length === 1 && sent.thumbs[0].startsWith("data:image/jpeg"), "preview kept for the hub");
+      // A small picture goes up untouched.
+      sent = null;
+      const small = await make(800, 600, 0.8);
+      await attach(small, "small.jpg");
+      await v.locator(".composer textarea").fill("작은 사진");
+      await v.getByRole("button", { name: "보내기", exact: true }).click();
+      for (let i = 0; i < 40 && !sent; i++) await v.waitForTimeout(100);
+      assert(sent?.images?.[0]?.data === small, "small picture is sent as it is");
+      await v.close();
+    });
     if (!dark) await check(`${label}: subagents show beside 자동 허용 and open their conversation`, async () => {
       const v = await browser.newPage({ viewport: { width: w, height: h } });
       const sub = { id: "s1", parentSubagentId: null, provider: "claude", title: "코드 훑어보기", description: null, subtitle: null, status: "running", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };

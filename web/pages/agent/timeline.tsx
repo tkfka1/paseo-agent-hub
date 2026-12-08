@@ -35,24 +35,6 @@ export function appendItem(rows: Row[], item: TimelineItem, timestamp: string, k
   return [...rows, { key, item, timestamp }];
 }
 
-/** A small JPEG preview (longest side 360px) kept by the hub, since Paseo does not record inline images. */
-export function thumbnail(dataUrl: string): Promise<string> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, 360 / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const out = canvas.toDataURL("image/jpeg", 0.8);
-      resolve(out.length < 120_000 ? out : "");
-    };
-    img.onerror = () => resolve("");
-    img.src = dataUrl;
-  });
-}
-
 /** Batches thumbnail lookups from all visible messages into one request. */
 export const thumbCache = new Map<string, Promise<string[]>>();
 
