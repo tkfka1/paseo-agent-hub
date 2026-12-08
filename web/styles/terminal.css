@@ -1,0 +1,35 @@
+/* Terminal pane (xterm), copy/paste, close question. */
+
+.terminal-panel { flex: 1; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-width: 0; background: var(--panel); }
+.terminal-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
+.terminal-screen { flex: 1; min-height: 0; padding: 6px 4px 6px 8px; overflow: hidden; background: #0b0d10; }
+.terminal-screen .xterm { height: 100%; }
+.terminal-keys { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; align-items: center; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--border); }
+.terminal-keys .chip { font-family: ui-monospace, monospace; font-size: 11.5px; }
+.terminal-empty { padding: 10px; }
+@media (pointer: fine) {
+  .terminal-keys { display: none; }
+  .terminal-keys:has(.muted) { display: flex; }
+  .terminal-keys:has(.muted) .chip { display: none; }
+}
+@media (max-width: 760px) {
+  .terminal-panel { border-left: none; border-top: 1px solid var(--border); min-height: 45%; }
+}
+@media (max-width: 720px) {
+  .terminal-panel { min-height: 50%; }
+}
+.agent-page.pane .agent-body.split .terminal-panel { border-left: 0; border-top: 1px solid var(--border); min-height: 40%; }
+.terminal-keys .chip { flex: none; }
+/* terminal: copy / paste buttons over the top-right of the screen */
+.terminal-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.terminal-actions { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; align-items: center; gap: 4px; opacity: .55; transition: opacity .12s; }
+.terminal-wrap:hover .terminal-actions, .terminal-actions:focus-within { opacity: 1; }
+@media (pointer: coarse) {
+  .terminal-actions { opacity: .9; }
+}
+.terminal-actions .chip { font-size: 11px; padding: 2px 8px; background: rgb(30 41 59 / 85%); color: #e2e8f0; border-color: rgb(148 163 184 / 35%); }
+.terminal-note { font-size: 11px; color: #e2e8f0; background: rgb(15 23 42 / 85%); padding: 2px 8px; border-radius: 6px; }
+.term-count { position: absolute; top: -3px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 14px; text-align: center; pointer-events: none; }
+.palette.term-close-dialog { max-width: 440px; }
+.term-close-dialog h2 { margin: 0 0 6px; font-size: 15px; }
+.term-close-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }

@@ -12,6 +12,12 @@ try {
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./vendor/hkaiservice.css";
 import "./styles.css";
+import "./styles/widgets.css";
+import "./styles/favorites.css";
+import "./styles/records.css";
+import "./styles/usage.css";
+import "./styles/terminal.css";
+import "./styles/automation.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
