@@ -1,4 +1,4 @@
-import type { Agent, BoardGroup, Boards, Host, ProviderInfo, Terminal, TimelinePage } from "./types";
+import type { Agent, BoardGroup, Boards, Host, ProviderInfo, Terminal, TimelineItem, TimelinePage } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -135,6 +135,12 @@ export const api = {
     ).then((r) => (providersRefreshed.forEach((fn) => fn(hostId, r.providers)), r)),
   removeHost: (id: string) => request<void>("DELETE", `/api/hosts/${encodeURIComponent(id)}`),
   archived: (hostId: string) => request<Agent[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/archived`),
+  subagents: (hostId: string, agentId: string) => request<{ subagents: Subagent[] }>("GET", `${agentPath(hostId, agentId)}/subagents`),
+  subagentTimeline: (hostId: string, agentId: string, subId: string) =>
+    request<{ entries: Array<{ item: TimelineItem; timestamp: string; seq: number }>; hasOlder: boolean; error: string | null }>(
+      "GET",
+      `${agentPath(hostId, agentId)}/subagents/${encodeURIComponent(subId)}/timeline?limit=150`,
+    ),
   timeline: (hostId: string, agentId: string, cursor?: unknown, fresh = false) =>
     request<TimelinePage>(
       "GET",
@@ -282,6 +288,17 @@ export interface AutoLogEntry {
   summary: string;
 }
 
+export interface Subagent {
+  id: string;
+  parentSubagentId: string | null;
+  provider: string;
+  title: string | null;
+  description: string | null;
+  subtitle: string | null;
+  status: "running" | "completed" | "failed" | "canceled";
+  createdAt: string;
+  updatedAt: string;
+}
 export interface PaseoNotes {
   latest: string | null;
   releases: Array<{ tag: string; version: string; date: string; body: string; url: string }>;

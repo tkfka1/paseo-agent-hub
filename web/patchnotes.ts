@@ -8,8 +8,9 @@ export interface HubNote {
 export const HUB_NOTES: HubNote[] = [
   {
     date: "12/09",
-    title: "새 버전 알림, 패치노트, Paseo 0.20.2",
+    title: "하위 에이전트 보기, 새 버전 알림, Paseo 0.20.2",
     items: [
+      "채팅 머리의 '자동 허용' 옆에 '하위 N' 버튼: 에이전트가 만든 하위 에이전트(Claude의 Task, OpenCode 등)의 목록과 대화를 읽기 전용으로 봄",
       "호스트의 Paseo나 프로바이더(Codex 등)에 새 버전이 나오면 푸시로 알려 줌. 설정 → 알림 → 새 버전에서 끌 수 있고, 6시간마다 확인",
       "허브가 새로 배포되면 왼쪽 메뉴 '패치노트'에 '새' 표시",
       "왼쪽 메뉴를 접는 버튼을 ☰ 하나로 정리",

@@ -115,6 +115,17 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     };
   });
 
+  app.get("/api/hosts/:hostId/agents/:agentId/subagents", async (request) => {
+    const { hostId, agentId } = request.params as Record<string, string>;
+    return { subagents: await manager.connection(hostId).subagents(agentId) };
+  });
+  app.get("/api/hosts/:hostId/agents/:agentId/subagents/:subId/timeline", async (request) => {
+    const { hostId, agentId, subId } = request.params as Record<string, string>;
+    const limit = Math.min(Math.max(Number((request.query as Record<string, string | undefined>).limit ?? 150) || 150, 1), 500);
+    const page = await manager.connection(hostId).subagentTimeline(agentId, subId, limit);
+    return { ...page, entries: slimEntries(hostId, agentId, page.entries) };
+  });
+
   /** 다시 보내기: the agent's last user message again (after an error). Images are not re-sent. */
   app.post("/api/hosts/:hostId/agents/:agentId/retry", async (request) => {
     const { hostId, agentId } = request.params as Record<string, string>;

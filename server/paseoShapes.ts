@@ -62,6 +62,24 @@ export interface TimelinePage {
   hasOlder?: boolean;
 }
 
+export interface SubagentRaw {
+  id: string;
+  parentSubagentId?: string | null;
+  provider: string;
+  title: string | null;
+  description: string | null;
+  subtitle?: string | null;
+  status: "running" | "completed" | "failed" | "canceled";
+  createdAt: string;
+  updatedAt: string;
+  cwd?: string | null;
+}
+export interface SubagentTimelineRaw {
+  rows?: Array<{ item: unknown; timestamp: string; seq: number }>;
+  hasOlder?: boolean;
+  error?: string | null;
+}
+
 /** The daemon calls the hub makes directly on its client. */
 export interface RawClient {
   getDaemonStatus(): Promise<DaemonStatus>;
@@ -78,6 +96,8 @@ export interface RawClient {
   createTerminal(cwd: string, name: string, shell: undefined, options: Record<string, unknown>): Promise<TerminalCreated>;
   captureTerminal(id: string, options: { start: number; stripAnsi: boolean }): Promise<{ lines?: string[] }>;
   killTerminal(id: string): Promise<unknown>;
+  listProviderSubagents(parentAgentId: string): Promise<{ subagents?: SubagentRaw[] }>;
+  fetchProviderSubagentTimeline(parentAgentId: string, subagentId: string, options: { direction: "tail"; limit: number }): Promise<SubagentTimelineRaw>;
 }
 
 /** What the operations in hostOps.ts need from a host connection. */

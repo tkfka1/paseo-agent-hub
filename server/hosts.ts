@@ -584,6 +584,18 @@ export class HostConnection {
     return ops.readAgentFile(this.ref(), agentId, path, maxBytes);
   }
 
+  /** Subagents a provider started inside this agent. Older daemons without the feature give none. */
+  async subagents(agentId: string) {
+    return ops.listSubagents(this.ref(), agentId).catch((e: Error) => {
+      if ((e as { statusCode?: number }).statusCode === 503) throw e;
+      return [];
+    });
+  }
+
+  subagentTimeline(agentId: string, subagentId: string, limit: number) {
+    return ops.subagentTimeline(this.ref(), agentId, subagentId, limit);
+  }
+
   /** Counts from the last 500 timeline items. */
   async agentStats(agentId: string) {
     if (!this.api) throw ops.notConnected();

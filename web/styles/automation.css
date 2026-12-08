@@ -29,3 +29,22 @@
 @media (max-width: 640px) {
   .snippet-list, .fav-bulk .snippet-list { position: fixed; left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); min-width: 0; max-width: none; max-height: 60vh; }
 }
+
+/* Subagents: chip beside 자동 허용, list and conversation in a dialog */
+.mode-chip.subagents-chip { display: inline-flex; align-items: center; gap: 4px; margin-right: 2px; }
+.mode-chip.subagents-chip:not(.on) { background: transparent; box-shadow: inset 0 0 0 1px var(--border); }
+@media (max-width: 700px) {
+  .mode-chip.subagents-chip { padding: 0 7px; }
+  .mode-chip.subagents-chip .subagents-text { display: none; }
+  .mode-chip.subagents-chip svg { width: 15px; height: 15px; }
+}
+.subagents-panel { padding: 12px 14px; max-height: 76dvh; overflow: auto; }
+.subagents-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; position: sticky; top: -12px; background: var(--panel); padding: 4px 0 8px; z-index: 1; flex: none; }
+.subagents-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagents-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.subagent-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.subagent-item:hover { background: var(--soft); }
+.subagent-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.subagent-text strong, .subagent-text .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subagent-meta { white-space: nowrap; }
+.subagent-chat { display: grid; gap: 8px; }

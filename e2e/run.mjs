@@ -190,6 +190,33 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert((await v.locator(".note-release summary").first().innerText()).includes("v9.9.9"), "paseo release title");
       await v.close();
     });
+    if (!dark) await check(`${label}: subagents show beside 자동 허용 and open their conversation`, async () => {
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const sub = { id: "s1", parentSubagentId: null, provider: "claude", title: "코드 훑어보기", description: null, subtitle: null, status: "running", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      let none = false;
+      await v.route("**/subagents", (r) => r.fulfill({ json: { subagents: none ? [] : [sub] } }));
+      await v.route("**/subagents/s1/timeline*", (r) => r.fulfill({ json: { entries: [{ seq: 1, timestamp: new Date().toISOString(), item: { type: "user_message", text: "파일 세 개를 읽어라" } }, { seq: 2, timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "세 파일을 읽었습니다" } }], hasOlder: false, error: null } }));
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      const chip = v.locator(".subagents-chip");
+      await chip.waitFor({ timeout: 15_000 });
+      assert((await chip.getAttribute("aria-label")).includes("1개"), "chip counts subagents");
+      await chip.click();
+      await v.locator(".subagent-item", { hasText: "코드 훑어보기" }).click();
+      await v.waitForSelector("text=세 파일을 읽었습니다");
+      assert(await v.locator(".subagents-panel").isVisible(), "conversation inside the panel");
+      const box = await v.locator(".subagents-panel").boundingBox();
+      assert(box.x >= 0 && box.x + box.width <= w + 1, `panel fits the screen: ${JSON.stringify(box)}`);
+      await v.close();
+      // An agent without subagents has no chip.
+      const q = await browser.newPage({ viewport: { width: w, height: h } });
+      await q.route("**/subagents", (r) => r.fulfill({ json: { subagents: [] } }));
+      await q.goto(B + "/"); await q.fill("input", token); await q.keyboard.press("Enter"); await q.waitForSelector(".app-shell");
+      await q.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await q.waitForSelector(".pane-actions, .agent-head");
+      await q.waitForTimeout(800);
+      assert((await q.locator(".subagents-chip").count()) === 0, "no chip without subagents");
+      await q.close();
+    });
     if (!dark) await check(`${label}: a new hub release is marked 새 on the patch notes menu until opened`, async () => {
       const v = await browser.newPage({ viewport: { width: w, height: h } });
       await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");

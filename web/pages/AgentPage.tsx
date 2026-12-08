@@ -14,6 +14,7 @@ import { type Row, appendItem, AgentCtx, TimelineRow, groupWork, WorkGroup } fro
 import { Composer } from "./agent/composer";
 import { AgentMenu, ModeChip, AutoAcceptChip, StarButton, ModelPicker } from "./agent/controls";
 import { QueuedMessages } from "./agent/queued";
+import { SubagentsChip } from "../components/Subagents";
 import { cachedTimeline, loadTimeline } from "../timelineCache";
 import { lazyNamed } from "../lazy";
 
@@ -222,6 +223,7 @@ export function AgentPage({
         <div className="pane-actions">
           {variant === "pane" ? paneControls : null}
           {agent ? <AutoAcceptChip agent={agent} /> : null}
+          {agent ? <SubagentsChip agent={agent} /> : null}
           {agent ? <ModeChip hostId={hostId} agent={agent} /> : null}
           <button type="button" className={`pane-icon ${noteOf(boards, hostId, agentId) ? "on" : ""}`} title="메모" aria-label="메모" onClick={() => setNoteEditing(true)}>
             <PaneIcon name="memo" />

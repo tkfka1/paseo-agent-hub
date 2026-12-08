@@ -3,7 +3,7 @@
  * HostConnection. Each takes the connection's `HostRef`; the connection keeps one-line methods that call these.
  */
 import type { PaseoApi } from "@getpaseo/client";
-import type { HostRef, TimelinePage, UpdateCheck } from "./paseoShapes.js";
+import type { HostRef, SubagentRaw, TimelinePage, UpdateCheck } from "./paseoShapes.js";
 
 export const notConnected = () => Object.assign(new Error("Host is not connected"), { statusCode: 503 });
 
@@ -154,4 +154,18 @@ export async function runProbe(h: HostRef, command: string, args: string[], done
   } finally {
     await c.killTerminal(id).catch(() => {});
   }
+}
+
+/** Subagents a provider started inside this agent (Claude's Task tool and the like), newest first. */
+export async function listSubagents(h: HostRef, agentId: string): Promise<Array<Omit<SubagentRaw, "cwd">>> {
+  const r = await h.raw.listProviderSubagents(agentId);
+  return [...(r?.subagents ?? [])]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map(({ id, parentSubagentId, provider, title, description, subtitle, status, createdAt, updatedAt }) => ({ id, parentSubagentId: parentSubagentId ?? null, provider, title, description, subtitle: subtitle ?? null, status, createdAt, updatedAt }));
+}
+
+/** The last items of one subagent's conversation, shaped like an agent timeline page. */
+export async function subagentTimeline(h: HostRef, agentId: string, subagentId: string, limit: number): Promise<{ entries: Array<{ item: unknown; timestamp: string; seq: number }>; hasOlder: boolean; error: string | null }> {
+  const r = await h.raw.fetchProviderSubagentTimeline(agentId, subagentId, { direction: "tail", limit });
+  return { entries: r?.rows ?? [], hasOlder: Boolean(r?.hasOlder), error: r?.error ?? null };
 }
