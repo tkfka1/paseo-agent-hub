@@ -339,6 +339,47 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(spoken.length > 0, "nothing was read");
       await v.close();
     });
+    if (w > 900) await check(`${label}: widgets turn off, and sit on the chat side above the message box`, async () => {
+      const setW = (v) => p.evaluate((v) => { const pr = JSON.parse(localStorage.getItem("agent-hub:prefs") || "{}"); pr.widgets = v; localStorage.setItem("agent-hub:prefs", JSON.stringify(pr)); }, v);
+      await setW({ show: false, side: "list" });
+      await p.goto(B + "/#/"); await p.reload(); await p.waitForSelector(".agent-card"); await p.waitForTimeout(600);
+      assert(!(await p.locator(".dock-area").count()), "widgets still shown when off");
+      await setW({ show: true, side: "chat" });
+      await p.reload(); await p.waitForSelector(".agent-card");
+      await p.locator(".agent-card").first().click();
+      await p.waitForSelector(".pane .composer");
+      await p.waitForTimeout(800);
+      const area = await p.locator(".dock-area.dock-area--chat").boundingBox();
+      const composer = await p.locator(".pane .composer").last().boundingBox();
+      const pane = await p.locator(".panes").boundingBox();
+      assert(area && composer && pane, "chat-side widgets missing");
+      assert(area.y + area.height <= composer.y + 2, `widgets cover the message box (${area.y + area.height} > ${composer.y})`);
+      assert(area.x >= pane.x - 2, "widgets are not on the chat side");
+      if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/widgets-chat-${label.replace(/\s/g, "-")}.png` });
+      await setW({ show: true, side: "list" });
+    });
+    if (w <= 900) await check(`${label}: with the keyboard open the chat fits the visible area`, async () => {
+      const k = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
+      await k.addInitScript(() => {
+        // A visualViewport we can shrink like the iOS keyboard does.
+        const vv = new EventTarget();
+        vv.height = innerHeight; vv.width = innerWidth; vv.offsetTop = 0; vv.scale = 1;
+        Object.defineProperty(window, "visualViewport", { value: vv });
+        window.__keyboard = (open) => { vv.height = open ? innerHeight - 330 : innerHeight; vv.dispatchEvent(new Event("resize")); };
+      });
+      await k.goto(B + "/"); await k.fill("input", token); await k.keyboard.press("Enter"); await k.waitForSelector(".app-shell");
+      await k.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      await k.waitForSelector(".composer textarea");
+      await k.evaluate(() => window.__keyboard(true));
+      await k.waitForTimeout(200);
+      const r = await k.evaluate(() => ({ flag: document.documentElement.dataset.keyboard, bottom: document.querySelector(".composer").getBoundingClientRect().bottom, vh: window.visualViewport.height, docW: document.documentElement.scrollWidth, vw: innerWidth }));
+      assert(r.flag === "1" && Math.abs(r.bottom - r.vh) <= 4, `message box bottom ${r.bottom} vs visible ${r.vh}`);
+      assert(r.docW <= r.vw, `page wider than the screen: ${r.docW} > ${r.vw}`);
+      await k.evaluate(() => window.__keyboard(false));
+      await k.waitForTimeout(200);
+      assert(!(await k.evaluate(() => document.documentElement.dataset.keyboard)), "keyboard flag stuck");
+      await k.close();
+    });
     await check(`${label}: ⋯ → 다시 로드 reopens the agent and keeps the conversation`, async () => {
       await p.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await p.waitForSelector(".msg.assistant", { timeout: 15_000 });

@@ -141,6 +141,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   useEffect(() => {
     document.documentElement.style.setProperty("zoom", prefs.scale === 1 ? "" : String(prefs.scale));
   }, [prefs.scale]);
+  useKeyboardViewport();
 
   const attention = agents.filter((a) => bucketOf(a) === "attention").length;
   const offline = hosts.filter((h) => h.enabled && h.status !== "online").length;
@@ -169,6 +170,18 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     if (compact && last) location.replace(href({ page: "agent", ...last }));
   }, [compact, last]);
   const paneOpen = open.length > 0 && !compact;
+  // Widgets: off, in the list's corner, or on the chat side when a chat pane is open (never on phones).
+  const widgetsOn = prefs.widgets?.show ?? prefs.dock ?? true;
+  const widgetsOnChat = (prefs.widgets?.side ?? "list") === "chat" && paneOpen;
+  const widgetArea = (extra: string) => (
+    <div className={`dock-area ${prefs.widgetLayout === "column" ? "dock-area--column" : ""} ${extra}`}>
+      <ArrangeButton />
+      <UsageWidget />
+      <ScratchPad />
+      <Favorites />
+      <Dock />
+    </div>
+  );
   const [list, setList] = useStored("shell-list", { width: 420, hidden: false });
 
   const view = route.page === "dashboard" ? route.view : null;
@@ -309,16 +322,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
         {/* Only beside the agent list: on other pages it would cover the content. */}
-        {route.page !== "dashboard" ? null : (
-          <div className={`dock-area ${prefs.widgetLayout === "column" ? "dock-area--column" : ""}`}>
-            <ArrangeButton />
-            <UsageWidget />
-            <ScratchPad />
-            <Favorites />
-            <Dock />
-          </div>
-        )}
+        {route.page !== "dashboard" || !widgetsOn || widgetsOnChat ? null : widgetArea("")}
       </main>
+      {route.page === "dashboard" && widgetsOn && widgetsOnChat ? widgetArea("dock-area--chat") : null}
 
       <Shortcuts open={paneOpen ? open : []} />
       {paneOpen ? (
@@ -366,6 +372,36 @@ function PushToggle() {
 }
 
 /** Sidebar link with the fullest limit next to it, so it shows without opening the page. */
+
+/**
+ * iOS keeps the page height when the on-screen keyboard opens (and ignores interactive-widget), so
+ * the message box floats above an empty band. Follow the visible area instead while it is smaller.
+ */
+function useKeyboardViewport(): void {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv || !matchMedia("(pointer: coarse)").matches) return;
+    const root = document.documentElement;
+    const fit = () => {
+      const keyboard = window.innerHeight - vv.height > 120;
+      if (keyboard) {
+        root.style.setProperty("--app-height", `${Math.round(vv.height)}px`);
+        root.dataset.keyboard = "1";
+        // iOS scrolls the whole page to show the input; keep the page itself at the top.
+        if (window.scrollY) window.scrollTo(0, 0);
+      } else {
+        root.style.removeProperty("--app-height");
+        delete root.dataset.keyboard;
+      }
+    };
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+    return () => {
+      vv.removeEventListener("resize", fit);
+      vv.removeEventListener("scroll", fit);
+    };
+  }, []);
+}
 
 /** Shown once a widget is moved or resized: puts them all back in the row. */
 function ArrangeButton() {

@@ -131,3 +131,11 @@ body[data-widget-drag] .dock { transition: none; }
 .dock-area--column > .favorites { order: 2; }
 .dock-area--column > .scratch, .dock-area--column > .scratch-chip:not(.arrange-chip) { order: 3; }
 .dock-area--column > .dock:not(.usage-widget):not(.favorites):not(.scratch):not(.scratch-chip) { order: 4; }
+
+/* 위젯 위치: 채팅 쪽 — over the chat panes' bottom-right, above their message box. */
+.dock-area.dock-area--chat {
+  position: fixed; right: 18px; bottom: 112px; left: auto; z-index: 65;
+  max-width: min(760px, calc(100vw - var(--list-w, 420px) - 60px)); max-height: calc(100dvh - 180px);
+  display: flex; flex-wrap: wrap; align-items: flex-end; align-content: flex-end; justify-content: flex-end; gap: 8px; pointer-events: none;
+}
+.dock-area.dock-area--chat.dock-area--column { flex-direction: column; flex-wrap: nowrap; align-items: flex-end; gap: 6px; }

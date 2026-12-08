@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useNow, usePrefs, useStored } from "../hooks";
+import { useNow, useStored } from "../hooks";
 import { useLive } from "../live";
 import { isOpen, openAgent, opensInTab, useRoute, toggleHref } from "../router";
 import { bucketOf, lastActivity, quotaLabel, turnTiming, type Agent } from "../types";
@@ -11,7 +11,6 @@ import { useFloating } from "../floating";
 /** Bottom-right: agents that need attention, then the ones running. Click to open. */
 export function Dock() {
   const { agents, hosts } = useLive();
-  const [prefs] = usePrefs();
   const [state, setState] = useStored("dock", { collapsed: false });
   const route = useRoute();
   const now = useNow(30_000);
@@ -27,7 +26,7 @@ export function Dock() {
   const errors = top.filter(isError).sort(byRecent);
   const attention = top.filter((a) => bucketOf(a) === "attention" && !isError(a)).sort(byRecent);
   const running = top.filter((a) => bucketOf(a) === "running").sort(byRecent);
-  if (!prefs.dock || route.page === "agent" || (!attention.length && !running.length && !errors.length)) return null;
+  if (route.page === "agent" || (!attention.length && !running.length && !errors.length)) return null;
   const row = (a: Agent) => {
     const ref = { hostId: a.hostId, agentId: a.id };
     // What Paseo says the agent is waiting for, in words.
