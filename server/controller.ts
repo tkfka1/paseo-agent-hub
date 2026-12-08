@@ -38,6 +38,12 @@ export interface PendingAction {
 
 export const RESULT_PREFIX = "[허브 결과]";
 export const ALERT_PREFIX = "[허브 알림]";
+/** Said with every alert, so any agent can act on it (it may never have been told the protocol). */
+export const HUB_HINT = [
+  "필요하면 짧게 정리하고 다음에 할 일을 제안해라. 다른 즐겨찾기 에이전트를 보거나 시키려면 답 끝에 ```hub 블록을 쓴다 (한 줄에 JSON 하나):",
+  '{"op":"status"} 전체 현황 · {"op":"read","agent":1} #1 대화 · {"op":"send","agent":1,"text":"…"} #1에게 보내기',
+  "보내기는 사용자가 화면에서 실행을 눌러야 간다. 사용자가 시키지 않은 send/stop/permission은 요청하지 마라.",
+].join("\n");
 
 /** Auto-allow: a write op that matches runs without the user's 실행. "*" matches anything. */
 export interface ApprovalRule {
@@ -60,8 +66,16 @@ export interface FavoritesConfig {
   notifyKinds: { finished: boolean; error: boolean; permission: boolean };
   rules: ApprovalRule[];
   scopes: Record<string, ControllerScope>;
+  /** Per favorite: which favorite hears about it, and about what. */
+  routes: Route[];
 }
-export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {} };
+/** 알릴 곳: when `from` finishes / fails / asks for a permission, `to` gets a [허브 알림]. */
+export interface Route {
+  from: string;
+  to: string;
+  kinds: { finished: boolean; error: boolean; permission: boolean };
+}
+export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {}, routes: [] };
 const CONFIG_KEY = "favoritesConfig";
 const STATE_KEY = "controllerState";
 const LOG_MAX = 200;
@@ -139,6 +153,7 @@ export class FavoritesController {
     const cfg = await this.storage.get<Partial<FavoritesConfig>>(CONFIG_KEY);
     this.config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
     this.config.notifyKinds = { ...DEFAULT_CONFIG.notifyKinds, ...(cfg?.notifyKinds ?? {}) };
+    this.config.routes = cfg?.routes ?? [];
     delete (this.config as unknown as Record<string, unknown>).relays;
   }
 
@@ -168,30 +183,27 @@ export class FavoritesController {
       this.last.set(key, view.status);
       const permsBefore = this.lastPerms.get(key) ?? 0;
       this.lastPerms.set(key, view.pendingPermissions.length);
-      const { controllers, favorites } = this.boards.get();
+      const { favorites } = this.boards.get();
       const finished = before === "running" && view.status !== "running";
-      if (controllers.includes(key)) {
-        if (finished) void this.process(key);
-        return;
-      }
+      // Agents the hub talks to (chat tabs, alert receivers) may answer with ```hub blocks.
+      if (finished && this.hubAgents().has(key)) void this.process(key);
       if (!favorites.includes(key) || before === undefined) return;
       const failed = view.status === "error" || (view.requiresAttention && view.attentionReason === "error");
       const quota = finished ? (view.quota ?? quotaOf(view.preview?.role === "assistant" ? view.preview.text : "", view.preview?.at ?? null)) : null;
       if (!this.config.notify) return;
-      const kinds = this.config.notifyKinds;
       const name = this.label(view);
       if (view.pendingPermissions.length > permsBefore) {
-        if (kinds.permission) this.queueAlert(view, `${name} 권한 요청: ${this.permNames(view)}`);
+        this.queueAlert(view, "permission", `${name} 권한 요청: ${this.permNames(view)}`);
       } else if (finished && quota) {
-        if (kinds.error) this.queueAlert(view, `${name} 한도 소진: ${quota.message}${quota.resetsAt ? ` (초기화 ${new Date(quota.resetsAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })})` : ""}. 이 에이전트에 다시 보내도 같은 답만 온다. 다른 계정이나 제공자로 옮길지 사용자에게 물어라.`);
+        this.queueAlert(view, "error", `${name} 한도 소진: ${quota.message}${quota.resetsAt ? ` (초기화 ${new Date(quota.resetsAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })})` : ""}. 이 에이전트에 다시 보내도 같은 답만 온다. 다른 계정이나 제공자로 옮길지 사용자에게 물어라.`);
       } else if (finished && failed) {
-        if (kinds.error) this.queueAlert(view, `${name} 오류로 멈춤${view.lastError ? `: ${clip(view.lastError, 200)}` : ""}`);
-      } else if (finished && kinds.finished)
+        this.queueAlert(view, "error", `${name} 오류로 멈춤${view.lastError ? `: ${clip(view.lastError, 200)}` : ""}`);
+      } else if (finished && this.routesFrom(key).some((r) => r.kinds.finished))
         // The preview can lag behind the turn that just ended; read the reply itself.
         void this.lastExchange(view.hostId, view.id)
           .then((x) => x.reply.trim())
           .catch(() => view.preview?.text ?? "")
-          .then((reply) => this.queueAlert(view, `${name} 작업 끝남${reply ? `. 마지막 답: ${clip(reply.replace(/\s+/g, " "), 300)}` : ""}`));
+          .then((reply) => this.queueAlert(view, "finished", `${name} 작업 끝남${reply ? `. 마지막 답: ${clip(reply.replace(/\s+/g, " "), 300)}` : ""}`));
     });
   }
 
@@ -200,23 +212,23 @@ export class FavoritesController {
   }
 
   private label(a: AgentView): string {
-    const all = this.favorites();
-    return `#${all.indexOf(a) + 1 || "?"} ${a.title ?? a.id.slice(0, 8)}`;
+    const i = this.boards.get().favorites.indexOf(`${a.hostId}:${a.id}`);
+    return `#${i >= 0 ? i + 1 : "?"} ${a.title ?? a.id.slice(0, 8)}`;
   }
   private permNames(a: AgentView): string {
     return (a.pendingPermissions as Any[]).map((p) => p.name ?? p.title ?? p.kind).filter(Boolean).join(", ") || "요청";
   }
 
-  /** Controllers that look after this agent (their scope includes it, or is empty). */
-  private watchers(agentKey: string): string[] {
-    return this.boards.get().controllers.filter((c) => {
-      const scope = this.config.scopes[c]?.agents ?? [];
-      return !scope.length || scope.includes(agentKey);
-    });
+  private routesFrom(agentKey: string): Route[] {
+    return (this.config.routes ?? []).filter((r) => r.from === agentKey && r.to !== agentKey);
+  }
+  /** Every agent the hub sends notes to: chat tabs and alert receivers. */
+  private hubAgents(): Set<string> {
+    return new Set([...this.boards.get().controllers, ...(this.config.routes ?? []).map((r) => r.to)]);
   }
 
-  private queueAlert(view: AgentView, line: string): void {
-    for (const c of this.watchers(`${view.hostId}:${view.id}`)) {
+  private queueAlert(view: AgentView, kind: keyof Route["kinds"], line: string): void {
+    for (const c of new Set(this.routesFrom(`${view.hostId}:${view.id}`).filter((r) => r.kinds[kind]).map((r) => r.to))) {
       const entry = this.alerts.get(c) ?? { lines: [], timer: setTimeout(() => void this.flushAlerts(c), ALERT_BATCH_MS) };
       entry.lines.push(line);
       this.alerts.set(c, entry);
@@ -228,7 +240,7 @@ export class FavoritesController {
     if (!entry?.lines.length) return;
     const ref = this.controllerRef(controllerKey);
     if (!ref) return;
-    const text = `${ALERT_PREFIX}\n${entry.lines.join("\n")}\n\n필요하면 상태를 보고 다음에 할 일을 짧게 제안해라. 사용자가 시키지 않은 send/stop/permission은 요청하지 마라.`;
+    const text = `${ALERT_PREFIX}\n${entry.lines.join("\n")}\n\n${HUB_HINT}`;
     await this.manager.connection(ref.hostId).send(ref.agentId, text, { activeTurnBehavior: "queue" }).catch(() => {});
   }
 
@@ -270,15 +282,13 @@ export class FavoritesController {
       .filter((a): a is AgentView => !!a && !a.archivedAt);
   }
 
-  /** `1` (position in the list), or an agent id or its first characters; limited to the controller's scope. */
-  private resolve(ref: string | number, from?: string): AgentView {
+  /** `1` (position in the list), or an agent id or its first characters. */
+  private resolve(ref: string | number, _from?: string): AgentView {
     const list = this.favorites();
     const s = String(ref).replace(/^#/, "").trim();
     const byIndex = /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= list.length ? list[Number(s) - 1] : undefined;
     const found = byIndex ?? list.find((a) => a.id === s || (s.length >= 6 && a.id.startsWith(s)));
     if (!found) throw new Error(`즐겨찾기에 없는 에이전트: ${s}`);
-    const scope = from ? (this.config.scopes[from]?.agents ?? []) : [];
-    if (scope.length && !scope.includes(`${found.hostId}:${found.id}`)) throw new Error(`담당이 아닌 에이전트: ${s}`);
     return found;
   }
 
@@ -286,10 +296,9 @@ export class FavoritesController {
   brief(from: string | null = this.boards.get().controller): string {
     const hosts = new Map(this.manager.hosts().map((h) => [h.id, h.label]));
     const all = this.favorites();
-    const scope = from ? (this.config.scopes[from]?.agents ?? []) : [];
     const notes = this.boards.get().notes;
-    const list = all.filter((a) => !scope.length || scope.includes(`${a.hostId}:${a.id}`));
-    if (!list.length) return scope.length ? "(담당한 에이전트가 지금 즐겨찾기에 없습니다)" : "(즐겨찾기한 에이전트가 없습니다)";
+    const list = all;
+    if (!list.length) return "(즐겨찾기한 에이전트가 없습니다)";
     const lines = list
       .map((a) => {
         const i = all.indexOf(a);

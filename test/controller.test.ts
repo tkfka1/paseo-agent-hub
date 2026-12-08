@@ -56,38 +56,69 @@ test("controller requests, log and settings survive a restart", async () => {
   assert.equal((mem.get("controllerState") as any).pending.length, 0);
 });
 
-test("alerts to controllers: master switch and each kind", async () => {
+test("alerts: the master switch turns every route off", async () => {
   const { FavoritesController } = await import("../server/controller.ts");
   const { BoardStore } = await import("../server/boards.ts");
   const mem = new Map<string, unknown>();
   const storage: any = { get: async (k: string) => mem.get(k), set: async (k: string, v: unknown) => void mem.set(k, v) };
   let onAgent: (v: any) => void = () => {};
   const sent: string[] = [];
-  const view = (patch: any) => ({ hostId: "h", id: "w", title: "일꾼", status: "idle", pendingPermissions: [], requiresAttention: false, attentionReason: null, lastError: null, preview: null, archivedAt: null, ...patch });
-  const manager: any = {
-    on: (ev: string, fn: any) => ev === "agent" && (onAgent = fn),
-    agents: () => [view({})],
-    hosts: () => [],
-    connection: () => ({ send: async (_id: string, text: string) => void sent.push(text), api: { agents: { ref: () => ({ timeline: { refetch: async () => ({ entries: [{ item: { type: "assistant_message", text: "완료" } }] }) } }) } } }),
-  };
+  const view = (patch: any) => ({ hostId: "h", id: "w", title: "일꾼", status: "idle", pendingPermissions: [], requiresAttention: false, attentionReason: null, lastError: null, preview: null, quota: null, archivedAt: null, ...patch });
+  const manager: any = { on: (ev: string, fn: any) => ev === "agent" && (onAgent = fn), agents: () => [view({})], hosts: () => [], connection: () => ({ send: async (_id: string, text: string) => void sent.push(text) }) };
   const boards = new BoardStore(storage);
   await boards.load();
-  await boards.setController("h:c");
   await boards.setFavorite("h", "w", true);
   const c = new FavoritesController(manager, boards, () => {}, storage);
   await c.load();
   c.start();
+  await c.setConfig({ routes: [{ from: "h:w", to: "h:r", kinds: { finished: false, error: true, permission: true } }] });
   const run = async (patch: any) => {
     onAgent(view({ status: "running" }));
     onAgent(view(patch));
     await new Promise((r) => setTimeout(r, 5300));
   };
-  await c.setConfig({ notifyKinds: { finished: false, error: true, permission: true } });
   await run({});
-  assert.equal(sent.length, 0, "작업 끝남 off");
+  assert.equal(sent.length, 0, "작업 끝남 not routed");
   await run({ status: "error", lastError: "boom" });
-  assert.match(sent.at(-1) ?? "", /오류로 멈춤: boom/);
+  assert.match(sent.at(-1) ?? "", /#1 일꾼 오류로 멈춤: boom/);
   await c.setConfig({ notify: false });
   await run({ status: "error", lastError: "again" });
   assert.equal(sent.length, 1, "master switch off");
+});
+
+test("routes: each favorite's finished / error / permission go to the agent chosen for it", async () => {
+  const { FavoritesController } = await import("../server/controller.ts");
+  const { BoardStore } = await import("../server/boards.ts");
+  const mem = new Map<string, unknown>();
+  const storage: any = { get: async (k: string) => mem.get(k), set: async (k: string, v: unknown) => void mem.set(k, v) };
+  let onAgent: (v: any) => void = () => {};
+  const sent: Array<[string, string]> = [];
+  const view = (id: string, patch: any = {}) => ({ hostId: "h", id, title: id, status: "idle", pendingPermissions: [], requiresAttention: false, attentionReason: null, lastError: null, preview: null, quota: null, archivedAt: null, ...patch });
+  const manager: any = {
+    on: (ev: string, fn: any) => ev === "agent" && (onAgent = fn),
+    agents: () => ["a", "b", "c"].map((id) => view(id)),
+    hosts: () => [],
+    connection: () => ({ send: async (id: string, text: string) => void sent.push([id, text]), api: { agents: { ref: () => ({ timeline: { refetch: async () => ({ entries: [{ item: { type: "assistant_message", text: "완료" } }] }) } }) } } }),
+  };
+  const boards = new BoardStore(storage);
+  await boards.load();
+  for (const id of ["a", "b", "c"]) await boards.setFavorite("h", id, true);
+  const c = new FavoritesController(manager, boards, () => {}, storage);
+  await c.load();
+  c.start();
+  await c.setConfig({ routes: [{ from: "h:a", to: "h:b", kinds: { finished: true, error: false, permission: false } }, { from: "h:c", to: "h:b", kinds: { finished: false, error: true, permission: false } }] });
+  const turn = async (id: string, patch: any = {}) => {
+    onAgent(view(id, { status: "running" }));
+    onAgent(view(id, patch));
+  };
+  await turn("a");
+  await turn("c");
+  await turn("c", { status: "error", lastError: "boom" });
+  await new Promise((r) => setTimeout(r, 5300));
+  assert.equal(sent.length, 1, "one batched alert to b");
+  assert.equal(sent[0][0], "b");
+  assert.match(sent[0][1], /#1 a 작업 끝남/);
+  assert.match(sent[0][1], /#3 c 오류로 멈춤: boom/);
+  assert.doesNotMatch(sent[0][1], /c 작업 끝남/, "c's finished is not routed");
+  assert.match(sent[0][1], /```hub/, "the receiver is told how to act");
 });

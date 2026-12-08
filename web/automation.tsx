@@ -103,7 +103,7 @@ export function AutomationPanel() {
         <span>% 넘게 쓰면 이 기기들에 알림</span>
         <label className="checkbox">
           <input type="checkbox" checked={a.toController} onChange={(e) => void save({ usageAlert: { ...a, toController: e.target.checked } })} />
-          관제 에이전트에게도
+          대화창 에이전트에게도
         </label>
         <button
           type="button"

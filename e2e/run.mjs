@@ -221,21 +221,25 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         assert(Math.min(...bottoms) <= 16, `widgets jumped up with a pane open: ${bottoms}`);
       }
     });
-    await check(`${label}: 관제 alert switch and kinds save`, async () => {
-      await api("PUT", "/api/favorites/config", { notify: true, notifyKinds: { finished: true, error: true, permission: true } });
-      await api("PUT", "/api/boards/controller", { hostId: agents[1].hostId, agentId: agents[1].agentId });
+    await check(`${label}: each favorite picks who hears about it (알릴 곳)`, async () => {
+      await api("PUT", "/api/favorites/config", { notify: true, routes: [] });
+      await api("PUT", `/api/hosts/${agents[1].hostId}/agents/${agents[1].agentId}/favorite`, { on: true });
       await p.goto(B + "/#/favorites");
-      await p.waitForSelector(".fav-alerts");
-      await p.locator(".fav-alerts .fav-kinds button:text-is('작업 끝남')").click();
-      await p.waitForTimeout(500);
-      let cfg = (await api("GET", "/api/favorites/config"));
-      assert(cfg.notifyKinds.finished === false && cfg.notifyKinds.error === true, `kinds: ${JSON.stringify(cfg.notifyKinds)}`);
+      await p.waitForSelector(".fav-rows li");
+      const first = p.locator(".fav-rows li").first();
+      await first.locator(".fav-expand").click();
+      await first.locator(".fav-detail select[aria-label='알릴 에이전트']").selectOption({ index: 1 });
+      await p.waitForTimeout(600);
+      await first.locator(".fav-detail .fav-kinds button:text-is('작업 끝남')").click();
+      await p.waitForTimeout(600);
+      const cfg = await api("GET", "/api/favorites/config");
+      assert(cfg.routes.length === 1 && cfg.routes[0].kinds.finished === false && cfg.routes[0].kinds.error === true, `routes: ${JSON.stringify(cfg.routes)}`);
+      assert(/→/.test(await first.locator(".fav-host").innerText()), "row does not show where it goes");
       await p.locator(".fav-switch input").uncheck();
       await p.waitForTimeout(500);
-      cfg = await api("GET", "/api/favorites/config");
-      assert(cfg.notify === false, "switch did not turn off");
-      assert(await p.locator(".fav-alerts .fav-kinds button").first().isDisabled(), "kinds should be disabled while off");
-      await api("PUT", "/api/favorites/config", { notify: true, notifyKinds: { finished: true, error: true, permission: true } });
+      assert((await api("GET", "/api/favorites/config")).notify === false, "switch did not turn off");
+      await api("PUT", "/api/favorites/config", { notify: true, routes: [] });
+      await api("PUT", `/api/hosts/${agents[1].hostId}/agents/${agents[1].agentId}/favorite`, { on: false });
       if (process.env.E2E_SHOTS) await p.locator(".fav-list").screenshot({ path: `${process.env.E2E_SHOTS}/favorites-${label.replace(/\s/g, "-")}.png` });
     });
     if (w > 900) await check(`${label}: closing a terminal asks, 화면만 닫기 keeps it, 터미널도 끄기 stops it`, async () => {

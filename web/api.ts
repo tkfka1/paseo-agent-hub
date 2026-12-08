@@ -261,6 +261,7 @@ export interface FavoritesConfig {
   notifyKinds: { finished: boolean; error: boolean; permission: boolean };
   rules: Array<{ id: string; op: "send" | "stop" | "permission" | "*"; agent: string; from: string }>;
   scopes: Record<string, { agents: string[]; wiki: string[] }>;
+  routes: Array<{ from: string; to: string; kinds: { finished: boolean; error: boolean; permission: boolean } }>;
 }
 
 export interface AutoRule {

@@ -14,12 +14,10 @@ The UI is in Korean.
 - Boxes snap to a grid: drag any edge or corner to resize (whole columns, whole cards), double-click to reset. Each box shows a few cards and scrolls for the rest.
 - Running agents show when the turn started and for how long; finished ones how long the last turn took (cards, the bottom-right list, the pane header).
 - **Favorites**: ★ in an agent's header stars it; starred agents are listed bottom-right, between the memo and the status list (kept on the hub); drag rows there or on the favorites page to reorder.
-- **Favorite agents** page: starred agents one per line, and beside them the chat with a controller agent (any Paseo agent, created from the page or picked). It works across every host without linking them and without an LLM API: the controller ends a reply with a ```hub block (status, read, send, stop, permission), the hub runs it through its own connections and sends the result back. Reads run right away; send, stop and permission wait for 실행 on the page.
-  Several controllers can be saved: tabs above the chat switch between them (+ 추가 adds one, × takes one off the list without deleting the agent), and each keeps handling its own requests.
-  - Waiting requests and the log (last 200) are stored, so they survive restarts. **모두 실행 / 모두 취소** handle them together.
-  - **자동 알림**: when a favorite finishes, fails or asks for a permission, its controllers get a short `[허브 알림]` (batched over 5 seconds). A switch on the favorites page turns it on or off, and chips pick which of 작업 끝남, 오류 and 권한 요청 are sent.
-  - In the list: ▸ opens a row with the last reply, permission requests (허용 / 거절 right there) and a line to send it a message; tick rows to send one message to several.
-  - **관제 설정**: per controller, which favorites it looks after and which wiki documents it gets as context (agent memos go along too); **자동 허용 규칙** run matching send / stop / permission requests without 실행 (not after 5 automatic rounds in a row).
+- **Favorite agents** page: starred agents one per line; ▸ opens a row with its last reply, permission requests (허용 / 거절), a line to send it a message and its 알릴 곳; tick rows to send one message to several.
+  - **대화창**: beside the list, chat with favorites in tabs (+ 대화창 추가 picks a favorite, or makes a new agent that becomes one). The agent there can see the others and ask the hub to act on them with ```hub blocks (status and read run at once; send, stop and permission wait for 실행). 현황 알려주기 sends it the list.
+  - **알릴 곳**: per favorite, which favorite hears when it finishes, fails or asks for a permission (each of the three on or off), as a short `[허브 알림]` batched over 5 seconds. The row shows "→ name"; 알림 · 규칙 lists all of them, and a switch turns every alert off.
+  - Waiting requests and the log (last 200) are stored, so they survive restarts. **모두 실행 / 모두 취소** handle them together. **자동 허용 규칙** (알림 · 규칙) run matching send / stop / permission requests without 실행 (not after 5 automatic rounds in a row). The open chat's agent can get chosen wiki documents as context (each agent's memo goes along too).
 - Filters for host, workspace, and provider; tiny status counters; a bottom-right list of agents that need attention, failed (오류, with the error on hover) or are running. Next to it, a small shared memo (kept on the hub, same on every device) that saves as you type.
 - The bottom-right widgets (memo, favorites, attention/running list, and **usage**: each tool's 5시간 / 주간 / 월간 use, fullest first) can be dragged anywhere by their header and resized from the corner (double-click the corner for the original size). **정렬** puts them all back in the row. Settings → 오른쪽 아래 위젯 배치 lays them side by side or stacks them in one column. Positions are kept per device.
 - **Memos** on any agent, **multi-select** for moving, archiving, or answering many at once, and **restore** for archived agents ("다시 시작").
@@ -137,10 +135,10 @@ The hub also refreshes each host's providers on its own: shortly after it connec
 
 ### Automation (Settings → 자동화)
 
-- **사용량 경고**: when an account passes a threshold (90% by default), a push notification to every subscribed device and, optionally, a note to the favorites' controllers. Checked every 5 minutes; each limit warns once until it resets; the same account on several hosts counts once.
+- **사용량 경고**: when an account passes a threshold (90% by default), a push notification to every subscribed device and, optionally, a note to the agents open in the favorites' chat tabs. Checked every 5 minutes; each limit warns once until it resets; the same account on several hosts counts once.
 - **예약 보내기**: a message to an agent at a time of day, on chosen weekdays or once on a date (hub time zone, Asia/Seoul by default).
 - **지시 모음**: saved prompts; ☰ next to the message box (and in the favorites' bulk send) puts one into the box.
-- **한도 소진**: an agent whose last reply only says its usage limit ran out ("quota reached", "usage limit", …) shows 한도 소진 with when it resets on its card, its favorites row and in the bottom-right list (with errors); the controller and push notifications say so too.
+- **한도 소진**: an agent whose last reply only says its usage limit ran out ("quota reached", "usage limit", …) shows 한도 소진 with when it resets on its card, its favorites row and in the bottom-right list (with errors); alerts to other favorites and push notifications say so too.
 - **다시 보내기**: an agent that stopped with an error has ↻ in the bottom-right list and a button in its favorites row; it sends the last message again.
 - **다시 로드** (⋯ in the agent's header, and in a failed favorite's row): Paseo reopens the provider session with the current settings; the conversation stays, a running turn stops.
 

@@ -20,7 +20,7 @@ function lastReply(entries: Array<{ item: any }>): string {
 }
 
 /** Under a favorite row: its last reply, its permission requests (allow / deny here), and a line to send it something. */
-export function FavDetail({ agent }: { agent: Agent }) {
+export function FavDetail({ agent, route }: { agent: Agent; route?: React.ReactNode }) {
   const [reply, setReply] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -76,6 +76,7 @@ export function FavDetail({ agent }: { agent: Agent }) {
           </button>
         </div>
       ) : null}
+      {route ? <div className="fav-detail-route">{route}</div> : null}
       <div className="fav-reply">{reply == null ? <span className="muted small">불러오는 중…</span> : reply.trim() ? <Markdown text={reply.length > 4000 ? `${reply.slice(0, 4000)}…` : reply} /> : <span className="muted small">(아직 답이 없습니다)</span>}</div>
       <div className="fav-send">
         <input
@@ -132,6 +133,38 @@ export function BulkSend({ targets, onDone }: { targets: Agent[]; onDone: () => 
 }
 
 const KIND_LABEL = { finished: "작업 끝남", error: "오류", permission: "권한 요청" } as const;
+const ALL_KINDS = { finished: true, error: true, permission: true };
+
+/** One favorite's 알릴 곳: the agent that hears about it, and which of 작업 끝남 / 오류 / 권한 요청. */
+export function RouteEditor({ from, config, favorites, save }: { from: string; config: FavoritesConfig; favorites: Agent[]; save: (patch: Partial<FavoritesConfig>) => void }) {
+  const routes = config.routes ?? [];
+  const mine = routes.find((r) => r.from === from);
+  const set = (next: FavoritesConfig["routes"][number] | null) => save({ routes: [...routes.filter((r) => r.from !== from), ...(next ? [next] : [])] });
+  return (
+    <span className="fav-route">
+      <span className="muted small">끝나면 →</span>
+      <select value={mine?.to ?? ""} onChange={(e) => set(e.target.value ? { from, to: e.target.value, kinds: mine?.kinds ?? ALL_KINDS } : null)} aria-label="알릴 에이전트">
+        <option value="">알리지 않음</option>
+        {favorites
+          .filter((a) => keyOf(a) !== from)
+          .map((a) => (
+            <option key={keyOf(a)} value={keyOf(a)}>
+              {a.title || "(제목 없음)"}
+            </option>
+          ))}
+      </select>
+      {mine ? (
+        <span className="fav-kinds compact" role="group" aria-label="알릴 일">
+          {(Object.keys(KIND_LABEL) as Array<keyof typeof KIND_LABEL>).map((k) => (
+            <button key={k} type="button" className="hk-chip rec-chip-sm" aria-pressed={mine.kinds[k]} onClick={() => set({ ...mine, kinds: { ...mine.kinds, [k]: !mine.kinds[k] } })}>
+              {KIND_LABEL[k]}
+            </button>
+          ))}
+        </span>
+      ) : null}
+    </span>
+  );
+}
 
 /** 작업 끝남 / 오류 / 권한 요청: which changes go to the controllers. */
 export function AlertKinds({ config, save, compact }: { config: FavoritesConfig; save: (patch: Partial<FavoritesConfig>) => void; compact?: boolean }) {
@@ -156,12 +189,11 @@ export function AlertKinds({ config, save, compact }: { config: FavoritesConfig;
 
 const OP_LABEL: Record<string, string> = { "*": "모든 동작", send: "보내기", stop: "멈추기", permission: "권한 응답" };
 
-/** 알림, 담당·맥락 (current controller), 자동 허용 규칙. */
+/** 알릴 곳 for every favorite at once, the wiki context of the open chat, and auto-allow rules. */
 export function ControllerSettings({
   config,
   favorites,
   controllerKey,
-  controllers,
   nameOf,
 }: {
   config: FavoritesConfig;
@@ -182,32 +214,26 @@ export function ControllerSettings({
 
   return (
     <details className="fav-settings">
-      <summary>관제 설정</summary>
+      <summary>알림 · 규칙</summary>
       {error ? <p className="error small">{error}</p> : null}
 
       <section>
-        <h3>자동 알림</h3>
-        <label className="fav-check">
-          <input type="checkbox" checked={config.notify} onChange={(e) => save({ notify: e.target.checked })} />
-          즐겨찾기 에이전트가 작업을 끝내거나, 오류가 나거나, 권한을 요청하면 관제 에이전트에게 바로 알립니다 (5초 안의 일은 묶어서).
-        </label>
-        <AlertKinds config={config} save={save} />
+        <h3>누가 누구에게 알리나</h3>
+        <p className="muted small">에이전트마다 받을 에이전트와 알릴 일을 고릅니다. 줄을 펼쳐서도 바꿀 수 있습니다. 5초 안의 일은 묶어서 보냅니다.</p>
+        <ul className="fav-routes">
+          {favorites.map((a) => (
+            <li key={keyOf(a)}>
+              <span className="fav-route-from">{a.title || "(제목 없음)"}</span>
+              <RouteEditor from={keyOf(a)} config={config} favorites={favorites} save={save} />
+            </li>
+          ))}
+        </ul>
       </section>
 
       {scope && controllerKey ? (
         <section>
-          <h3>{nameOf(controllerKey)}의 담당</h3>
-          <p className="muted small">고르지 않으면 모든 즐겨찾기를 맡습니다. 고르면 그 에이전트만 보고, 알림도 그 에이전트 것만 받습니다.</p>
-          <div className="fav-checks">
-            {favorites.map((a) => (
-              <label key={keyOf(a)} className="fav-check">
-                <input type="checkbox" checked={scope.agents.includes(keyOf(a))} onChange={() => setScope({ ...scope, agents: toggle(scope.agents, keyOf(a)) })} />
-                {a.title || "(제목 없음)"}
-              </label>
-            ))}
-          </div>
-          <h3>맥락으로 줄 위키 문서</h3>
-          <p className="muted small">현황을 알려 줄 때 이 문서들을 함께 보냅니다. 즐겨찾기 에이전트의 메모도 같이 갑니다.</p>
+          <h3>{nameOf(controllerKey)}에게 줄 위키 문서</h3>
+          <p className="muted small">현황을 알려 줄 때 이 문서들을 함께 보냅니다. 각 에이전트의 메모도 같이 갑니다.</p>
           {wiki.length ? (
             <div className="fav-checks">
               {wiki.map((d) => (
@@ -231,7 +257,7 @@ export function ControllerSettings({
             {config.rules.map((r) => (
               <li key={r.id}>
                 <span>
-                  <b>{favName(r.agent)}</b>에게 <b>{OP_LABEL[r.op]}</b> · {r.from === "*" ? "모든 관제" : nameOf(r.from)}
+                  <b>{favName(r.agent)}</b>에게 <b>{OP_LABEL[r.op]}</b> · {r.from === "*" ? "누가 요청하든" : `${nameOf(r.from)}의 요청`}
                 </span>
                 <button type="button" className="link-btn small" onClick={() => save({ rules: config.rules.filter((x) => x.id !== r.id) })}>
                   빼기
@@ -256,11 +282,11 @@ export function ControllerSettings({
               </option>
             ))}
           </select>
-          <select value={rule.from} onChange={(e) => setRule({ ...rule, from: e.target.value })} aria-label="관제 에이전트">
-            <option value="*">모든 관제</option>
-            {controllers.map((k) => (
-              <option key={k} value={k}>
-                {nameOf(k)}
+          <select value={rule.from} onChange={(e) => setRule({ ...rule, from: e.target.value })} aria-label="요청한 에이전트">
+            <option value="*">누가 요청하든</option>
+            {favorites.map((a) => (
+              <option key={keyOf(a)} value={keyOf(a)}>
+                {a.title || "(제목 없음)"}
               </option>
             ))}
           </select>

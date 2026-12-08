@@ -42,7 +42,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
 
   /** The controller's job and the hub-block protocol it uses to see and act on the favorites. */
   const CONTROLLER_ROLE = [
-    "너는 사용자가 즐겨찾기한 에이전트들을 관리하는 관제 에이전트다. 한국어로 짧고 분명하게 답한다.",
+    "너는 사용자의 즐겨찾기 에이전트 중 하나다. 다른 즐겨찾기 에이전트의 상태를 보고, 시키면 대신 지시한다. 한국어로 짧고 분명하게 답한다.",
     "에이전트들은 여러 호스트에 있다. 직접 접근하지 말고, 허브에 요청한다: 답변 맨 끝에 ```hub 코드 블록을 쓰고 한 줄에 JSON 요청 하나씩 넣는다.",
     '  {"op":"status"}  즐겨찾기 전체 현황',
     '  {"op":"read","agent":1,"limit":10}  #1의 최근 대화',
@@ -71,8 +71,9 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
       .agents.create({
         config: { provider: `${body.provider}/${body.model}` },
         prompt,
-        title: "즐겨찾기 관제",
+        title: "즐겨찾기 정리",
       } as any);
+    await boards.setFavorite(body.hostId, handle.id, true);
     await boards.setController(`${body.hostId}:${handle.id}`);
     publishBoards();
     return { hostId: body.hostId, agentId: handle.id };
@@ -81,7 +82,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   /** Sends the controller the current favorites list (the user's "현황 알려주기"). */
   app.post("/api/favorites/brief", async () => {
     const key = boards.get().controller;
-    if (!key) throw Object.assign(new Error("관제 에이전트가 없습니다."), { statusCode: 400 });
+    if (!key) throw Object.assign(new Error("대화창에 연 에이전트가 없습니다."), { statusCode: 400 });
     const hostId = key.slice(0, key.indexOf(":"));
     const agentId = key.slice(key.indexOf(":") + 1);
     return manager.connection(hostId).send(agentId, `${RESULT_PREFIX}\n즐겨찾기 현황:\n${controller.brief()}\n\n위 목록 기준으로 상태를 짧게 보고해라.`, { activeTurnBehavior: "queue" });
@@ -108,6 +109,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
           .max(100)
           .optional(),
         scopes: z.record(key, z.object({ agents: z.array(key).max(200), wiki: z.array(z.string().max(100)).max(20) })).optional(),
+        routes: z.array(z.object({ from: key, to: key, kinds: z.object({ finished: z.boolean(), error: z.boolean(), permission: z.boolean() }) })).max(400).optional(),
       })
       .parse(request.body);
     return controller.setConfig(body as Partial<FavoritesConfig>);
@@ -142,6 +144,13 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     const { hostId, agentId } = request.params as Any;
     const { on } = z.object({ on: z.boolean() }).parse(request.body);
     await boards.setFavorite(hostId, agentId, on);
+    // Off the favorites: off the chat tabs too, and no alerts to or from it.
+    if (!on) {
+      const key = `${hostId}:${agentId}`;
+      if (boards.get().controllers.includes(key)) await boards.removeController(key);
+      const routes = controller.getConfig().routes.filter((r) => r.from !== key && r.to !== key);
+      if (routes.length !== controller.getConfig().routes.length) await controller.setConfig({ routes });
+    }
     publishBoards();
     return { ok: true };
   });

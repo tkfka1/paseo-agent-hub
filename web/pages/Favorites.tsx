@@ -8,7 +8,7 @@ import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent,
 import { AgentPage } from "./AgentPage";
 import { useReorder } from "../reorder";
 import { PaneIcon } from "../components/PaneIcon";
-import { AlertKinds, BulkSend, ControllerSettings, FavDetail } from "./FavoritesExtras";
+import { BulkSend, ControllerSettings, FavDetail, RouteEditor } from "./FavoritesExtras";
 
 /**
  * Favorite agents: one line each in the middle, and on the right the chat with the controller agent
@@ -38,7 +38,7 @@ export function FavoritesPage() {
   };
   // Changes show at once; the hub's copy replaces them when it arrives.
   const [pendingCfg, setPendingCfg] = useState<Partial<FavoritesConfig> | null>(null);
-  const base = requests.config ?? { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {} };
+  const base = requests.config ?? { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {}, routes: [] };
   const config: FavoritesConfig = pendingCfg ? { ...base, ...pendingCfg, notifyKinds: { ...base.notifyKinds, ...(pendingCfg.notifyKinds ?? {}) } } : base;
   useEffect(() => setPendingCfg(null), [requests.config]);
   const saveCfg = (patch: Partial<FavoritesConfig>) => {
@@ -85,7 +85,13 @@ export function FavoritesPage() {
                       {statusLabel(a)}
                     </span>
                     <span className="fav-preview muted">{a.preview?.text ?? ""}</span>
-                    <span className="fav-host muted small">{hostLabel.get(a.hostId)}</span>
+                    <span className="fav-host muted small">
+                      {hostLabel.get(a.hostId)}
+                      {(() => {
+                        const r = (config.routes ?? []).find((x) => x.from === k);
+                        return r ? <span className="fav-route-tag" title="끝나면 이 에이전트에게 알립니다"> → {nameOf(r.to)}</span> : null;
+                      })()}
+                    </span>
                     <span className="fav-time muted small" title={t?.title}>
                       {t ? t.text : formatAgo(lastActivity(a), now)}
                     </span>
@@ -99,7 +105,7 @@ export function FavoritesPage() {
                   >
                     <PaneIcon name="star" size={14} filled />
                   </button>
-                  {expanded ? <FavDetail agent={a} /> : null}
+                  {expanded ? <FavDetail agent={a} route={<RouteEditor from={k} config={config} favorites={list} save={saveCfg} />} /> : null}
                 </li>
               );
             })}
@@ -107,9 +113,9 @@ export function FavoritesPage() {
         )}
         {picked.size ? <BulkSend targets={list.filter((a) => picked.has(`${a.hostId}:${a.id}`))} onDone={() => setPicked(new Set())} /> : null}
         {requests.pending.length ? (
-          <section className="fav-requests" aria-label="관제 에이전트의 요청">
+          <section className="fav-requests" aria-label="에이전트의 요청">
             <div className="fav-requests-head">
-              <h2>관제 에이전트의 요청</h2>
+              <h2>에이전트가 허브에 한 요청</h2>
               {requests.pending.length > 1 ? (
                 <>
                   <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.decideAllControllerActions(true))}>
@@ -153,26 +159,26 @@ export function FavoritesPage() {
         ) : null}
         {controller ? (
           <div className="fav-tools">
-            <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.briefController(), () => "관제 에이전트에게 지금 목록을 보냈습니다.")}>
+            <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.briefController(), () => "대화창의 에이전트에게 지금 목록을 보냈습니다.")}>
               현황 알려주기
             </button>
             {msg ? <span className="muted small">{msg}</span> : null}
           </div>
         ) : null}
-        {saved.length ? (
+        {list.length ? (
           <div className="fav-alerts">
             <label className="fav-switch">
               <input type="checkbox" role="switch" checked={config.notify} onChange={(e) => saveCfg({ notify: e.target.checked })} />
-              <span>관제 에이전트에게 자동 알림</span>
+              <span>에이전트끼리 자동 알림</span>
             </label>
-            <AlertKinds config={config} save={saveCfg} compact />
+            <span className="muted small">{(config.routes ?? []).length ? `알림 ${config.routes.length}개 · 줄을 펼치거나 아래 알림 · 규칙에서 바꿉니다` : "줄을 펼쳐 \"끝나면 →\"에서 받을 에이전트를 고르세요"}</span>
           </div>
         ) : null}
         <ControllerSettings config={config} favorites={list} controllerKey={controller ? controllerKey : null} controllers={saved} nameOf={nameOf} />
       </section>
-      <section className="fav-chat" aria-label="관제 에이전트">
+      <section className="fav-chat" aria-label="대화">
         {saved.length ? (
-          <div className="fav-ctrl-tabs" role="tablist" aria-label="관제 에이전트">
+          <div className="fav-ctrl-tabs" role="tablist" aria-label="대화창">
             {saved.map((key) => {
               const a = byKey.get(key);
               const on = key === controllerKey && !changing;
@@ -195,21 +201,21 @@ export function FavoritesPage() {
                     <span className="fav-ctrl-name">{a ? nameOf(key) : "(없음)"}</span>
                     {a ? <i className={`dot ${bucketOf(a)}`} aria-label={statusLabel(a)} /> : null}
                   </button>
-                  <button type="button" className="fav-ctrl-x" title="목록에서 빼기 (에이전트는 남습니다)" aria-label={`${nameOf(key)} 관제 목록에서 빼기`} onClick={() => void api.removeController(key)}>
+                  <button type="button" className="fav-ctrl-x" title="대화창에서 빼기 (즐겨찾기에는 남습니다)" aria-label={`${nameOf(key)} 대화창에서 빼기`} onClick={() => void api.removeController(key)}>
                     ×
                   </button>
                 </span>
               );
             })}
             <button type="button" className={`fav-ctrl-add ${changing ? "on" : ""}`} aria-pressed={changing} onClick={() => setChanging(!changing)}>
-              + 추가
+              + 대화창 추가
             </button>
           </div>
         ) : null}
         {controller && !changing ? (
           <AgentPage key={controllerKey!} hostId={controller.hostId} agentId={controller.id} variant="pane" closeHref={href({ page: "favorites" })} />
         ) : (
-          <ControllerSetup agents={agents} adding={saved.length > 0} exclude={saved} onDone={() => setChanging(false)} onCancel={saved.length ? () => setChanging(false) : undefined} />
+          <ControllerSetup favorites={list} adding={saved.length > 0} exclude={saved} onDone={() => setChanging(false)} onCancel={saved.length ? () => setChanging(false) : undefined} />
         )}
       </section>
     </div>
@@ -218,13 +224,13 @@ export function FavoritesPage() {
 
 /** Make a controller, or pick an existing agent. With some saved already, this adds one more (and shows it). */
 function ControllerSetup({
-  agents,
+  favorites,
   adding,
   exclude,
   onDone,
   onCancel,
 }: {
-  agents: Agent[];
+  favorites: Agent[];
   adding: boolean;
   exclude: string[];
   onDone: () => void;
@@ -258,16 +264,45 @@ function ControllerSetup({
   useEffect(() => {
     if (current) setModel((current.models.find((m) => m.isDefault) ?? current.models[0])?.id ?? "");
   }, [current]);
-  const choices = agents.filter((a) => !a.archivedAt && !a.parentAgentId && !exclude.includes(`${a.hostId}:${a.id}`));
+  // Only favorites can be opened here; a new agent becomes a favorite.
+  const choices = favorites.filter((a) => !exclude.includes(`${a.hostId}:${a.id}`));
   return (
     <div className="fav-setup">
-      <h2>{adding ? "관제 에이전트 추가" : "관제 에이전트"}</h2>
+      <h2>대화창에 열 에이전트</h2>
       {adding ? (
-        <p className="muted small">새로 만들거나 고르면 위 목록에 더해지고 그 에이전트가 열립니다. 목록의 에이전트는 모두 자기 요청을 계속 처리하고, 위 탭으로 번갈아 대화합니다.</p>
+        <p className="muted small">즐겨찾기 에이전트를 골라 탭으로 엽니다. 탭으로 번갈아 대화합니다.</p>
       ) : (
-        <p className="muted small">즐겨찾기한 에이전트들의 상태를 보고, 시키면 대신 지시하는 에이전트입니다. 여기서 대화합니다.</p>
+        <p className="muted small">즐겨찾기 에이전트 하나를 골라 여기서 대화합니다. 그 에이전트는 다른 즐겨찾기의 상태를 보고, 시키면 대신 지시할 수 있습니다.</p>
       )}
       <div className="fav-form">
+        <label>
+          즐겨찾기에서 고르기
+          <select value={pick} onChange={(e) => setPick(e.target.value)}>
+            <option value="">선택</option>
+            {choices.map((a) => (
+              <option key={`${a.hostId}:${a.id}`} value={`${a.hostId}:${a.id}`}>
+                {a.title || "(제목 없음)"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="button"
+          disabled={!pick}
+          onClick={() => {
+            const i = pick.indexOf(":");
+            void api
+              .setController({ hostId: pick.slice(0, i), agentId: pick.slice(i + 1) })
+              .then(onDone)
+              .catch((e) => setError((e as Error).message));
+          }}
+        >
+          열기
+        </button>
+      </div>
+      <div className="fav-form">
+        <span className="muted small fav-form-or">또는 새로 만들기 (즐겨찾기에 함께 들어갑니다)</span>
         <label>
           호스트
           <select value={hostId} onChange={(e) => setHostId(e.target.value)}>
@@ -312,34 +347,7 @@ function ControllerSetup({
               .finally(() => setBusy(false));
           }}
         >
-          {busy ? "만드는 중…" : "관제 에이전트 만들기"}
-        </button>
-      </div>
-      <div className="fav-form">
-        <label>
-          또는 있는 에이전트로
-          <select value={pick} onChange={(e) => setPick(e.target.value)}>
-            <option value="">선택</option>
-            {choices.map((a) => (
-              <option key={`${a.hostId}:${a.id}`} value={`${a.hostId}:${a.id}`}>
-                {a.title || "(제목 없음)"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          className="button"
-          disabled={!pick}
-          onClick={() => {
-            const i = pick.indexOf(":");
-            void api
-              .setController({ hostId: pick.slice(0, i), agentId: pick.slice(i + 1) })
-              .then(onDone)
-              .catch((e) => setError((e as Error).message));
-          }}
-        >
-          지정
+          {busy ? "만드는 중…" : "새로 만들어 열기"}
         </button>
       </div>
       {onCancel ? (

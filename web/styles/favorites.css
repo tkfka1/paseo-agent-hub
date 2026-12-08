@@ -1,4 +1,4 @@
-/* 즐겨찾기 page: rows, details, requests, 관제 settings. */
+/* 즐겨찾기 page: rows, details, requests, 알림 · 규칙. */
 
 .fav-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 46%); gap: 12px; block-size: calc(100dvh - var(--hk-shell-header-height, 3.25rem) - 2 * var(--hk-shell-gap, .625rem)); padding: 4px 12px 12px; box-sizing: border-box; }
 .fav-list { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 8px 4px; }
@@ -44,7 +44,7 @@
 .reorder-row[data-reorder="before"]::before { top: -2px; }
 .reorder-row[data-reorder="after"]::after { bottom: -2px; }
 .fav-row { -webkit-user-drag: none; }
-/* 관제 에이전트 tabs above the chat */
+/* chat tabs (favorites opened beside the list) */
 .fav-chat { flex-direction: column; }
 .fav-chat > .agent-page, .fav-chat > .fav-setup { flex: 1; min-height: 0; }
 .fav-ctrl-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
@@ -99,3 +99,13 @@
 .fav-switch input { width: auto; accent-color: var(--accent); }
 .fav-kinds { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .fav-kinds .hk-chip:disabled { opacity: .45; }
+
+/* 알릴 곳 */
+.fav-route { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fav-route select { width: auto; max-width: 220px; height: auto; min-height: 30px; padding: 4px 28px 4px 10px; line-height: 1.3; font-size: 12.5px; }
+.fav-routes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fav-routes li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.fav-route-from { min-width: 140px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.fav-route-tag { color: var(--accent); }
+.fav-detail-route { padding-bottom: 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+.fav-form-or { flex-basis: 100%; }
