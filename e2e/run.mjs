@@ -293,6 +293,8 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         class FakeRec { start() { setTimeout(() => { this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: "테스트 돌려줘" }], { isFinal: true })] }); setTimeout(() => this.onend?.(), 50); }, 100); } stop() { this.onend?.(); } abort() {} }
         window.webkitSpeechRecognition = FakeRec;
         window.SpeechRecognition = FakeRec;
+        // The mic prompt: allowed unless the test says it was refused.
+        navigator.mediaDevices.getUserMedia = async () => { if (window.__deny) throw new DOMException("denied", "NotAllowedError"); return { getTracks: () => [] }; };
         window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
         Object.defineProperty(window, "speechSynthesis", { value: { speak: (u) => { window.__spoken.push(u.text); setTimeout(() => u.onend?.(), 10); }, cancel() {}, getVoices: () => [] } });
       });
@@ -303,6 +305,13 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.waitForTimeout(500);
       const boxText = await v.locator("textarea[placeholder='메시지'], textarea[placeholder='말씀하세요…']").first().inputValue();
       assert(boxText.includes("테스트 돌려줘"), `box: "${boxText}" mic=${await v.locator(".composer-mic").count()} err=${await v.locator(".composer .error").allInnerTexts()} pageerrors=${v.errs?.join("|")}`);
+      // Refused in the browser: a clear message instead of nothing.
+      await v.locator("textarea[placeholder='메시지']").first().fill("");
+      await v.evaluate(() => (window.__deny = true));
+      await v.locator(".composer-mic").click();
+      await v.waitForTimeout(300);
+      const err = await v.locator(".composer .error").first().innerText().catch(() => "");
+      assert(/마이크가 막혀/.test(err), `no message when refused: ${err}`);
       await v.locator(".msg.assistant").last().hover();
       if (process.env.E2E_SHOTS) await v.locator(".agent-page").first().screenshot({ path: `${process.env.E2E_SHOTS}/voice.png` });
       await v.locator(".msg.assistant").last().locator("button[aria-label='읽어주기']").click();

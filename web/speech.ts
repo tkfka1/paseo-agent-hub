@@ -44,9 +44,11 @@ export function useDictation(lang: string, onText: (final: string, interim: stri
   const cb = useRef(onText);
   cb.current = onText;
   useEffect(() => () => rec.current?.abort(), []);
-  const start = () => {
+  const start = async () => {
     const Ctor = RecognitionCtor();
     if (!Ctor) return setError("이 브라우저는 음성 입력을 지원하지 않습니다 (Chrome, Edge, Safari에서 됩니다).");
+    const blocked = await microphoneBlocked();
+    if (blocked) return setError(blocked);
     rec.current?.abort();
     const r = new Ctor();
     r.lang = lang;
@@ -80,7 +82,30 @@ export function useDictation(lang: string, onText: (final: string, interim: stri
     }
   };
   const stop = () => rec.current?.stop();
-  return { listening, error, start, stop, toggle: () => (listening ? stop() : start()), supported: canListen() };
+  return { listening, error, start, stop, toggle: () => (listening ? stop() : void start()), supported: canListen() };
+}
+
+/**
+ * Asks for the microphone first: speech recognition alone does not always show the browser's
+ * permission prompt (and then fails silently). Returns why it cannot be used, or null.
+ */
+async function microphoneBlocked(): Promise<string | null> {
+  if (!window.isSecureContext) return "마이크는 https 주소에서만 쓸 수 있습니다.";
+  const policy = (document as any).permissionsPolicy ?? (document as any).featurePolicy;
+  if (policy?.allowsFeature && !policy.allowsFeature("microphone")) return "이 페이지가 마이크를 막고 있습니다. 새로고침(캐시 비우고)한 뒤 다시 눌러 보세요.";
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+    return null;
+  } catch (e) {
+    const name = (e as DOMException).name;
+    if (name === "NotAllowedError" || name === "SecurityError")
+      return "마이크가 막혀 있습니다. 주소창 왼쪽 자물쇠(사이트 설정) → 마이크 → 허용으로 바꾼 뒤 새로고침하세요.";
+    if (name === "NotFoundError") return "마이크를 찾지 못했습니다.";
+    if (name === "NotReadableError") return "다른 프로그램이 마이크를 쓰고 있습니다.";
+    return `마이크를 열지 못했습니다 (${name}).`;
+  }
 }
 
 /** Text worth hearing: no code, no link targets, no Markdown marks. */
