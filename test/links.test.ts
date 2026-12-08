@@ -48,6 +48,10 @@ test("quota replies are recognised, with the reset time when given", async () =>
   assert.ok(quotaOf("Rate limit exceeded, resets in 2d 3h", at)?.resetsAt);
   assert.equal(quotaOf("테스트 결과 한도 초과 오류는 없었고 배포를 마쳤습니다.".repeat(30), at), null, "long replies are real answers");
   assert.equal(quotaOf("배포를 마쳤습니다.", at), null);
+  assert.equal(quotaOf('The controller alert should also say "한도 소진" when the turn fails with a limit error.', at), null, "talking about limits");
+  assert.equal(quotaOf("| 02 | 토큰 비용 한도 설정 | 사용자별 한도 · 초과 시 중지 |", at), null);
+  assert.ok(quotaOf("[System Error] You've hit your 5-hour limit · resets 5:40am (Asia/Seoul)", at));
+  assert.ok(quotaOf("사용 한도를 모두 초과했습니다. 내일 다시 시도하세요.", at));
 });
 
 test("Claude's 5-hour limit with a clock time, and an expired login", async () => {

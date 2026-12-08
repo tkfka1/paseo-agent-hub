@@ -188,6 +188,8 @@ export function quotaLabel(agent: Agent, now = Date.now()): string | null {
   if (agent.needsLogin && agent.status !== "running") return "로그인 필요";
   if (!agent.quota || agent.status === "running") return null;
   const ms = agent.quota.resetsAt ? Date.parse(agent.quota.resetsAt) - now : NaN;
+  // The limit has reset since: it can be used again.
+  if (agent.quota.resetsAt && !(ms > 0)) return null;
   if (!(ms > 0)) return "한도 소진";
   const h = Math.floor(ms / 3_600_000);
   return `한도 소진 · ${h >= 48 ? `${Math.round(h / 24)}일` : h >= 1 ? `${h}시간` : `${Math.max(1, Math.round(ms / 60_000))}분`} 뒤 초기화`;

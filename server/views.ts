@@ -44,8 +44,11 @@ export interface HostHealth {
  */
 export function quotaOf(text: string, at: string | null): { message: string; resetsAt: string | null } | null {
   const t = text.trim();
-  if (t.length > 600) return null;
-  if (!/(quota (reached|exceeded)|usage limit|rate[ -]?limit(ed)? (reached|exceeded)|limit reached|hit your [\w -]*limit|out of credits|credits? (exhausted|depleted)|한도.*(초과|소진|도달))/i.test(t)) return null;
+  // Only a short notice that starts with it (after "⚠" or "[System Error]"); previews are cut at
+  // 280 characters, so anything that long is a real answer that happens to mention limits.
+  if (t.length > 260) return null;
+  const head = t.replace(/^(?:[⚠️!\s]+|\[[^\]]{1,30}\]\s*)+/, "").slice(0, 90);
+  if (!/^(?:error:?\s*)?(?:you'?ve |you have )?(individual |daily |monthly |weekly )?(quota (reached|exceeded)|usage limit|rate[ -]?limit(ed)?\b|(\S+ )?limit reached|hit (?:your|the) [\w -]*limit|out of credits|credits? (exhausted|depleted)|사용 ?한도[를에가]? ?(모두 )?(초과|소진|도달))/i.test(head)) return null;
   let resetsAt: string | null = null;
   // "resets 8:50pm (Asia/Seoul)", "resets at 5am": the next such time in that zone (Seoul if none).
   const abs = t.match(/resets?(?: at)?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:\(([\w/+-]+)\))?/i);
