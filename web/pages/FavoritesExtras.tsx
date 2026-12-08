@@ -177,26 +177,6 @@ export function RouteEditor({ from, config, favorites, chats, save }: { from: st
   );
 }
 
-/** 작업 끝남 / 오류 / 권한 요청: which changes go to the controllers. */
-export function AlertKinds({ config, save, compact }: { config: FavoritesConfig; save: (patch: Partial<FavoritesConfig>) => void; compact?: boolean }) {
-  const kinds = config.notifyKinds ?? { finished: true, error: true, permission: true };
-  return (
-    <span className={`fav-kinds ${compact ? "compact" : ""}`} role="group" aria-label="알릴 일">
-      {(Object.keys(KIND_LABEL) as Array<keyof typeof KIND_LABEL>).map((k) => (
-        <button
-          key={k}
-          type="button"
-          className="hk-chip rec-chip-sm"
-          aria-pressed={config.notify && kinds[k]}
-          disabled={!config.notify}
-          onClick={() => save({ notifyKinds: { ...kinds, [k]: !kinds[k] } })}
-        >
-          {KIND_LABEL[k]}
-        </button>
-      ))}
-    </span>
-  );
-}
 
 const OP_LABEL: Record<string, string> = { "*": "모든 동작", send: "보내기", stop: "멈추기", permission: "권한 응답" };
 
@@ -219,8 +199,8 @@ export function ControllerSettings({
   const wiki = useRecords("wiki").items ?? [];
   const save = (patch: Partial<FavoritesConfig>) => void api.setFavoritesConfig(patch).catch((e) => setError((e as Error).message));
   const favName = (key: string) => (key === "*" ? "모든 즐겨찾기" : nameOf(key));
-  const scope = controllerKey ? (config.scopes[controllerKey] ?? { agents: [], wiki: [] }) : null;
-  const setScope = (next: { agents: string[]; wiki: string[] }) => controllerKey && save({ scopes: { ...config.scopes, [controllerKey]: next } });
+  const scope = controllerKey ? (config.scopes[controllerKey] ?? { wiki: [] }) : null;
+  const setScope = (next: { wiki: string[] }) => controllerKey && save({ scopes: { ...config.scopes, [controllerKey]: next } });
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   const [rule, setRule] = useState({ op: "send", agent: "*", from: "*" });
@@ -251,7 +231,7 @@ export function ControllerSettings({
             <div className="fav-checks">
               {wiki.map((d) => (
                 <label key={d.id} className="fav-check">
-                  <input type="checkbox" checked={scope.wiki.includes(d.slug)} onChange={() => setScope({ ...scope, wiki: toggle(scope.wiki, d.slug) })} />
+                  <input type="checkbox" checked={scope.wiki.includes(d.slug)} onChange={() => setScope({ wiki: toggle(scope.wiki, d.slug) })} />
                   {d.title}
                 </label>
               ))}

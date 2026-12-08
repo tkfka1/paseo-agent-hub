@@ -38,11 +38,11 @@ export function FavoritesPage() {
   };
   // Changes show at once; the hub's copy replaces them when it arrives.
   const [pendingCfg, setPendingCfg] = useState<Partial<FavoritesConfig> | null>(null);
-  const base = requests.config ?? { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {}, routes: [] };
-  const config: FavoritesConfig = pendingCfg ? { ...base, ...pendingCfg, notifyKinds: { ...base.notifyKinds, ...(pendingCfg.notifyKinds ?? {}) } } : base;
+  const base = requests.config ?? { notify: true, rules: [], scopes: {}, routes: [] };
+  const config: FavoritesConfig = pendingCfg ? { ...base, ...pendingCfg } : base;
   useEffect(() => setPendingCfg(null), [requests.config]);
   const saveCfg = (patch: Partial<FavoritesConfig>) => {
-    setPendingCfg((p) => ({ ...(p ?? {}), ...patch, notifyKinds: { ...(p?.notifyKinds ?? {}), ...(patch.notifyKinds ?? {}) } as FavoritesConfig["notifyKinds"] }));
+    setPendingCfg((p) => ({ ...(p ?? {}), ...patch }));
     void api.setFavoritesConfig(patch).catch((e) => (setPendingCfg(null), setMsg((e as Error).message)));
   };
   const [busy, setBusy] = useState(false);

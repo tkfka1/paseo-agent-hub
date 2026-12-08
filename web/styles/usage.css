@@ -36,7 +36,6 @@ table.usage-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .q .rs { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .usage-tbl td.uw.muted { color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .usage-merge { margin: 0 0 4px; }
-.usage-also { font-size: 11px; }
 .usage-hosts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
 .usage-host-chip { font-size: 10.5px; line-height: 1.5; padding: 0 6px; border-radius: 5px; color: var(--muted); background: var(--soft); white-space: nowrap; }
 .usage-quiet { margin: 6px 2px 0; }

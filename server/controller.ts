@@ -54,16 +54,13 @@ export interface ApprovalRule {
   /** Controller key or "*". */
   from: string;
 }
-/** Per controller: which favorites it looks after (empty = all) and wiki documents it is given as context. */
+/** Per chat agent: wiki documents it is given as context. */
 export interface ControllerScope {
-  agents: string[];
   wiki: string[];
 }
 export interface FavoritesConfig {
   /** Tell controllers when one of their favorites finishes, fails or asks for a permission. */
   notify: boolean;
-  /** Which of those (all on unless turned off). */
-  notifyKinds: { finished: boolean; error: boolean; permission: boolean };
   rules: ApprovalRule[];
   scopes: Record<string, ControllerScope>;
   /** Per favorite: which favorite hears about it, and about what. */
@@ -75,7 +72,7 @@ export interface Route {
   to: string;
   kinds: { finished: boolean; error: boolean; permission: boolean };
 }
-export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {}, routes: [] };
+export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, rules: [], scopes: {}, routes: [] };
 const CONFIG_KEY = "favoritesConfig";
 const STATE_KEY = "controllerState";
 const LOG_MAX = 200;
@@ -152,9 +149,9 @@ export class FavoritesController {
     this.log = saved?.log ?? [];
     const cfg = await this.storage.get<Partial<FavoritesConfig>>(CONFIG_KEY);
     this.config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
-    this.config.notifyKinds = { ...DEFAULT_CONFIG.notifyKinds, ...(cfg?.notifyKinds ?? {}) };
     this.config.routes = cfg?.routes ?? [];
-    delete (this.config as unknown as Record<string, unknown>).relays;
+    // Fields of earlier versions.
+    for (const old of ["relays", "notifyKinds"]) delete (this.config as unknown as Record<string, unknown>)[old];
   }
 
   private saveState(): void {
@@ -170,7 +167,7 @@ export class FavoritesController {
     return structuredClone(this.config);
   }
   async setConfig(patch: Partial<FavoritesConfig>): Promise<FavoritesConfig> {
-    this.config = { ...this.config, ...patch, notifyKinds: { ...this.config.notifyKinds, ...(patch.notifyKinds ?? {}) } };
+    this.config = { ...this.config, ...patch };
     await this.storage?.set(CONFIG_KEY, this.config);
     this.onChange();
     return this.getConfig();

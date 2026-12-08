@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Any, Ctx } from "./ctx.js";
 import { z } from "zod";
 import { COLORS } from "../boards.js";
-import { ALERT_PREFIX, RESULT_PREFIX, type FavoritesConfig } from "../controller.js";
+import { ALERT_PREFIX, RESULT_PREFIX } from "../controller.js";
 
 /** Routes: boards (user mapping); favorites and their controller agent. */
 export async function boardsRoutes(app: FastifyInstance, { manager, boards, storage, controller, publishBoards }: Ctx): Promise<void> {
@@ -102,16 +102,15 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     const body = z
       .object({
         notify: z.boolean().optional(),
-        notifyKinds: z.object({ finished: z.boolean(), error: z.boolean(), permission: z.boolean() }).partial().optional(),
         rules: z
           .array(z.object({ id: z.string().max(40), op: z.enum(["send", "stop", "permission", "*"]), agent: z.union([z.literal("*"), key]), from: z.union([z.literal("*"), key]) }))
           .max(100)
           .optional(),
-        scopes: z.record(key, z.object({ agents: z.array(key).max(200), wiki: z.array(z.string().max(100)).max(20) })).optional(),
+        scopes: z.record(key, z.object({ wiki: z.array(z.string().max(100)).max(20) })).optional(),
         routes: z.array(z.object({ from: key, to: key, kinds: z.object({ finished: z.boolean(), error: z.boolean(), permission: z.boolean() }) })).max(400).optional(),
       })
       .parse(request.body);
-    return controller.setConfig(body as Partial<FavoritesConfig>);
+    return controller.setConfig(body);
   });
   app.post("/api/favorites/actions/:id", async (request) => {
     const { run } = z.object({ run: z.boolean() }).parse(request.body);

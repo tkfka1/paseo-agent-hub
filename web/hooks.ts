@@ -54,8 +54,6 @@ export interface Prefs {
   sendWhileRunning: "queue" | "steer" | "interrupt";
   /** "Send when done": one message per turn (hub hands them over one by one) or all together. */
   queueOneByOne: boolean;
-  /** The bottom-right list of agents that need attention or are running. */
-  dock: boolean;
   /** The bottom-right widgets side by side, or stacked in one column. */
   widgetLayout: "row" | "column";
   /** Widgets on or off, and where: the agent list's corner, or the chat side (above the message box). */
@@ -68,5 +66,5 @@ export interface Prefs {
   openAgentIn: "pane" | "tab";
   newAgent: { hostId: string; provider: string; model: string; modeId: string };
 }
-const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, dock: true, widgetLayout: "row", widgets: { show: true, side: "list" }, voice: { lang: "ko-KR", rate: 1.05, autoRead: false }, linksNewTab: true, openAgentIn: "pane", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
+const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, widgetLayout: "row", widgets: { show: true, side: "list" }, voice: { lang: "ko-KR", rate: 1.05, autoRead: false }, linksNewTab: true, openAgentIn: "pane", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
 export const usePrefs = () => useStored<Prefs>("prefs", DEFAULT_PREFS);

@@ -73,7 +73,7 @@
 .fav-send { display: flex; align-items: center; gap: 6px; }
 .fav-send input { flex: 1; min-width: 0; }
 .fav-bulk { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); box-shadow: var(--lift); }
-.fav-bulk textarea, .fav-template { width: 100%; resize: vertical; font: inherit; font-size: 13px; }
+.fav-bulk textarea { width: 100%; resize: vertical; font: inherit; font-size: 13px; }
 .fav-requests-head { display: flex; align-items: center; gap: 6px; }
 .fav-requests-head h2 { margin-right: auto; }
 .fav-settings { padding: 8px 12px; border-radius: 10px; background: var(--panel); box-shadow: var(--lift); font-size: 13px; }

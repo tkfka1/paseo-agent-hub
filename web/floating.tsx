@@ -27,17 +27,6 @@ let topZ = 70;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
 
-/** True when any widget is out of the row or resized, so the 정렬 button is worth showing. */
-export function anyArranged(): boolean {
-  return WIDGETS.some((id) => {
-    try {
-      const l = JSON.parse(localStorage.getItem(`agent-hub:${key(id)}`) ?? "null") as Layout | null;
-      return !!l && (l.x != null || l.w != null || l.h != null);
-    } catch {
-      return false;
-    }
-  });
-}
 
 /** Puts every widget back in the row at its own size. */
 export function resetWidgets(): void {
