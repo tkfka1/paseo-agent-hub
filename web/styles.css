@@ -1294,7 +1294,7 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .msg-save-menu .hk-btn { block-size: 26px; padding-inline: 8px; font-size: 12px; }
 
 /* ---- bottom-right widgets: drag by the header, resize from the corner, 정렬 puts them back ---- */
-.dock-area > .dock { position: relative; inset: auto; }
+.hk-main > .dock-area > .dock:not(.floating), .app-shell[data-panes] .hk-main > .dock-area > .dock:not(.floating) { position: relative; inset: auto; }
 .dock.floating { position: fixed !important; z-index: 70; }
 .dock [data-drag-handle] { cursor: grab; touch-action: none; user-select: none; }
 .dock.scratch-chip[data-drag-handle] { cursor: pointer; }
@@ -1326,5 +1326,5 @@ body[data-widget-drag] .dock { transition: none; }
 .uwd-cell > b { position: relative; font-weight: 600; color: var(--text); }
 /* When the row runs out of room the widgets wrap upward instead of squeezing into slivers. */
 .hk-main > .dock-area { flex-wrap: wrap; align-items: flex-end; align-content: flex-end; justify-content: flex-end; max-height: calc(100% - 24px); }
-.dock-area > .dock:not(.collapsed):not(.scratch-chip):not(.floating) { min-width: min(100%, 210px); }
+.dock-area > .dock:not(.collapsed):not(.scratch-chip):not(.floating) { min-width: min(100%, 170px); }
 .dock-area > .dock.collapsed, .dock-area > .scratch-chip { flex: none; }
