@@ -56,8 +56,8 @@ export interface Prefs {
   queueOneByOne: boolean;
   /** The bottom-right widgets side by side, or stacked in one column. */
   widgetLayout: "row" | "column";
-  /** Widgets on or off. They sit in the list's corner, or on the chat side while a chat pane is open. */
-  widgets: { show: boolean };
+  /** Widgets on or off, and where: the agent list's corner, or the chat side (above the message box). */
+  widgets: { show: boolean; side?: "list" | "chat" };
   /** 말하기 / 읽어주기: language, reading speed, read new replies of the open chat aloud. */
   voice: { lang: string; rate: number; autoRead: boolean };
   /** Links inside agent replies: a new browser tab, or this one. */
@@ -66,5 +66,5 @@ export interface Prefs {
   openAgentIn: "pane" | "tab";
   newAgent: { hostId: string; provider: string; model: string; modeId: string };
 }
-const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, widgetLayout: "row", widgets: { show: true }, voice: { lang: "ko-KR", rate: 1.05, autoRead: false }, linksNewTab: true, openAgentIn: "pane", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
+const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, widgetLayout: "row", widgets: { show: true, side: "list" }, voice: { lang: "ko-KR", rate: 1.05, autoRead: false }, linksNewTab: true, openAgentIn: "pane", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
 export const usePrefs = () => useStored<Prefs>("prefs", DEFAULT_PREFS);

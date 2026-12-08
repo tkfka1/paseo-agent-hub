@@ -212,18 +212,14 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await p.waitForTimeout(300);
       assert(!(await p.locator(".dock.floating").count()), "정렬 did not put it back");
     });
-    await check(`${label}: opening a chat shows the reply, widgets sit above its message box`, async () => {
+    await check(`${label}: opening a chat shows the reply, widgets stay in the list corner`, async () => {
       await p.locator(".agent-card").first().click();
       await p.waitForSelector(".msg.assistant", { timeout: 15_000 });
       if (w > 900) {
         await p.waitForTimeout(500);
-        // With a pane open the widgets sit on the chat side, just above its message box (not over the list).
-        const gap = await p.evaluate(() => {
-          const area = document.querySelector(".dock-area.dock-area--chat")?.getBoundingClientRect();
-          const box = [...document.querySelectorAll(".pane .composer")].pop()?.getBoundingClientRect();
-          return area && box ? Math.round(box.top - area.bottom) : null;
-        });
-        assert(gap !== null && gap >= 0 && gap <= 40, `widgets not right above the message box: gap ${gap}`);
+        // Default (목록 쪽): the widgets stay in the list's bottom corner with a pane open.
+        const bottoms = await p.evaluate(() => [...document.querySelectorAll(".hk-main > .dock-area > .dock")].map((e) => Math.round(e.closest(".hk-main").getBoundingClientRect().bottom - e.getBoundingClientRect().bottom)));
+        assert(bottoms.length && Math.min(...bottoms) <= 16, `widgets left the list corner: ${bottoms}`);
       }
     });
     await check(`${label}: each favorite picks who hears about it (알릴 곳)`, async () => {
@@ -344,12 +340,12 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(spoken.length > 0, "nothing was read");
       await v.close();
     });
-    if (w > 900) await check(`${label}: widgets turn off, and move to the chat side above the message box when a pane opens`, async () => {
+    if (w > 900) await check(`${label}: widgets turn off, and sit on the chat side above the message box when chosen`, async () => {
       const setW = (v) => p.evaluate((v) => { const pr = JSON.parse(localStorage.getItem("agent-hub:prefs") || "{}"); pr.widgets = v; localStorage.setItem("agent-hub:prefs", JSON.stringify(pr)); }, v);
       await setW({ show: false });
       await p.goto(B + "/#/"); await p.reload(); await p.waitForSelector(".agent-card"); await p.waitForTimeout(600);
       assert(!(await p.locator(".dock-area").count()), "widgets still shown when off");
-      await setW({ show: true });
+      await setW({ show: true, side: "chat" });
       await p.reload(); await p.waitForSelector(".agent-card");
       await p.locator(".agent-card").first().click();
       await p.waitForSelector(".pane .composer");
@@ -361,7 +357,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(area.y + area.height <= composer.y + 2, `widgets cover the message box (${area.y + area.height} > ${composer.y})`);
       assert(area.x >= pane.x - 2, "widgets are not on the chat side");
       if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/widgets-chat-${label.replace(/\s/g, "-")}.png` });
-      await setW({ show: true });
+      await setW({ show: true, side: "list" });
     });
     if (w <= 900) await check(`${label}: no input is under 16px on screen, even with small text (iOS would zoom in)`, async () => {
       const z = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
