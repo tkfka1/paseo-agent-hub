@@ -134,7 +134,7 @@ body[data-widget-drag] .dock { transition: none; }
 
 /* 위젯 위치: 채팅 쪽 — over the chat panes' bottom-right, above their message box. */
 .dock-area.dock-area--chat {
-  position: fixed; right: 18px; bottom: 112px; left: auto; z-index: 65;
+  position: fixed; right: 18px; bottom: 100px; left: auto; z-index: 65;
   max-width: min(760px, calc(100vw - var(--list-w, 420px) - 60px)); max-height: calc(100dvh - 180px);
   display: flex; flex-wrap: wrap; align-items: flex-end; align-content: flex-end; justify-content: flex-end; gap: 8px; pointer-events: none;
 }

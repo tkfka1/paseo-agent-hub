@@ -212,13 +212,18 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await p.waitForTimeout(300);
       assert(!(await p.locator(".dock.floating").count()), "정렬 did not put it back");
     });
-    await check(`${label}: opening a chat shows the reply, a pane keeps widgets down`, async () => {
+    await check(`${label}: opening a chat shows the reply, widgets sit above its message box`, async () => {
       await p.locator(".agent-card").first().click();
       await p.waitForSelector(".msg.assistant", { timeout: 15_000 });
       if (w > 900) {
         await p.waitForTimeout(500);
-        const bottoms = await p.evaluate(() => [...document.querySelectorAll(".dock-area > .dock")].map((e) => Math.round(e.closest(".hk-main").getBoundingClientRect().bottom - e.getBoundingClientRect().bottom)));
-        assert(Math.min(...bottoms) <= 16, `widgets jumped up with a pane open: ${bottoms}`);
+        // With a pane open the widgets sit on the chat side, just above its message box (not over the list).
+        const gap = await p.evaluate(() => {
+          const area = document.querySelector(".dock-area.dock-area--chat")?.getBoundingClientRect();
+          const box = [...document.querySelectorAll(".pane .composer")].pop()?.getBoundingClientRect();
+          return area && box ? Math.round(box.top - area.bottom) : null;
+        });
+        assert(gap !== null && gap >= 0 && gap <= 40, `widgets not right above the message box: gap ${gap}`);
       }
     });
     await check(`${label}: each favorite picks who hears about it (알릴 곳)`, async () => {
