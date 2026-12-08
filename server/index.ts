@@ -101,7 +101,8 @@ app.addHook("onSend", async (request, reply, payload) => {
   reply.header("x-content-type-options", "nosniff");
   reply.header("x-frame-options", "DENY");
   reply.header("referrer-policy", "no-referrer");
-  reply.header("permissions-policy", "camera=(), microphone=(), geolocation=()");
+  // Microphone for 말로 입력 on this site only (no other origin, no frames from elsewhere).
+  reply.header("permissions-policy", "camera=(), microphone=(self), geolocation=()");
   return payload;
 });
 

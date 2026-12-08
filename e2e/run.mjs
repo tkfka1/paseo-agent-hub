@@ -129,6 +129,10 @@ async function page(width, height, dark = false) {
 }
 const box = (p, sel) => p.locator(sel).first().boundingBox();
 
+await check("microphone is allowed for this site (말로 입력), camera and location are not", async () => {
+  const pp = (await fetch(B + "/")).headers.get("permissions-policy") ?? "";
+  assert(/microphone=\(self\)/.test(pp) && /camera=\(\)/.test(pp), pp);
+});
 console.log("hub screens");
 for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "desktop dark", true], [390, 844, "phone", false]]) {
   const p = await page(w, h, dark);
