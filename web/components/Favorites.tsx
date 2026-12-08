@@ -6,6 +6,7 @@ import { BUCKET_LABEL, bucketOf, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 import { api } from "../api";
 import { useReorder } from "../reorder";
+import { prefetchTimeline } from "../timelineCache";
 import { useFloating } from "../floating";
 
 /** Starred agents, between the memo and the dock. Shown once something is starred. Click to open. */
@@ -40,7 +41,8 @@ export function Favorites() {
                 <a
                   key={`${a.hostId}:${a.id}`}
                   {...rowProps(`${a.hostId}:${a.id}`)}
-                  className={`dock-row reorder-row ${isOpen(ref) ? "open" : ""}`}
+                  onMouseEnter={() => prefetchTimeline(a.hostId, a.id)}
+        className={`dock-row reorder-row ${isOpen(ref) ? "open" : ""}`}
                   href={toggleHref(ref)}
                   onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}
                   title={a.title ?? ""}

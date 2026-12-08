@@ -1,7 +1,11 @@
 import { useLive } from "../live";
 import { closePaneHref, type AgentRef, type PaneTool } from "../router";
 import { FilesPanel } from "./FilesPanel";
-import { TerminalPanel } from "./TerminalPanel";
+
+import { lazyNamed } from "../lazy";
+
+/** xterm.js is large; it loads the first time a terminal opens. */
+const TerminalPanel = lazyNamed<{ hostId: string; workspaceId: string }>(() => import("./TerminalPanel"), "TerminalPanel");
 import { PaneIcon } from "./PaneIcon";
 
 /** An agent's files or terminal as a pane of its own, next to the chat. The header is the drag handle. */

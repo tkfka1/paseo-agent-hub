@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { slimItem } from "../timeline.js";
 import type { Any, Ctx } from "./ctx.js";
 
 /** Routes: live updates. */
@@ -38,8 +39,8 @@ export async function liveRoutes(app: FastifyInstance, { manager, boards, contro
             key,
             manager.watchTimeline(message.hostId, message.agentId, (raw: unknown) => {
               const update = raw as Any;
-              
-              send({ t: "tl", hostId: message.hostId, agentId: message.agentId, event: update.event, seq: update.seq, epoch: update.epoch, timestamp: update.timestamp });
+              const event = update.event?.item ? { ...update.event, item: slimItem(message.hostId, message.agentId, update.event.item) } : update.event;
+              send({ t: "tl", hostId: message.hostId, agentId: message.agentId, event, seq: update.seq, epoch: update.epoch, timestamp: update.timestamp });
             }),
           );
         } catch (error) {

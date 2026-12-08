@@ -161,7 +161,8 @@ export function TimelineRow({ item }: { item: TimelineItem }) {
       return (
         <details className="reasoning">
           <summary>생각</summary>
-          <div className="pre">{item.text}</div>
+          {/* Streamed thoughts can grow huge; show the end. */}
+          <div className="pre">{item.text.length > 8000 ? `… (앞 ${(item.text.length - 8000).toLocaleString()}자 생략)\n${item.text.slice(-8000)}` : item.text}</div>
         </details>
       );
     case "tool_call":
@@ -209,7 +210,13 @@ export function toolSummary(item: Extract<TimelineItem, { type: "tool_call" }>):
   }
 }
 
-export function ToolCall({ item }: { item: Extract<TimelineItem, { type: "tool_call" }> }) {
+export function ToolCall({ item: listed }: { item: Extract<TimelineItem, { type: "tool_call" }> }) {
+  const { hostId, agentId } = useContext(AgentCtx) ?? { hostId: "", agentId: "" };
+  // The list clips long output; "전체 보기" fetches the whole call.
+  const [whole, setWhole] = useState<typeof listed | null>(null);
+  const [fetching, setFetching] = useState<string | null>(null);
+  const item = whole ?? listed;
+  const clipped = !whole && (listed as any).clipped ? Object.values((listed as any).clipped as Record<string, number>).reduce((a, b) => Math.max(a, b), 0) : 0;
   const summary = toolSummary(item);
   const d = item.detail ?? {};
   const body: string =
@@ -233,7 +240,24 @@ export function ToolCall({ item }: { item: Extract<TimelineItem, { type: "tool_c
         <span className="tool-name">{item.name}</span>
         <span className="tool-summary">{summary}</span>
       </summary>
-      {body ? <pre>{body.slice(0, 20000)}</pre> : null}
+      {body ? <pre>{whole ? body : body.slice(0, 20000)}</pre> : null}
+      {clipped && hostId ? (
+        <button
+          type="button"
+          className="link-btn small tool-full"
+          disabled={fetching === "…"}
+          onClick={() => {
+            setFetching("…");
+            api
+              .toolCall(hostId, agentId, listed.callId)
+              .then((full) => (setWhole(full as typeof listed), setFetching(null)))
+              .catch((e) => setFetching((e as Error).message));
+          }}
+        >
+          {fetching === "…" ? "불러오는 중…" : `전체 보기 (${Math.round(clipped / 1024)}KB)`}
+        </button>
+      ) : null}
+      {fetching && fetching !== "…" ? <span className="error small">{fetching}</span> : null}
       {item.status === "failed" && item.error ? <pre className="error">{String(typeof item.error === "string" ? item.error : JSON.stringify(item.error))}</pre> : null}
     </details>
   );

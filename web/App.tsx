@@ -14,20 +14,22 @@ import { GateError } from "./gate";
 import { installDragScroll } from "./dragScroll";
 import { Usage } from "./pages/Usage";
 import { FavoritesPage } from "./pages/Favorites";
-import { NotesPage } from "./pages/records/Notes";
-import { IdeasPage } from "./pages/records/Ideas";
-import { WikiPage } from "./pages/records/Wiki";
-import { Settings } from "./pages/Settings";
 import { disablePush, enablePush, pushState, type PushState } from "./push";
 import { useStored, usePrefs } from "./hooks";
 import { live, useLive } from "./live";
 import { AgentPage } from "./pages/AgentPage";
 import { Dashboard } from "./pages/Dashboard";
-import { Hosts } from "./pages/Hosts";
 import { Login } from "./pages/Login";
 import { NewAgent } from "./pages/NewAgent";
 import { COMPACT_QUERY, href, rememberList, useRoute, type Route } from "./router";
 import { bucketOf } from "./types";
+import { lazyNamed } from "./lazy";
+
+const NotesPage = lazyNamed<{ id: string | null }>(() => import("./pages/records/Notes"), "NotesPage");
+const IdeasPage = lazyNamed<{ id: string | null }>(() => import("./pages/records/Ideas"), "IdeasPage");
+const WikiPage = lazyNamed<{ slug: string | null; edit: boolean }>(() => import("./pages/records/Wiki"), "WikiPage");
+const Settings = lazyNamed<object>(() => import("./pages/Settings"), "Settings");
+const Hosts = lazyNamed<object>(() => import("./pages/Hosts"), "Hosts");
 
 type AuthState = "checking" | "in" | "out";
 

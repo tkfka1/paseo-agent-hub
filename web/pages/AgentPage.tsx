@@ -8,11 +8,16 @@ import { useNow } from "../hooks";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate, backHref, isOpen, toolHref } from "../router";
 import { BUCKET_LABEL, bucketOf, statusLabel, formatAgo, noteOf, type Cursor, type TimelineEntry } from "../types";
-import { TerminalPanel } from "../components/TerminalPanel";
+
 import { type Row, appendItem, AgentCtx, TimelineRow, groupWork, WorkGroup } from "./agent/timeline";
 import { Composer } from "./agent/composer";
 import { AgentMenu, ModeChip, AutoAcceptChip, StarButton, ModelPicker } from "./agent/controls";
 import { QueuedMessages } from "./agent/queued";
+import { cachedTimeline, loadTimeline } from "../timelineCache";
+import { lazyNamed } from "../lazy";
+
+/** xterm.js is large; it loads the first time a terminal opens. */
+const TerminalPanel = lazyNamed<{ hostId: string; workspaceId: string }>(() => import("../components/TerminalPanel"), "TerminalPanel");
 import { AgentTitle, NoteBar, TurnTime, Unarchive } from "./agent/header";
 
 /**
@@ -56,10 +61,16 @@ export function AgentPage({
   const host = hosts.find((h) => h.id === hostId);
   const workspace = agent?.workspaceId ? workspaces.find((w) => w.hostId === hostId && w.id === agent.workspaceId) : undefined;
 
-  const [rows, setRows] = useState<Row[]>([]);
-  const [older, setOlder] = useState<{ cursor: Cursor | null; hasOlder: boolean }>({ cursor: null, hasOlder: false });
+  const toRows = (entries: TimelineEntry[]) =>
+    entries.reduce<Row[]>((acc, entry) => appendItem(acc, entry.item, entry.timestamp, `h${entry.seqStart}`), []);
+  // A chat opened before (or hovered just now) shows at once from memory, then refreshes.
+  const cached = cachedTimeline(hostId, agentId);
+  const [rows, setRows] = useState<Row[]>(() => (cached ? toRows(cached.page.entries) : []));
+  const [older, setOlder] = useState<{ cursor: Cursor | null; hasOlder: boolean }>(() =>
+    cached ? { cursor: cached.page.startCursor, hasOlder: cached.page.hasOlder } : { cursor: null, hasOlder: false },
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cached);
   const [showTerminal, setShowTerminalRaw] = useState(false);
   const [showFiles, setShowFilesRaw] = useState(false);
   // In the split view, files and terminal open as panes of their own beside the chat.
@@ -72,16 +83,17 @@ export function AgentPage({
   const stick = useRef(true);
   const seq = useRef(0);
 
-  const toRows = (entries: TimelineEntry[]) =>
-    entries.reduce<Row[]>((acc, entry) => appendItem(acc, entry.item, entry.timestamp, `h${entry.seqStart}`), []);
-
   useEffect(() => {
     let cancelled = false;
-    setRows([]);
-    setLoading(true);
+    const hit = cachedTimeline(hostId, agentId);
+    if (hit) {
+      setRows(toRows(hit.page.entries));
+      setOlder({ cursor: hit.page.startCursor, hasOlder: hit.page.hasOlder });
+    } else setRows([]);
+    setLoading(!hit);
     setLoadError(null);
-    api
-      .timeline(hostId, agentId)
+    stick.current = true;
+    loadTimeline(hostId, agentId)
       .then((page) => {
         if (cancelled) return;
         setRows(toRows(page.entries));
@@ -103,7 +115,7 @@ export function AgentPage({
       seq.current += 1;
       setRows((current) => appendItem(current, event.item, message.timestamp ?? new Date().toISOString(), `l${message.seq ?? seq.current}`));
     } else if (event.type === "replacement" || event.type === "subscription_restored") {
-      void api.timeline(hostId, agentId).then((page) => {
+      void loadTimeline(hostId, agentId).then((page) => {
         setRows(toRows(page.entries));
         setOlder({ cursor: page.startCursor, hasOlder: page.hasOlder });
       });

@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Any, Ctx } from "./ctx.js";
 import { z } from "zod";
 import { toAgentView } from "../views.js";
+import { fullToolCall, slimEntries } from "../timeline.js";
 import { randomUUID } from "node:crypto";
 
 /** Routes: directory; agents. */
@@ -90,13 +91,26 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs }: Ct
     if (query.cursor) options.cursor = JSON.parse(String(query.cursor));
     const page: Any = await manager.api(hostId).agents.ref(agentId).timeline.refetch(options);
     return {
-      entries: page.entries,
+      entries: slimEntries(hostId, agentId, page.entries),
       startCursor: page.startCursor ?? null,
       endCursor: page.endCursor ?? null,
       hasOlder: page.hasOlder ?? false,
       hasNewer: page.hasNewer ?? false,
       agent: page.agent ? toAgentView(hostId, page.agent) : null,
     };
+  });
+
+  /** One tool call in full (the list clips long output). */
+  app.get("/api/hosts/:hostId/agents/:agentId/tool/:callId", async (request) => {
+    const { hostId, agentId, callId } = request.params as Any;
+    let item = fullToolCall(hostId, agentId, callId);
+    if (!item) {
+      // Not seen since the hub started: look for it in the recent timeline.
+      const page: Any = await manager.api(hostId).agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 500, projection: "projected" } as any);
+      item = (page.entries ?? []).map((e: Any) => e.item).find((it: Any) => it?.type === "tool_call" && it.callId === callId);
+    }
+    if (!item) throw Object.assign(new Error("이 도구 기록을 찾지 못했습니다. 대화를 다시 열어 보세요."), { statusCode: 404 });
+    return item;
   });
 
   const imageSchema = z.object({

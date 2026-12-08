@@ -4,6 +4,7 @@ import { useLive } from "../live";
 import { isOpen, openAgent, opensInTab, useRoute, toggleHref } from "../router";
 import { bucketOf, lastActivity, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
+import { prefetchTimeline } from "../timelineCache";
 import { useFloating } from "../floating";
 
 /** Bottom-right: agents that need attention, then the ones running. Click to open. */
@@ -36,6 +37,7 @@ export function Dock() {
     return (
       <a
         key={`${a.hostId}:${a.id}`}
+        onMouseEnter={() => prefetchTimeline(a.hostId, a.id)}
         className={`dock-row ${isOpen(ref) ? "open" : ""}`}
         href={toggleHref(ref)}
         onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}

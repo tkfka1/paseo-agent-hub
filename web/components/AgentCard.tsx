@@ -8,6 +8,7 @@ import { workspaceMapKey } from "../boards";
 import { selection, useSelection } from "../selection";
 import { usePrefs } from "../hooks";
 import { agentHref, isOpen, openAgent, opensInTab, toggleHref, toggleAgent } from "../router";
+import { prefetchTimeline } from "../timelineCache";
 import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type BoardGroup, type Boards, type Host } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
@@ -209,6 +210,7 @@ export function AgentCard({
       className={`agent-card b-${bucketOf(agent)} ${compact ? "compact" : ""} ${selected ? "selected" : ""} ${picked ? "picked" : ""}`}
       role="link"
       tabIndex={0}
+      onMouseEnter={() => prefetchTimeline(agent.hostId, agent.id)}
       onClick={(e) => {
         if (sel.active || e.metaKey || e.ctrlKey) {
           e.preventDefault();

@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
+import fastifyCompress from "@fastify/compress";
+import zlib from "node:zlib";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
@@ -122,6 +124,8 @@ app.setErrorHandler((error: Any, request, reply) => {
   void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
 });
 
+// Timelines and the state are JSON that shrinks 5-10x; compress anything over 1 KB.
+await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ["br", "gzip"], brotliOptions: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } } });
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
 app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null }));

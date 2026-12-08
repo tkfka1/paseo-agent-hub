@@ -125,6 +125,13 @@ HUB_ENCRYPTION_KEY=… node dist-server/server/copy-storage.js --from ./data --t
 `--from` and `--to` take a URL from the table above or a data directory. The copy reads everything before writing and refuses a target that already has saved hosts unless you pass `--force`.
 
 Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`.
+### Speed
+
+- Responses over 1 KB are compressed (brotli or gzip).
+- Chat timelines clip long thinking and long tool output to 6,000 characters (start and end kept); **전체 보기** on a tool call loads it in full.
+- Chats opened before show at once from memory and then refresh; hovering a card or a list row starts loading its chat.
+- The terminal, records, settings and hosts screens load the first time they are opened.
+
 ## Security
 
 - **Headers.** Every response sets a strict Content-Security-Policy (only this origin; no inline scripts; no framing), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`. Files from an agent's folder that could run in a browser (HTML, SVG, …) are only offered as downloads.
