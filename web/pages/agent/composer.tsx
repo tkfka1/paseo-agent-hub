@@ -62,6 +62,7 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
   const [behavior, setBehavior] = useState<SendBehavior>(prefs.sendWhileRunning);
   useEffect(() => setBehavior(prefs.sendWhileRunning), [prefs.sendWhileRunning, running]);
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const addFiles = (files: Iterable<File>) => {
     for (const file of files) {
@@ -212,6 +213,28 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
             <path d="m4 18 5-5 4 4 3-3 4 4" />
           </svg>
         </label>
+        {running ? (
+          <button
+            type="button"
+            className="button composer-stop"
+            disabled={stopping}
+            title="지금 작업 중지"
+            aria-label="작업 중지"
+            onClick={() => {
+              setStopping(true);
+              setError(null);
+              api
+                .stop(hostId, agentId)
+                .catch((e) => setError((e as Error).message))
+                .finally(() => setStopping(false));
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="2" />
+            </svg>
+            {stopping ? "멈추는 중…" : "중지"}
+          </button>
+        ) : null}
         <button className="button primary" disabled={busy || (!text.trim() && !images.length)} onClick={() => void send()}>
           {busy ? "보내는 중…" : "보내기"}
         </button>
