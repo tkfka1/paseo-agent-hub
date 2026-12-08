@@ -136,6 +136,7 @@ Each host card shows the link's response time (median of the last ten pings, one
 - **예약 보내기**: a message to an agent at a time of day, on chosen weekdays or once on a date (hub time zone, Asia/Seoul by default).
 - **지시 모음**: saved prompts; ☰ next to the message box (and in the favorites' bulk send) puts one into the box.
 - **다시 보내기**: an agent that stopped with an error has ↻ in the bottom-right list and a button in its favorites row; it sends the last message again.
+- **다시 로드** (⋯ in the agent's header, and in a failed favorite's row): Paseo reopens the provider session with the current settings; the conversation stays, a running turn stops.
 
 ### Speed
 

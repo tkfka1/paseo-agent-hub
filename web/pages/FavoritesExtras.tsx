@@ -71,6 +71,9 @@ export function FavDetail({ agent }: { agent: Agent }) {
           <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.retry(agent.hostId, agent.id), "마지막 메시지를 다시 보냈습니다")}>
             다시 보내기
           </button>
+          <button type="button" className="button small" disabled={busy} title="제공자 세션을 다시 엽니다" onClick={() => act(() => api.reload(agent.hostId, agent.id), "다시 로드했습니다")}>
+            다시 로드
+          </button>
         </div>
       ) : null}
       <div className="fav-reply">{reply == null ? <span className="muted small">불러오는 중…</span> : reply.trim() ? <Markdown text={reply.length > 4000 ? `${reply.slice(0, 4000)}…` : reply} /> : <span className="muted small">(아직 답이 없습니다)</span>}</div>

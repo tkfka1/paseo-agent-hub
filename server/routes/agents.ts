@@ -78,6 +78,16 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     await manager.controlAgent(hostId, agentId, { stop: true });
     return { ok: true };
   });
+  /**
+   * 다시 로드: Paseo reopens the provider session with the current settings (and session hooks).
+   * A running turn is interrupted. The conversation stays.
+   */
+  app.post("/api/hosts/:hostId/agents/:agentId/reload", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    await manager.api(hostId).agents.ref(agentId).reload();
+    timelineCache.forget(hostId, agentId);
+    return { ok: true };
+  });
   app.post("/api/hosts/:hostId/agents/:agentId/rename", async (request) => {
     const { hostId, agentId } = request.params as Any;
     const body = z.object({ name: z.string().trim().min(1, "이름을 입력해 주세요.").max(200) }).parse(request.body);

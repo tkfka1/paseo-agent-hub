@@ -85,6 +85,11 @@ export class TimelineCache {
     return hit.page;
   }
 
+  /** Drops a page (the agent was reloaded). */
+  forget(hostId: string, agentId: string): void {
+    this.pages.delete(`${hostId}:${agentId}`);
+  }
+
   stats(): { pages: number; chars: number; hits: number; misses: number } {
     let chars = 0;
     for (const p of this.pages.values()) chars += p.size;

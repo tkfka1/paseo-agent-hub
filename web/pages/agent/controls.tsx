@@ -6,7 +6,7 @@ import { useDismiss, useMenu, useMenuKeys } from "../../a11y";
 import { type Agent, type ProviderInfo } from "../../types";
 import { PaneIcon } from "../../components/PaneIcon";
 
-/** "⋯" menu: mode, stop the running turn, terminal, archive. */
+/** "⋯" menu: mode, stop the running turn, reload, archive. */
 export function AgentMenu({
   hostId,
   agentId,
@@ -82,6 +82,18 @@ export function AgentMenu({
             <button type="button" role="menuitem" disabled={busy} onClick={() => void run(() => api.stop(hostId, agentId))}>
               <span className="check" />
               작업 멈추기
+            </button>
+          ) : null}
+          {!agent.archivedAt ? (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              title="제공자 세션을 지금 설정으로 다시 엽니다. 대화는 그대로이고, 작업 중이면 멈춥니다."
+              onClick={() => void run(() => api.reload(hostId, agentId))}
+            >
+              <span className="check" />
+              다시 로드
             </button>
           ) : null}
           {!agent.archivedAt ? (
