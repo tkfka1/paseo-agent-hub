@@ -65,11 +65,13 @@ export interface ControllerScope {
 export interface FavoritesConfig {
   /** Tell controllers when one of their favorites finishes, fails or asks for a permission. */
   notify: boolean;
+  /** Which of those (all on unless turned off). */
+  notifyKinds: { finished: boolean; error: boolean; permission: boolean };
   rules: ApprovalRule[];
   relays: Relay[];
   scopes: Record<string, ControllerScope>;
 }
-export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, rules: [], relays: [], scopes: {} };
+export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], relays: [], scopes: {} };
 const CONFIG_KEY = "favoritesConfig";
 const STATE_KEY = "controllerState";
 const LOG_MAX = 200;
@@ -155,6 +157,7 @@ export class FavoritesController {
     this.log = saved?.log ?? [];
     const cfg = await this.storage.get<Partial<FavoritesConfig>>(CONFIG_KEY);
     this.config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
+    this.config.notifyKinds = { ...DEFAULT_CONFIG.notifyKinds, ...(cfg?.notifyKinds ?? {}) };
   }
 
   private saveState(): void {
@@ -170,7 +173,7 @@ export class FavoritesController {
     return structuredClone(this.config);
   }
   async setConfig(patch: Partial<FavoritesConfig>): Promise<FavoritesConfig> {
-    this.config = { ...this.config, ...patch };
+    this.config = { ...this.config, ...patch, notifyKinds: { ...this.config.notifyKinds, ...(patch.notifyKinds ?? {}) } };
     await this.storage?.set(CONFIG_KEY, this.config);
     this.onChange();
     return this.getConfig();
@@ -193,10 +196,13 @@ export class FavoritesController {
       const failed = view.status === "error" || (view.requiresAttention && view.attentionReason === "error");
       if (finished) void this.runRelays(view, failed);
       if (!this.config.notify) return;
+      const kinds = this.config.notifyKinds;
       const name = this.label(view);
-      if (view.pendingPermissions.length > permsBefore) this.queueAlert(view, `${name} 권한 요청: ${this.permNames(view)}`);
-      else if (finished && failed) this.queueAlert(view, `${name} 오류로 멈춤${view.lastError ? `: ${clip(view.lastError, 200)}` : ""}`);
-      else if (finished)
+      if (view.pendingPermissions.length > permsBefore) {
+        if (kinds.permission) this.queueAlert(view, `${name} 권한 요청: ${this.permNames(view)}`);
+      } else if (finished && failed) {
+        if (kinds.error) this.queueAlert(view, `${name} 오류로 멈춤${view.lastError ? `: ${clip(view.lastError, 200)}` : ""}`);
+      } else if (finished && kinds.finished)
         // The preview can lag behind the turn that just ended; read the reply itself.
         void this.lastExchange(view.hostId, view.id)
           .then((x) => x.reply.trim())

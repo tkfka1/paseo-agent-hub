@@ -1447,3 +1447,9 @@ body[data-widget-drag] .dock { transition: none; }
 @media (max-width: 640px) {
   .snippet-list, .fav-bulk .snippet-list { position: fixed; left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); min-width: 0; max-width: none; max-height: 60vh; }
 }
+
+.fav-alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+.fav-switch { flex-direction: row !important; align-items: center; gap: 6px; color: var(--text) !important; font-size: 13px !important; cursor: pointer; }
+.fav-switch input { width: auto !important; accent-color: var(--accent); }
+.fav-kinds { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.fav-kinds .hk-chip:disabled { opacity: .45; }

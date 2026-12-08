@@ -128,6 +128,29 @@ export function BulkSend({ targets, onDone }: { targets: Agent[]; onDone: () => 
   );
 }
 
+const KIND_LABEL = { finished: "작업 끝남", error: "오류", permission: "권한 요청" } as const;
+
+/** 작업 끝남 / 오류 / 권한 요청: which changes go to the controllers. */
+export function AlertKinds({ config, save, compact }: { config: FavoritesConfig; save: (patch: Partial<FavoritesConfig>) => void; compact?: boolean }) {
+  const kinds = config.notifyKinds ?? { finished: true, error: true, permission: true };
+  return (
+    <span className={`fav-kinds ${compact ? "compact" : ""}`} role="group" aria-label="알릴 일">
+      {(Object.keys(KIND_LABEL) as Array<keyof typeof KIND_LABEL>).map((k) => (
+        <button
+          key={k}
+          type="button"
+          className="hk-chip rec-chip-sm"
+          aria-pressed={config.notify && kinds[k]}
+          disabled={!config.notify}
+          onClick={() => save({ notifyKinds: { ...kinds, [k]: !kinds[k] } })}
+        >
+          {KIND_LABEL[k]}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 const OP_LABEL: Record<string, string> = { "*": "모든 동작", send: "보내기", stop: "멈추기", permission: "권한 응답" };
 const MODE_LABEL: Record<string, string> = { queue: "끝나면 보내기", steer: "지금 끼어들기", interrupt: "멈추고 보내기" };
 
@@ -167,6 +190,7 @@ export function ControllerSettings({
           <input type="checkbox" checked={config.notify} onChange={(e) => save({ notify: e.target.checked })} />
           즐겨찾기 에이전트가 작업을 끝내거나, 오류가 나거나, 권한을 요청하면 관제 에이전트에게 바로 알립니다 (5초 안의 일은 묶어서).
         </label>
+        <AlertKinds config={config} save={save} />
       </section>
 
       {scope && controllerKey ? (

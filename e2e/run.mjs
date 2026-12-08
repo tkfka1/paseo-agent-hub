@@ -202,6 +202,23 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         assert(Math.min(...bottoms) <= 16, `widgets jumped up with a pane open: ${bottoms}`);
       }
     });
+    await check(`${label}: 관제 alert switch and kinds save`, async () => {
+      await api("PUT", "/api/favorites/config", { notify: true, notifyKinds: { finished: true, error: true, permission: true } });
+      await api("PUT", "/api/boards/controller", { hostId: agents[1].hostId, agentId: agents[1].agentId });
+      await p.goto(B + "/#/favorites");
+      await p.waitForSelector(".fav-alerts");
+      await p.locator(".fav-alerts .fav-kinds button:text-is('작업 끝남')").click();
+      await p.waitForTimeout(500);
+      let cfg = (await api("GET", "/api/favorites/config"));
+      assert(cfg.notifyKinds.finished === false && cfg.notifyKinds.error === true, `kinds: ${JSON.stringify(cfg.notifyKinds)}`);
+      await p.locator(".fav-switch input").uncheck();
+      await p.waitForTimeout(500);
+      cfg = await api("GET", "/api/favorites/config");
+      assert(cfg.notify === false, "switch did not turn off");
+      assert(await p.locator(".fav-alerts .fav-kinds button").first().isDisabled(), "kinds should be disabled while off");
+      await api("PUT", "/api/favorites/config", { notify: true, notifyKinds: { finished: true, error: true, permission: true } });
+      if (process.env.E2E_SHOTS) await p.locator(".fav-list").screenshot({ path: `${process.env.E2E_SHOTS}/favorites-${label.replace(/\s/g, "-")}.png` });
+    });
     await check(`${label}: favorites row expands with the last reply`, async () => {
       await p.goto(B + "/#/favorites");
       await p.locator(".fav-expand").first().click();

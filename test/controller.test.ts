@@ -56,3 +56,39 @@ test("controller requests, log and settings survive a restart", async () => {
   assert.equal((mem.get("controllerState") as any).log[0].result, "사용자가 취소함");
   assert.equal((mem.get("controllerState") as any).pending.length, 0);
 });
+
+test("alerts to controllers: master switch and each kind", async () => {
+  const { FavoritesController } = await import("../server/controller.ts");
+  const { BoardStore } = await import("../server/boards.ts");
+  const mem = new Map<string, unknown>();
+  const storage: any = { get: async (k: string) => mem.get(k), set: async (k: string, v: unknown) => void mem.set(k, v) };
+  let onAgent: (v: any) => void = () => {};
+  const sent: string[] = [];
+  const view = (patch: any) => ({ hostId: "h", id: "w", title: "일꾼", status: "idle", pendingPermissions: [], requiresAttention: false, attentionReason: null, lastError: null, preview: null, archivedAt: null, ...patch });
+  const manager: any = {
+    on: (ev: string, fn: any) => ev === "agent" && (onAgent = fn),
+    agents: () => [view({})],
+    hosts: () => [],
+    connection: () => ({ send: async (_id: string, text: string) => void sent.push(text), api: { agents: { ref: () => ({ timeline: { refetch: async () => ({ entries: [{ item: { type: "assistant_message", text: "완료" } }] }) } }) } } }),
+  };
+  const boards = new BoardStore(storage);
+  await boards.load();
+  await boards.setController("h:c");
+  await boards.setFavorite("h", "w", true);
+  const c = new FavoritesController(manager, boards, () => {}, storage);
+  await c.load();
+  c.start();
+  const run = async (patch: any) => {
+    onAgent(view({ status: "running" }));
+    onAgent(view(patch));
+    await new Promise((r) => setTimeout(r, 5300));
+  };
+  await c.setConfig({ notifyKinds: { finished: false, error: true, permission: true } });
+  await run({});
+  assert.equal(sent.length, 0, "작업 끝남 off");
+  await run({ status: "error", lastError: "boom" });
+  assert.match(sent.at(-1) ?? "", /오류로 멈춤: boom/);
+  await c.setConfig({ notify: false });
+  await run({ status: "error", lastError: "again" });
+  assert.equal(sent.length, 1, "master switch off");
+});

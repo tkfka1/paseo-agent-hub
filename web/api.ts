@@ -248,6 +248,7 @@ export interface UsageHost {
 
 export interface FavoritesConfig {
   notify: boolean;
+  notifyKinds: { finished: boolean; error: boolean; permission: boolean };
   rules: Array<{ id: string; op: "send" | "stop" | "permission" | "*"; agent: string; from: string }>;
   relays: Array<{ id: string; enabled: boolean; from: string; to: string; template: string; mode: "queue" | "steer" | "interrupt" }>;
   scopes: Record<string, { agents: string[]; wiki: string[] }>;

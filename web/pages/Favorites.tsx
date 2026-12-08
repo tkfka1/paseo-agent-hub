@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api";
+import { api, type FavoritesConfig } from "../api";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive } from "../live";
@@ -8,7 +8,7 @@ import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent,
 import { AgentPage } from "./AgentPage";
 import { useReorder } from "../reorder";
 import { PaneIcon } from "../components/PaneIcon";
-import { BulkSend, ControllerSettings, FavDetail } from "./FavoritesExtras";
+import { AlertKinds, BulkSend, ControllerSettings, FavDetail } from "./FavoritesExtras";
 
 /**
  * Favorite agents: one line each in the middle, and on the right the chat with the controller agent
@@ -36,7 +36,15 @@ export function FavoritesPage() {
     next.has(k) ? next.delete(k) : next.add(k);
     return next;
   };
-  const config = requests.config ?? { notify: true, rules: [], relays: [], scopes: {} };
+  // Changes show at once; the hub's copy replaces them when it arrives.
+  const [pendingCfg, setPendingCfg] = useState<Partial<FavoritesConfig> | null>(null);
+  const base = requests.config ?? { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], relays: [], scopes: {} };
+  const config: FavoritesConfig = pendingCfg ? { ...base, ...pendingCfg, notifyKinds: { ...base.notifyKinds, ...(pendingCfg.notifyKinds ?? {}) } } : base;
+  useEffect(() => setPendingCfg(null), [requests.config]);
+  const saveCfg = (patch: Partial<FavoritesConfig>) => {
+    setPendingCfg((p) => ({ ...(p ?? {}), ...patch, notifyKinds: { ...(p?.notifyKinds ?? {}), ...(patch.notifyKinds ?? {}) } as FavoritesConfig["notifyKinds"] }));
+    void api.setFavoritesConfig(patch).catch((e) => (setPendingCfg(null), setMsg((e as Error).message)));
+  };
   const [busy, setBusy] = useState(false);
   const act = (fn: () => Promise<unknown>, done?: (r: unknown) => string) => {
     setBusy(true);
@@ -149,6 +157,15 @@ export function FavoritesPage() {
               현황 알려주기
             </button>
             {msg ? <span className="muted small">{msg}</span> : null}
+          </div>
+        ) : null}
+        {saved.length ? (
+          <div className="fav-alerts">
+            <label className="fav-switch">
+              <input type="checkbox" role="switch" checked={config.notify} onChange={(e) => saveCfg({ notify: e.target.checked })} />
+              <span>관제 에이전트에게 자동 알림</span>
+            </label>
+            <AlertKinds config={config} save={saveCfg} compact />
           </div>
         ) : null}
         <ControllerSettings config={config} favorites={list} controllerKey={controller ? controllerKey : null} controllers={saved} nameOf={nameOf} />
