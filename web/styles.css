@@ -370,7 +370,6 @@ a.agent-card-title span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-b
 .app-shell .hk-sidebar__header { gap: 4px; }
 .app-shell .hk-sidebar__brand { font-size: 15px; min-width: 0; }
 .app-shell .hk-nav__item { padding-block: 8px; }
-.sidebar-hide { margin-inline-start: auto; }
 .app-shell .hk-sidebar__brand { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* hkaiservice sizes are in rem: 14px root scales text, spacing and controls together (17px body -> ~15px). */
 html { font-size: 14px; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
