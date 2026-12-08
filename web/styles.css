@@ -1408,3 +1408,7 @@ body[data-widget-drag] .dock { transition: none; }
 .fav-settings .fav-check { flex-direction: row; align-items: flex-start; font-weight: normal; }
 .fav-settings select { height: 30px; padding: 0 28px 0 10px; font-size: 12.5px; width: auto; }
 .tool-full { display: block; margin: 4px 0 0 8px; }
+
+.dock-count.error { color: var(--danger); }
+.dock-section.errors { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); margin-top: 2px; padding-top: 2px; }
+.dock-section:first-child { border-top: 0; margin-top: 0; padding-top: 0; }

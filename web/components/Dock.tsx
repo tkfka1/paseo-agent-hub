@@ -18,14 +18,22 @@ export function Dock() {
   const label = useMemo(() => new Map(hosts.map((h) => [h.id, h.label])), [hosts]);
   const top = agents.filter((a) => !a.parentAgentId && !a.archivedAt);
   const byRecent = (x: Agent, y: Agent) => lastActivity(y).localeCompare(lastActivity(x));
-  const attention = top.filter((a) => bucketOf(a) === "attention").sort(byRecent);
+  // Errors get their own section: a failed turn, or Paseo flagging the agent for an error.
+  const isError = (a: Agent) => {
+    const b = bucketOf(a);
+    return b === "error" || (b === "attention" && !a.pendingPermissions.length && a.attentionReason === "error");
+  };
+  const errors = top.filter(isError).sort(byRecent);
+  const attention = top.filter((a) => bucketOf(a) === "attention" && !isError(a)).sort(byRecent);
   const running = top.filter((a) => bucketOf(a) === "running").sort(byRecent);
-  if (!prefs.dock || route.page === "agent" || (!attention.length && !running.length)) return null;
+  if (!prefs.dock || route.page === "agent" || (!attention.length && !running.length && !errors.length)) return null;
   const row = (a: Agent) => {
     const ref = { hostId: a.hostId, agentId: a.id };
     // What Paseo says the agent is waiting for, in words.
     const [why, tone] =
-      bucketOf(a) === "running"
+      isError(a)
+        ? ["오류", "error"]
+        : bucketOf(a) === "running"
         ? [a.status === "running" || a.status === "initializing" ? "실행 중" : `백그라운드 ${a.backgroundRunning ?? ""}`.trim(), "running"]
         : a.pendingPermissions.length || a.attentionReason === "permission"
           ? ["권한 요청", "attention"]
@@ -41,7 +49,7 @@ export function Dock() {
         className={`dock-row ${isOpen(ref) ? "open" : ""}`}
         href={toggleHref(ref)}
         onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}
-        title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}`}
+        title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}${isError(a) && a.lastError ? `\n${a.lastError}` : ""}`}
       >
         <ProviderLogo provider={a.provider} size={14} />
         <span className="dock-title">{a.title || "(제목 없음)"}</span>
@@ -62,7 +70,7 @@ export function Dock() {
       ref={float.ref}
       className={`dock ${state.collapsed ? "collapsed" : ""} ${float.floating ? "floating" : ""}`}
       style={state.collapsed ? { ...float.style, height: undefined } : float.style}
-      aria-label="확인 필요·실행 중"
+      aria-label="확인 필요·오류·실행 중"
     >
       <button
         type="button"
@@ -71,11 +79,17 @@ export function Dock() {
         onClick={() => setState({ collapsed: !state.collapsed })}
         aria-expanded={!state.collapsed}
       >
-        <span className="hk-visually-hidden" role="status">{`확인 필요 ${attention.length}, 실행 중 ${running.length}`}</span>
+        <span className="hk-visually-hidden" role="status">{`확인 필요 ${attention.length}, 오류 ${errors.length}, 실행 중 ${running.length}`}</span>
         {attention.length ? (
           <span className="dock-count attention">
             <i className="dot attention" />
             확인 {attention.length}
+          </span>
+        ) : null}
+        {errors.length ? (
+          <span className="dock-count error">
+            <i className="dot error" />
+            오류 {errors.length}
           </span>
         ) : null}
         {running.length ? (
@@ -89,6 +103,7 @@ export function Dock() {
       {state.collapsed ? null : (
         <div className="dock-list">
           {attention.length ? <div className="dock-section">{attention.map(row)}</div> : null}
+          {errors.length ? <div className="dock-section errors">{errors.map(row)}</div> : null}
           {running.length ? <div className="dock-section running">{running.map(row)}</div> : null}
         </div>
       )}
