@@ -27,6 +27,8 @@ export const STATE_KEYS = [
   "records-wiki",
   "records-wiki-history",
   "thumbs-index",
+  "favoritesConfig",
+  "controllerState",
 ];
 
 export async function copyStorage(from: Storage, to: Storage, force = false): Promise<{ keys: number }> {

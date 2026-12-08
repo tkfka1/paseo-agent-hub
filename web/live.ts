@@ -34,7 +34,8 @@ export interface ControllerAction {
 }
 export interface ControllerState {
   pending: ControllerAction[];
-  log: Array<{ at: string; summary: string; result: string }>;
+  log: Array<{ at: string; summary: string; result: string; from?: string; by?: "user" | "rule" | "relay" }>;
+  config?: import("./api").FavoritesConfig;
 }
 
 /** One WebSocket to the hub server; holds the live directory of every host. */

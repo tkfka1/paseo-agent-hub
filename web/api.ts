@@ -189,6 +189,8 @@ export const api = {
   briefController: () => request<unknown>("POST", "/api/favorites/brief", {}),
   decideControllerAction: (id: string, run: boolean) => request<{ result: string }>("POST", `/api/favorites/actions/${encodeURIComponent(id)}`, { run }),
   setController: (ref: { hostId: string; agentId: string } | null) => request<void>("PUT", "/api/boards/controller", ref ?? {}),
+  decideAllControllerActions: (run: boolean, from?: string) => request<{ count: number }>("POST", "/api/favorites/actions", { run, ...(from ? { from } : {}) }),
+  setFavoritesConfig: (patch: Partial<FavoritesConfig>) => request<FavoritesConfig>("PUT", "/api/favorites/config", patch),
   removeController: (key: string) => request<void>("DELETE", `/api/boards/controllers/${encodeURIComponent(key)}`),
   orderFavorites: (keys: string[]) => request<void>("PUT", "/api/boards/favorites", { keys }),
   setFavorite: (hostId: string, agentId: string, on: boolean) => request<void>("PUT", `${agentPath(hostId, agentId)}/favorite`, { on }),
@@ -240,6 +242,13 @@ export interface UsageHost {
   label: string;
   providers: UsageProvider[];
   error?: string;
+}
+
+export interface FavoritesConfig {
+  notify: boolean;
+  rules: Array<{ id: string; op: "send" | "stop" | "permission" | "*"; agent: string; from: string }>;
+  relays: Array<{ id: string; enabled: boolean; from: string; to: string; template: string; mode: "queue" | "steer" | "interrupt" }>;
+  scopes: Record<string, { agents: string[]; wiki: string[] }>;
 }
 
 export interface AutoRule {

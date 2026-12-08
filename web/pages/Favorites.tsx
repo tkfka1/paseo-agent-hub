@@ -8,6 +8,7 @@ import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent,
 import { AgentPage } from "./AgentPage";
 import { useReorder } from "../reorder";
 import { PaneIcon } from "../components/PaneIcon";
+import { BulkSend, ControllerSettings, FavDetail } from "./FavoritesExtras";
 
 /**
  * Favorite agents: one line each in the middle, and on the right the chat with the controller agent
@@ -28,6 +29,14 @@ export function FavoritesPage() {
   const [changing, setChanging] = useState(false);
   const nameOf = (key: string) => byKey.get(key)?.title || "(제목 없음)";
   const [msg, setMsg] = useState<string | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const flip = (set: Set<string>, k: string) => {
+    const next = new Set(set);
+    next.has(k) ? next.delete(k) : next.add(k);
+    return next;
+  };
+  const config = requests.config ?? { notify: true, rules: [], relays: [], scopes: {} };
   const [busy, setBusy] = useState(false);
   const act = (fn: () => Promise<unknown>, done?: (r: unknown) => string) => {
     setBusy(true);
@@ -52,8 +61,14 @@ export function FavoritesPage() {
             {list.map((a) => {
               const b = bucketOf(a);
               const t = turnTiming(a, now);
+              const k = `${a.hostId}:${a.id}`;
+              const expanded = open.has(k);
               return (
-                <li key={`${a.hostId}:${a.id}`} {...rowProps(`${a.hostId}:${a.id}`)} className="reorder-row">
+                <li key={k} {...rowProps(k)} className={`reorder-row ${expanded ? "expanded" : ""}`}>
+                  <input type="checkbox" className="fav-pick" checked={picked.has(k)} onChange={() => setPicked(flip(picked, k))} aria-label={`${a.title ?? "에이전트"} 선택`} />
+                  <button type="button" className="fav-expand" aria-expanded={expanded} aria-label={expanded ? "접기" : "펼치기: 마지막 답, 권한, 보내기"} title={expanded ? "접기" : "마지막 답 · 권한 · 보내기"} onClick={() => setOpen(flip(open, k))}>
+                    {expanded ? "▾" : "▸"}
+                  </button>
                   <a className={`fav-row b-${b}`} href={agentHref({ hostId: a.hostId, agentId: a.id }, undefined, "replace")}>
                     <ProviderLogo provider={a.provider} size={16} />
                     <span className="fav-title">{a.title || "(제목 없음)"}</span>
@@ -76,14 +91,28 @@ export function FavoritesPage() {
                   >
                     <PaneIcon name="star" size={14} filled />
                   </button>
+                  {expanded ? <FavDetail agent={a} /> : null}
                 </li>
               );
             })}
           </ul>
         )}
-        {controller && requests.pending.length ? (
+        {picked.size ? <BulkSend targets={list.filter((a) => picked.has(`${a.hostId}:${a.id}`))} onDone={() => setPicked(new Set())} /> : null}
+        {requests.pending.length ? (
           <section className="fav-requests" aria-label="관제 에이전트의 요청">
-            <h2>관제 에이전트의 요청</h2>
+            <div className="fav-requests-head">
+              <h2>관제 에이전트의 요청</h2>
+              {requests.pending.length > 1 ? (
+                <>
+                  <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.decideAllControllerActions(true))}>
+                    모두 실행
+                  </button>
+                  <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.decideAllControllerActions(false))}>
+                    모두 취소
+                  </button>
+                </>
+              ) : null}
+            </div>
             {requests.pending.map((r) => (
               <div key={r.id} className={`fav-request op-${r.op.op}`}>
                 <span className="fav-request-text">
@@ -100,7 +129,7 @@ export function FavoritesPage() {
             ))}
           </section>
         ) : null}
-        {controller && requests.log.length ? (
+        {requests.log.length ? (
           <details className="fav-log">
             <summary className="muted small">처리한 요청 {requests.log.length}개</summary>
             {requests.log
@@ -108,7 +137,8 @@ export function FavoritesPage() {
               .reverse()
               .map((l, k) => (
                 <div key={k} className="muted small">
-                  {formatAgo(l.at, now)} · {l.summary} → {l.result}
+                  {formatAgo(l.at, now)} · {l.by === "rule" ? "[규칙] " : l.by === "relay" ? "[이어 달리기] " : ""}
+                  {l.summary} → {l.result}
                 </div>
               ))}
           </details>
@@ -121,6 +151,7 @@ export function FavoritesPage() {
             {msg ? <span className="muted small">{msg}</span> : null}
           </div>
         ) : null}
+        <ControllerSettings config={config} favorites={list} controllerKey={controller ? controllerKey : null} controllers={saved} nameOf={nameOf} />
       </section>
       <section className="fav-chat" aria-label="관제 에이전트">
         {saved.length ? (

@@ -145,10 +145,11 @@ app.post("/api/logout", async (request, reply) => {
 });
 
 // ---- routes, by area (server/routes/) ------------------------------------
-const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()));
-controller.start();
 const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }));
 await records.load();
+const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records);
+await controller.load();
+controller.start();
 const ctx: Ctx = { manager, boards, thumbs, storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);

@@ -1375,3 +1375,35 @@ body[data-widget-drag] .dock { transition: none; }
 .fav-ctrl-add { all: unset; flex: none; cursor: pointer; padding: 4px 9px; border-radius: 8px; font-size: 12.5px; color: var(--accent); }
 .fav-ctrl-add:hover, .fav-ctrl-add.on { background: var(--soft); }
 .fav-request-from { margin-right: 6px; }
+
+/* favorites: expand a row, tick rows, settings */
+.fav-rows li { flex-wrap: wrap; }
+.fav-pick { flex: none; margin: 0 2px 0 0; accent-color: var(--accent); }
+.fav-expand { all: unset; cursor: pointer; flex: none; width: 18px; text-align: center; color: var(--muted); font-size: 11px; }
+.fav-expand:hover { color: var(--text); }
+.fav-detail { flex-basis: 100%; margin: 2px 0 6px 46px; padding: 10px 12px; border-radius: 10px; background: var(--panel); box-shadow: var(--lift); display: flex; flex-direction: column; gap: 8px; font-size: 13px; min-width: 0; }
+.fav-reply { max-height: 260px; overflow-y: auto; overflow-wrap: anywhere; }
+.fav-perm { display: flex; align-items: center; gap: 8px; }
+.fav-perm-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fav-send { display: flex; align-items: center; gap: 6px; }
+.fav-send input { flex: 1; min-width: 0; }
+.fav-bulk { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); box-shadow: var(--lift); }
+.fav-bulk textarea, .fav-template { width: 100%; resize: vertical; font: inherit; font-size: 13px; }
+.fav-requests-head { display: flex; align-items: center; gap: 6px; }
+.fav-requests-head h2 { margin-right: auto; }
+.fav-settings { padding: 8px 12px; border-radius: 10px; background: var(--panel); box-shadow: var(--lift); font-size: 13px; }
+.fav-settings > summary { cursor: pointer; font-weight: 600; }
+.fav-settings section { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; margin-top: 10px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.fav-settings h3 { margin: 0; font-size: 13px; }
+.fav-settings p { margin: 0; }
+.fav-check { display: flex; align-items: flex-start; gap: 6px; }
+.fav-check input { margin-top: 3px; accent-color: var(--accent); }
+.fav-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.fav-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.fav-rules li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fav-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fav-inline select { max-width: 200px; }
+.fav-pick, .fav-check input[type="checkbox"] { width: auto !important; min-width: 0; height: auto; padding: 0; flex: none; display: inline-block; box-shadow: none; }
+.fav-check { width: auto; }
+.fav-settings .fav-check { flex-direction: row; align-items: flex-start; font-weight: normal; }
+.fav-settings select { height: 30px; padding: 0 28px 0 10px; font-size: 12.5px; width: auto; }

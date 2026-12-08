@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { Any, Ctx } from "./ctx.js";
 import { z } from "zod";
 import { COLORS } from "../boards.js";
-import { RESULT_PREFIX } from "../controller.js";
+import { ALERT_PREFIX, RESULT_PREFIX } from "../controller.js";
 
 /** Routes: boards (user mapping); favorites and their controller agent. */
 export async function boardsRoutes(app: FastifyInstance, { manager, boards, storage, controller, publishBoards }: Ctx): Promise<void> {
@@ -51,6 +51,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     '  {"op":"permission","agent":1,"allow":true}  #1의 권한 요청 허용(false면 거절)',
     "agent는 목록 번호(#) 또는 에이전트 id다. 요청이 있으면 답이 끝난 뒤 허브가 실행하고 '" + RESULT_PREFIX + "'로 결과를 보내 준다. 그 결과를 보고 사용자에게 짧게 정리해 답한다.",
     "send, stop, permission은 사용자가 화면에서 확인해야 실행된다. 사용자가 시킨 일일 때만 요청한다. 조회(status, read)는 필요할 때 언제든 한다.",
+    "즐겨찾기 에이전트가 작업을 끝내거나 오류가 나거나 권한을 요청하면 허브가 '" + ALERT_PREFIX + "'로 알려 준다. 그때는 짧게 정리하고 다음 할 일을 제안한다. 사용자가 시키지 않은 send/stop/permission은 요청하지 않는다.",
     "Paseo 도구로 다른 에이전트를 직접 다루지 않는다.",
   ].join("\n");
 
@@ -63,7 +64,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
       .sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)))[0];
     const workspaceId = recent?.workspaceId ?? [...conn.workspaces.keys()][0];
     if (!workspaceId) throw Object.assign(new Error("이 호스트에 워크스페이스가 없습니다."), { statusCode: 400 });
-    const prompt = `${CONTROLLER_ROLE}\n\n[즐겨찾기 에이전트]\n${controller.brief()}\n\n준비됐으면 위 목록을 한 줄씩 짧게 정리해서 보고해라.`;
+    const prompt = `${CONTROLLER_ROLE}\n\n[즐겨찾기 에이전트]\n${controller.brief(null)}\n\n준비됐으면 위 목록을 한 줄씩 짧게 정리해서 보고해라.`;
     const handle: Any = await manager
       .api(body.hostId)
       .workspaces.ref(workspaceId)
@@ -88,6 +89,32 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
 
   /** What the controller asked for that waits for the user, and what was done. */
   app.get("/api/favorites/actions", async () => controller.state());
+  /** "모두 실행" / "모두 취소" for one controller's requests (or all). */
+  app.post("/api/favorites/actions", async (request) => {
+    const { run, from } = z.object({ run: z.boolean(), from: z.string().max(300).optional() }).parse(request.body);
+    return { count: await controller.decideAll(run, from) };
+  });
+
+  /** Alerts, auto-allow rules, relays and per-controller scope. */
+  app.get("/api/favorites/config", async () => controller.getConfig());
+  const key = z.string().min(3).max(300);
+  app.put("/api/favorites/config", async (request) => {
+    const body = z
+      .object({
+        notify: z.boolean().optional(),
+        rules: z
+          .array(z.object({ id: z.string().max(40), op: z.enum(["send", "stop", "permission", "*"]), agent: z.union([z.literal("*"), key]), from: z.union([z.literal("*"), key]) }))
+          .max(100)
+          .optional(),
+        relays: z
+          .array(z.object({ id: z.string().max(40), enabled: z.boolean(), from: key, to: key, template: z.string().max(4000), mode: z.enum(["queue", "steer", "interrupt"]) }))
+          .max(50)
+          .optional(),
+        scopes: z.record(key, z.object({ agents: z.array(key).max(200), wiki: z.array(z.string().max(100)).max(20) })).optional(),
+      })
+      .parse(request.body);
+    return controller.setConfig(body);
+  });
   app.post("/api/favorites/actions/:id", async (request) => {
     const { run } = z.object({ run: z.boolean() }).parse(request.body);
     return { result: await controller.decide((request.params as Any).id, run) };
