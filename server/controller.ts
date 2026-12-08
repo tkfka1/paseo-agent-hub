@@ -30,6 +30,8 @@ export interface PendingAction {
   /** In words, for the confirm button. */
   summary: string;
   at: string;
+  /** The controller that asked, `${hostId}:${agentId}`; its result goes back there. */
+  from: string;
 }
 
 export const RESULT_PREFIX = "[허브 결과]";
@@ -62,11 +64,11 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s
 
 export class FavoritesController {
   private pending: PendingAction[] = [];
-  private log: Array<{ at: string; summary: string; result: string }> = [];
-  /** Signature of the last controller reply already handled. */
-  private handled = "";
-  private autoRounds = 0;
-  private busy = false;
+  private log: Array<{ at: string; summary: string; result: string; from: string }> = [];
+  /** Per controller: signature of the last reply already handled, automatic rounds in a row, whether one is being read. */
+  private handled = new Map<string, string>();
+  private autoRounds = new Map<string, number>();
+  private busy = new Set<string>();
   private last = new Map<string, string>();
 
   constructor(
@@ -80,8 +82,8 @@ export class FavoritesController {
       const key = `${view.hostId}:${view.id}`;
       const before = this.last.get(key);
       this.last.set(key, view.status);
-      if (key !== this.boards.get().controller) return;
-      if (before === "running" && view.status !== "running") void this.process();
+      if (!this.boards.get().controllers.includes(key)) return;
+      if (before === "running" && view.status !== "running") void this.process(key);
     });
   }
 
@@ -89,8 +91,7 @@ export class FavoritesController {
     return { pending: this.pending, log: this.log.slice(-20) };
   }
 
-  private controllerRef(): { hostId: string; agentId: string } | null {
-    const key = this.boards.get().controller;
+  private controllerRef(key: string | null = this.boards.get().controller): { hostId: string; agentId: string } | null {
     if (!key) return null;
     const i = key.indexOf(":");
     return { hostId: key.slice(0, i), agentId: key.slice(i + 1) };
@@ -173,17 +174,17 @@ export class FavoritesController {
   }
 
   /** Tells the controller what happened, as a message from the hub. */
-  private async report(lines: string[]): Promise<void> {
-    const ref = this.controllerRef();
+  private async report(key: string, lines: string[]): Promise<void> {
+    const ref = this.controllerRef(key);
     if (!ref || !lines.length) return;
     await this.manager.connection(ref.hostId).send(ref.agentId, `${RESULT_PREFIX}\n${lines.join("\n\n")}`, { activeTurnBehavior: "queue" });
   }
 
   /** Reads the controller's last reply and acts on its hub blocks. */
-  async process(): Promise<void> {
-    const ref = this.controllerRef();
-    if (!ref || this.busy) return;
-    this.busy = true;
+  async process(key: string): Promise<void> {
+    const ref = this.controllerRef(key);
+    if (!ref || this.busy.has(key)) return;
+    this.busy.add(key);
     try {
       const conn = this.manager.connection(ref.hostId);
       const page: Any = await conn.api!.agents.ref(ref.agentId).timeline.refetch({ direction: "tail", limit: 80, projection: "projected" } as any);
@@ -197,10 +198,11 @@ export class FavoritesController {
       }
       const reply = parts.join("");
       const sig = `${entries[entries.length - 1]?.timestamp ?? ""}|${reply.length}`;
-      if (!reply || sig === this.handled) return;
-      this.handled = sig;
+      if (!reply || sig === this.handled.get(key)) return;
+      this.handled.set(key, sig);
       const fromHub = String(entries[i]?.item?.text ?? "").startsWith(RESULT_PREFIX);
-      this.autoRounds = fromHub ? this.autoRounds + 1 : 0;
+      const rounds = fromHub ? (this.autoRounds.get(key) ?? 0) + 1 : 0;
+      this.autoRounds.set(key, rounds);
       const { ops, errors } = parseOps(reply);
       if (!ops.length && !errors.length) return;
       const results: string[] = errors.map((e) => `오류: ${e}`);
@@ -213,9 +215,9 @@ export class FavoritesController {
           continue;
         }
         if (WRITE_OPS.has(op.op)) {
-          this.pending.push({ id: randomUUID().slice(0, 8), op, summary, at: new Date().toISOString() });
+          this.pending.push({ id: randomUUID().slice(0, 8), op, summary, at: new Date().toISOString(), from: key });
           results.push(`${summary} → 사용자 확인을 기다립니다`);
-        } else if (this.autoRounds >= MAX_AUTO_ROUNDS) {
+        } else if (rounds >= MAX_AUTO_ROUNDS) {
           results.push(`${summary} → 자동 조회가 너무 많아 멈췄습니다. 사용자 메시지를 기다리세요.`);
         } else {
           try {
@@ -226,10 +228,10 @@ export class FavoritesController {
         }
       }
       // Only reads (and errors) go back right away; write-only replies wait for the user's decision.
-      if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length) await this.report(results);
+      if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length) await this.report(key, results);
       this.onChange();
     } finally {
-      this.busy = false;
+      this.busy.delete(key);
     }
   }
 
@@ -246,21 +248,20 @@ export class FavoritesController {
       } catch (e) {
         result = `실패: ${(e as Error).message}`;
       }
-    this.log.push({ at: new Date().toISOString(), summary: action.summary, result });
+    this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from });
     this.onChange();
-    // Report once the last pending decision is made, so the controller hears everything together.
-    if (!this.pending.length) {
-      const done = this.log.slice(-10).filter((l) => Date.parse(l.at) >= Date.parse(action.at));
-      await this.report(done.map((l) => `${l.summary} → ${l.result}`)).catch(() => {});
+    // Report once that controller's last pending decision is made, so it hears everything together.
+    if (!this.pending.some((p) => p.from === action.from)) {
+      const done = this.log.slice(-10).filter((l) => l.from === action.from && Date.parse(l.at) >= Date.parse(action.at));
+      await this.report(action.from, done.map((l) => `${l.summary} → ${l.result}`)).catch(() => {});
     }
     return result;
   }
 
-  /** Drops what was waiting (the controller changed). */
-  reset(): void {
-    this.pending = [];
-    this.handled = "";
-    this.autoRounds = 0;
+  /** Drops what one controller (or, without a key, every controller) had waiting. */
+  reset(key?: string): void {
+    this.pending = key ? this.pending.filter((p) => p.from !== key) : [];
+    for (const map of [this.handled, this.autoRounds]) key ? map.delete(key) : map.clear();
     this.onChange();
   }
 }

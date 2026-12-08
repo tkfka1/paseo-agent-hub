@@ -28,6 +28,8 @@ export interface ControllerAction {
   id: string;
   summary: string;
   at: string;
+  /** The controller that asked, `${hostId}:${agentId}` */
+  from?: string;
   op: { op: string };
 }
 export interface ControllerState {

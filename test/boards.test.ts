@@ -50,3 +50,24 @@ test("favorites can be reordered; unknown keys are ignored and missing ones stay
   await store.orderFavorites(["h:c", "h:zzz", "h:a"]);
   assert.deepEqual(store.get().favorites, ["h:c", "h:a", "h:b"]);
 });
+
+test("several controllers: setting one adds it, removing shows the next, a removed host drops its own", async () => {
+  const mem = new Map<string, unknown>();
+  const storage = { kind: "memory", get: async (k: string) => mem.get(k) as any, set: async (k: string, v: unknown) => void mem.set(k, v), close: async () => {} };
+  const { BoardStore } = await import("../server/boards.ts");
+  const b = new BoardStore(storage as any);
+  // An old save with one controller becomes a list of one.
+  mem.set("boards", { controller: "h1:a" });
+  await b.load();
+  assert.deepEqual([b.get().controller, b.get().controllers], ["h1:a", ["h1:a"]]);
+  await b.setController("h2:b");
+  await b.setController("h1:a");
+  assert.deepEqual([b.get().controller, b.get().controllers], ["h1:a", ["h1:a", "h2:b"]]);
+  await b.removeController("h1:a");
+  assert.deepEqual([b.get().controller, b.get().controllers], ["h2:b", ["h2:b"]]);
+  await b.setController("h1:c");
+  await b.forgetHost("h2");
+  assert.deepEqual([b.get().controller, b.get().controllers], ["h1:c", ["h1:c"]]);
+  await b.removeController("h1:c");
+  assert.deepEqual([b.get().controller, b.get().controllers], [null, []]);
+});

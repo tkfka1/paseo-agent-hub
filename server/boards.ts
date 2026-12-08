@@ -26,6 +26,8 @@ export interface Boards {
   favorites: string[];
   /** The agent whose chat sits next to the favorites list and looks after them, `${hostId}:${agentId}` */
   controller: string | null;
+  /** Every saved controller (the one shown is `controller`); each keeps acting on its own replies. */
+  controllers: string[];
 }
 
 export type MapTarget = { kind: "agent" | "workspace"; hostId: string; id: string };
@@ -37,7 +39,7 @@ function targetKey(target: MapTarget): string {
 }
 
 export class BoardStore {
-  private boards: Boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: [], controller: null };
+  private boards: Boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
   constructor(private readonly storage: Storage) {}
 
   async load(): Promise<Boards> {
@@ -49,6 +51,7 @@ export class BoardStore {
       order: parsed.order ?? {},
       favorites: parsed.favorites ?? [],
       controller: parsed.controller ?? null,
+      controllers: parsed.controllers ?? (parsed.controller ? [parsed.controller] : []),
     };
     return this.get();
   }
@@ -61,6 +64,7 @@ export class BoardStore {
       order: Object.fromEntries(Object.entries(this.boards.order).map(([k, v]) => [k, [...v]])),
       favorites: [...this.boards.favorites],
       controller: this.boards.controller,
+      controllers: [...this.boards.controllers],
     };
   }
 
@@ -150,8 +154,17 @@ export class BoardStore {
     await this.save();
   }
 
+  /** Shows `key` as the controller, adding it to the saved ones. */
   async setController(key: string | null): Promise<void> {
     this.boards.controller = key;
+    if (key && !this.boards.controllers.includes(key)) this.boards.controllers.push(key);
+    await this.save();
+  }
+
+  /** Takes a controller off the list (the agent itself stays); the next one is shown. */
+  async removeController(key: string): Promise<void> {
+    this.boards.controllers = this.boards.controllers.filter((k) => k !== key);
+    if (this.boards.controller === key) this.boards.controller = this.boards.controllers[0] ?? null;
     await this.save();
   }
 
@@ -160,7 +173,8 @@ export class BoardStore {
     for (const key of Object.keys(this.boards.assign)) if (key.startsWith(`${hostId}:`)) delete this.boards.assign[key];
     for (const key of Object.keys(this.boards.notes)) if (key.startsWith(`${hostId}:`)) delete this.boards.notes[key];
     this.boards.favorites = this.boards.favorites.filter((k) => !k.startsWith(`${hostId}:`));
-    if (this.boards.controller?.startsWith(`${hostId}:`)) this.boards.controller = null;
+    this.boards.controllers = this.boards.controllers.filter((k) => !k.startsWith(`${hostId}:`));
+    if (this.boards.controller?.startsWith(`${hostId}:`)) this.boards.controller = this.boards.controllers[0] ?? null;
     for (const [box, keys] of Object.entries(this.boards.order)) this.boards.order[box] = keys.filter((k) => !k.startsWith(`${hostId}:`));
     await this.save();
   }

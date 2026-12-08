@@ -72,7 +72,6 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
         prompt,
         title: "즐겨찾기 관제",
       } as any);
-    controller.reset();
     await boards.setController(`${body.hostId}:${handle.id}`);
     publishBoards();
     return { hostId: body.hostId, agentId: handle.id };
@@ -102,8 +101,16 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   });
   app.put("/api/boards/controller", async (request) => {
     const { hostId, agentId } = z.object({ hostId: z.string().min(1).max(100).optional(), agentId: z.string().min(1).max(200).optional() }).parse(request.body ?? {});
+    // Switching keeps every controller's waiting requests; each still answers its own.
     await boards.setController(hostId && agentId ? `${hostId}:${agentId}` : null);
-    controller.reset();
+    publishBoards();
+    return { ok: true };
+  });
+  /** Takes a controller off the saved list; the agent itself stays. */
+  app.delete("/api/boards/controllers/:key", async (request) => {
+    const key = z.string().min(3).max(300).parse((request.params as Any).key);
+    await boards.removeController(key);
+    controller.reset(key);
     publishBoards();
     return { ok: true };
   });

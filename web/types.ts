@@ -98,6 +98,8 @@ export interface Boards {
   favorites?: string[];
   /** Agent whose chat sits beside the favorites list, `${hostId}:${agentId}` */
   controller?: string | null;
+  /** Every saved controller; the shown one is `controller` */
+  controllers?: string[];
 }
 
 export const GROUP_COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "gray"];

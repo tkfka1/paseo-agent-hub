@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "../api";
+import { copyText } from "./Copy";
 import type { Terminal } from "../types";
 
 /** Keys a phone keyboard does not have. */
@@ -86,6 +87,37 @@ function LiveTerminal({ hostId, terminalId, onGone }: { hostId: string; terminal
   const socket = useRef<WebSocket | null>(null);
   const term = useRef<XTerm | null>(null);
   const [state, setState] = useState<"connecting" | "live" | "ended">("connecting");
+  const [note, setNote] = useState<string | null>(null);
+  const noteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flash = (text: string) => {
+    setNote(text);
+    clearTimeout(noteTimer.current);
+    noteTimer.current = setTimeout(() => setNote(null), 1600);
+  };
+  /** The selection, or (with nothing selected) the whole screen and scrollback. */
+  const copy = async (fallbackAll: boolean) => {
+    const x = term.current;
+    if (!x) return;
+    let text = x.getSelection();
+    if (!text && fallbackAll) {
+      const lines: string[] = [];
+      const buf = x.buffer.active;
+      for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+      text = lines.join("\n").replace(/\n+$/, "");
+    }
+    if (!text) return;
+    flash((await copyText(text)) ? (x.hasSelection() ? "선택한 글자를 복사했습니다" : "화면 전체를 복사했습니다") : "복사하지 못했습니다");
+    x.focus();
+  };
+  const paste = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) term.current?.paste(text);
+    } catch {
+      flash("붙여넣기 권한이 없습니다. Ctrl+V(⌘V)를 쓰세요");
+    }
+    term.current?.focus();
+  };
   const send = (d: string) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ t: "in", d }));
   };
@@ -102,6 +134,27 @@ function LiveTerminal({ hostId, terminalId, onGone }: { hostId: string; terminal
       scrollback: 5000,
       allowProposedApi: false,
       theme: { background: "#0b0d10", foreground: "#d1d5db", cursor: css.getPropertyValue("--accent").trim() || "#3b82f6", selectionBackground: "#334155" },
+      // Programs that use the mouse (tmux, TUIs) still let you select with Option (Mac) or Shift held.
+      macOptionClickForcesSelection: true,
+      rightClickSelectsWord: false,
+    });
+    // Copy like a desktop terminal: Ctrl+C copies when something is selected (otherwise it interrupts),
+    // Ctrl+Shift+C always copies, ⌘C on a Mac; Ctrl+Shift+V pastes.
+    xterm.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      const k = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && k === "c" && (e.shiftKey || e.metaKey || xterm.hasSelection())) {
+        e.preventDefault();
+        void copy(false).then(() => xterm.clearSelection());
+        return false;
+      }
+      if (mod && e.shiftKey && k === "v") {
+        e.preventDefault();
+        void paste();
+        return false;
+      }
+      return true;
     });
     const fit = new FitAddon();
     xterm.loadAddon(fit);
@@ -162,7 +215,35 @@ function LiveTerminal({ hostId, terminalId, onGone }: { hostId: string; terminal
 
   return (
     <>
-      <div className="terminal-screen" ref={box} onClick={() => term.current?.focus()} />
+      <div className="terminal-wrap">
+        <div
+          className="terminal-screen"
+          ref={box}
+          onClick={() => term.current?.focus()}
+          onContextMenu={(e) => {
+            // Right-click copies the selection (and keeps the browser menu when nothing is selected).
+            if (term.current?.hasSelection()) {
+              e.preventDefault();
+              void copy(false);
+            }
+          }}
+        />
+        <div className="terminal-actions">
+          {note ? <span className="terminal-note" role="status">{note}</span> : null}
+          <button
+            type="button"
+            className="chip"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void copy(true)}
+            title="선택한 글자를 복사합니다. 선택이 없으면 화면 전체를 복사합니다. Ctrl+C(선택 중) · Ctrl+Shift+C · ⌘C · 오른쪽 클릭도 됩니다. 프로그램이 마우스를 쓰면 Shift(Mac은 Option)를 누른 채 끌어서 선택하세요."
+          >
+            복사
+          </button>
+          <button type="button" className="chip" onMouseDown={(e) => e.preventDefault()} onClick={() => void paste()} title="클립보드 내용을 붙여넣습니다 (Ctrl+V · Ctrl+Shift+V · ⌘V)">
+            붙여넣기
+          </button>
+        </div>
+      </div>
       <div className="terminal-keys">
         {state !== "live" ? <span className="muted small">{state === "connecting" ? "연결하는 중…" : "연결이 끊겼습니다"}</span> : null}
         {KEYS.map(([label, seq]) => (

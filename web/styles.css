@@ -1349,3 +1349,29 @@ body[data-widget-drag] .dock { transition: none; }
 .dock.scratch:hover > .widget-grip, .dock.scratch > .widget-grip:active { opacity: 1; }
 .dock-area--column > .dock:not(.floating) { flex-basis: auto !important; }
 .dock-area--column > .arrange-chip:not(.floating) { width: auto; }
+
+/* terminal: copy / paste buttons over the top-right of the screen */
+.terminal-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.terminal-actions { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; align-items: center; gap: 4px; opacity: .55; transition: opacity .12s; }
+.terminal-wrap:hover .terminal-actions, .terminal-actions:focus-within { opacity: 1; }
+@media (pointer: coarse) { .terminal-actions { opacity: .9; } }
+.terminal-actions .chip { font-size: 11px; padding: 2px 8px; background: rgb(30 41 59 / 85%); color: #e2e8f0; border-color: rgb(148 163 184 / 35%); }
+.terminal-note { font-size: 11px; color: #e2e8f0; background: rgb(15 23 42 / 85%); padding: 2px 8px; border-radius: 6px; }
+
+/* 관제 에이전트 tabs above the chat */
+.fav-chat { flex-direction: column; }
+.fav-chat > .agent-page, .fav-chat > .fav-setup { flex: 1; min-height: 0; }
+.fav-ctrl-tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.fav-ctrl-tab { flex: none; display: inline-flex; align-items: center; border-radius: 8px; max-width: 220px; }
+.fav-ctrl-tab > button:first-child { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 4px 4px 4px 8px; font-size: 12.5px; color: var(--muted); }
+.fav-ctrl-tab .fav-ctrl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fav-ctrl-tab .dot { width: 6px; height: 6px; flex: none; }
+.fav-ctrl-tab:hover, .fav-ctrl-tab.on { background: var(--soft); }
+.fav-ctrl-tab.on > button:first-child { color: var(--text); font-weight: 600; }
+.fav-ctrl-tab.gone > button:first-child { font-style: italic; }
+.fav-ctrl-x { all: unset; cursor: pointer; padding: 0 7px 0 3px; color: var(--muted); font-size: 13px; line-height: 1; opacity: .5; }
+.fav-ctrl-tab:hover .fav-ctrl-x, .fav-ctrl-x:focus-visible { opacity: 1; }
+.fav-ctrl-x:hover { color: var(--danger); }
+.fav-ctrl-add { all: unset; flex: none; cursor: pointer; padding: 4px 9px; border-radius: 8px; font-size: 12.5px; color: var(--accent); }
+.fav-ctrl-add:hover, .fav-ctrl-add.on { background: var(--soft); }
+.fav-request-from { margin-right: 6px; }

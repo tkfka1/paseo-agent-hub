@@ -22,8 +22,11 @@ export function FavoritesPage() {
   const { rowProps } = useReorder(boards.favorites ?? [], (next) => void api.orderFavorites(next), "favorites-page");
   const controllerKey = boards.controller ?? null;
   const controller = controllerKey ? byKey.get(controllerKey) : undefined;
-  /** "바꾸기": pick or make another one; the current controller stays until then. */
+  /** Saved controllers (switch between them with the tabs above the chat). */
+  const saved = boards.controllers ?? (controllerKey ? [controllerKey] : []);
+  /** "+ 추가": make or pick another controller; the shown one stays until then. */
   const [changing, setChanging] = useState(false);
+  const nameOf = (key: string) => byKey.get(key)?.title || "(제목 없음)";
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const act = (fn: () => Promise<unknown>, done?: (r: unknown) => string) => {
@@ -83,7 +86,10 @@ export function FavoritesPage() {
             <h2>관제 에이전트의 요청</h2>
             {requests.pending.map((r) => (
               <div key={r.id} className={`fav-request op-${r.op.op}`}>
-                <span className="fav-request-text">{r.summary}</span>
+                <span className="fav-request-text">
+                  {saved.length > 1 && r.from ? <span className="hk-badge fav-request-from">{nameOf(r.from)}</span> : null}
+                  {r.summary}
+                </span>
                 <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.decideControllerAction(r.id, true))}>
                   실행
                 </button>
@@ -112,43 +118,69 @@ export function FavoritesPage() {
             <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.briefController(), () => "관제 에이전트에게 지금 목록을 보냈습니다.")}>
               현황 알려주기
             </button>
-            <button type="button" className="link-btn small" disabled={busy} aria-pressed={changing} onClick={() => setChanging(!changing)}>
-              관제 에이전트 바꾸기
-            </button>
             {msg ? <span className="muted small">{msg}</span> : null}
           </div>
         ) : null}
       </section>
       <section className="fav-chat" aria-label="관제 에이전트">
+        {saved.length ? (
+          <div className="fav-ctrl-tabs" role="tablist" aria-label="관제 에이전트">
+            {saved.map((key) => {
+              const a = byKey.get(key);
+              const on = key === controllerKey && !changing;
+              return (
+                <span key={key} className={`fav-ctrl-tab ${on ? "on" : ""} ${a ? "" : "gone"}`}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    title={a ? `${a.title ?? ""} · ${hostLabel.get(a.hostId) ?? ""}` : "연결되지 않았거나 보관된 에이전트"}
+                    onClick={() => {
+                      setChanging(false);
+                      if (key !== controllerKey) {
+                        const i = key.indexOf(":");
+                        void api.setController({ hostId: key.slice(0, i), agentId: key.slice(i + 1) });
+                      }
+                    }}
+                  >
+                    {a ? <ProviderLogo provider={a.provider} size={13} /> : null}
+                    <span className="fav-ctrl-name">{a ? nameOf(key) : "(없음)"}</span>
+                    {a ? <i className={`dot ${bucketOf(a)}`} aria-label={statusLabel(a)} /> : null}
+                  </button>
+                  <button type="button" className="fav-ctrl-x" title="목록에서 빼기 (에이전트는 남습니다)" aria-label={`${nameOf(key)} 관제 목록에서 빼기`} onClick={() => void api.removeController(key)}>
+                    ×
+                  </button>
+                </span>
+              );
+            })}
+            <button type="button" className={`fav-ctrl-add ${changing ? "on" : ""}`} aria-pressed={changing} onClick={() => setChanging(!changing)}>
+              + 추가
+            </button>
+          </div>
+        ) : null}
         {controller && !changing ? (
           <AgentPage key={controllerKey!} hostId={controller.hostId} agentId={controller.id} variant="pane" closeHref={href({ page: "favorites" })} />
         ) : (
-          <ControllerSetup
-            agents={agents}
-            current={controller}
-            onDone={() => setChanging(false)}
-            onCancel={controller ? () => setChanging(false) : undefined}
-            onClear={controller ? () => void api.setController(null).then(() => setChanging(false)) : undefined}
-          />
+          <ControllerSetup agents={agents} adding={saved.length > 0} exclude={saved} onDone={() => setChanging(false)} onCancel={saved.length ? () => setChanging(false) : undefined} />
         )}
       </section>
     </div>
   );
 }
 
-/** Make a controller, or pick an existing agent. Also used to change it: then the current one stays until a new one is set. */
+/** Make a controller, or pick an existing agent. With some saved already, this adds one more (and shows it). */
 function ControllerSetup({
   agents,
-  current: now,
+  adding,
+  exclude,
   onDone,
   onCancel,
-  onClear,
 }: {
   agents: Agent[];
-  current?: Agent;
+  adding: boolean;
+  exclude: string[];
   onDone: () => void;
   onCancel?: () => void;
-  onClear?: () => void;
 }) {
   const { hosts } = useLive();
   const online = hosts.filter((h) => h.status === "online");
@@ -178,14 +210,12 @@ function ControllerSetup({
   useEffect(() => {
     if (current) setModel((current.models.find((m) => m.isDefault) ?? current.models[0])?.id ?? "");
   }, [current]);
-  const choices = agents.filter((a) => !a.archivedAt && !a.parentAgentId && a !== now);
+  const choices = agents.filter((a) => !a.archivedAt && !a.parentAgentId && !exclude.includes(`${a.hostId}:${a.id}`));
   return (
     <div className="fav-setup">
-      <h2>{now ? "관제 에이전트 바꾸기" : "관제 에이전트"}</h2>
-      {now ? (
-        <p className="muted small">
-          지금: <strong>{now.title || "(제목 없음)"}</strong>. 새로 만들거나 고르면 그 에이전트로 바뀝니다. 지금 에이전트는 지우지 않고 일반 에이전트로 남습니다.
-        </p>
+      <h2>{adding ? "관제 에이전트 추가" : "관제 에이전트"}</h2>
+      {adding ? (
+        <p className="muted small">새로 만들거나 고르면 위 목록에 더해지고 그 에이전트가 열립니다. 목록의 에이전트는 모두 자기 요청을 계속 처리하고, 위 탭으로 번갈아 대화합니다.</p>
       ) : (
         <p className="muted small">즐겨찾기한 에이전트들의 상태를 보고, 시키면 대신 지시하는 에이전트입니다. 여기서 대화합니다.</p>
       )}
@@ -264,18 +294,11 @@ function ControllerSetup({
           지정
         </button>
       </div>
-      {onCancel || onClear ? (
+      {onCancel ? (
         <div className="fav-tools">
-          {onCancel ? (
-            <button type="button" className="button small" onClick={onCancel}>
-              취소
-            </button>
-          ) : null}
-          {onClear ? (
-            <button type="button" className="link-btn small" onClick={onClear}>
-              관제 에이전트 없이 쓰기
-            </button>
-          ) : null}
+          <button type="button" className="button small" onClick={onCancel}>
+            취소
+          </button>
         </div>
       ) : null}
       {error ? <p className="error small">{error}</p> : null}
