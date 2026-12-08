@@ -11,13 +11,14 @@ export type AlertKind = "permission" | "finished" | "error";
 /** Why an agent needs a person right now, or null. */
 function attentionOf(agent: AgentView): string | null {
   if ((agent.pendingPermissions as unknown[]).length > 0) return "권한 요청";
+  if (agent.quota && agent.status !== "running") return "한도 소진";
   if (agent.status === "error") return "오류";
   // The turn ended but its background work is still going: not finished yet (alert when it is).
   if (agent.backgroundRunning > 0 && agent.attentionReason !== "permission") return null;
   if (agent.requiresAttention) return agent.attentionReason === "finished" ? "작업 완료" : "확인 필요";
   return null;
 }
-const KIND_OF: Record<string, AlertKind> = { "권한 요청": "permission", 오류: "error", "작업 완료": "finished", "확인 필요": "finished" };
+const KIND_OF: Record<string, AlertKind> = { "권한 요청": "permission", 오류: "error", "한도 소진": "error", "작업 완료": "finished", "확인 필요": "finished" };
 
 /**
  * Web Push for "needs attention" transitions. VAPID keys and subscriptions live in the hub's storage.

@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import type { BoardStore } from "./boards.js";
 import type { HostManager } from "./hosts.js";
-import type { AgentView } from "./views.js";
+import { quotaOf, type AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
 
@@ -176,11 +176,14 @@ export class FavoritesController {
       }
       if (!favorites.includes(key) || before === undefined) return;
       const failed = view.status === "error" || (view.requiresAttention && view.attentionReason === "error");
+      const quota = finished ? quotaOf(view.preview?.role === "assistant" ? view.preview.text : "", view.preview?.at ?? null) : null;
       if (!this.config.notify) return;
       const kinds = this.config.notifyKinds;
       const name = this.label(view);
       if (view.pendingPermissions.length > permsBefore) {
         if (kinds.permission) this.queueAlert(view, `${name} 권한 요청: ${this.permNames(view)}`);
+      } else if (finished && quota) {
+        if (kinds.error) this.queueAlert(view, `${name} 한도 소진: ${quota.message}${quota.resetsAt ? ` (초기화 ${new Date(quota.resetsAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })})` : ""}. 이 에이전트에 다시 보내도 같은 답만 온다. 다른 계정이나 제공자로 옮길지 사용자에게 물어라.`);
       } else if (finished && failed) {
         if (kinds.error) this.queueAlert(view, `${name} 오류로 멈춤${view.lastError ? `: ${clip(view.lastError, 200)}` : ""}`);
       } else if (finished && kinds.finished)

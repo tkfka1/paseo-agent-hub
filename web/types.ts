@@ -71,6 +71,8 @@ export interface Agent {
   toggles?: Array<{ key: string; label: string; description: string | null; on: boolean }>;
   queued?: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean; images?: number }>;
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
+  /** The last reply says the usage limit ran out. */
+  quota?: { message: string; resetsAt: string | null } | null;
 }
 
 export interface Workspace {
@@ -179,8 +181,19 @@ export function bucketOf(agent: Agent): Bucket {
 }
 
 /** Status words for an agent: "백그라운드 실행 2" when only background work is going. */
+/** "한도 소진 · 6일 뒤 초기화" when the last reply said the usage limit ran out. */
+export function quotaLabel(agent: Agent, now = Date.now()): string | null {
+  if (!agent.quota || agent.status === "running") return null;
+  const ms = agent.quota.resetsAt ? Date.parse(agent.quota.resetsAt) - now : NaN;
+  if (!(ms > 0)) return "한도 소진";
+  const h = Math.floor(ms / 3_600_000);
+  return `한도 소진 · ${h >= 48 ? `${Math.round(h / 24)}일` : h >= 1 ? `${h}시간` : `${Math.max(1, Math.round(ms / 60_000))}분`} 뒤 초기화`;
+}
+
 export function statusLabel(agent: Agent): string {
   if (agent.pendingPermissions.length) return `권한 요청 ${agent.pendingPermissions.length}`;
+  const q = quotaLabel(agent);
+  if (q) return q;
   const b = bucketOf(agent);
   if (b === "running" && agent.status !== "running" && agent.status !== "initializing" && (agent.backgroundRunning ?? 0) > 0)
     return `백그라운드 실행 ${agent.backgroundRunning}`;

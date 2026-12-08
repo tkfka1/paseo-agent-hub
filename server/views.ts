@@ -37,6 +37,25 @@ export interface HostHealth {
   drops: number;
 }
 
+/**
+ * "Individual quota reached … Resets in 149h25m50s", "You've hit your usage limit", "rate limit
+ * exceeded", "5-hour limit reached – resets 3pm": a reply that only says the limit ran out.
+ * Returns when it resets, if it says (relative to `at`).
+ */
+export function quotaOf(text: string, at: string | null): { message: string; resetsAt: string | null } | null {
+  const t = text.trim();
+  if (t.length > 600) return null;
+  if (!/(quota (reached|exceeded)|usage limit|rate[ -]?limit(ed)? (reached|exceeded)|limit reached|hit your (usage )?limit|out of credits|credits? (exhausted|depleted)|한도.*(초과|소진|도달))/i.test(t)) return null;
+  let resetsAt: string | null = null;
+  const rel = t.match(/resets? in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i);
+  if (rel && (rel[1] || rel[2] || rel[3])) {
+    const ms = ((Number(rel[1] ?? 0) * 24 + Number(rel[2] ?? 0)) * 60 + Number(rel[3] ?? 0)) * 60_000;
+    resetsAt = new Date((at ? Date.parse(at) : Date.now()) + ms).toISOString();
+  }
+  const line = t.split("\n").map((l) => l.trim()).find(Boolean) ?? t;
+  return { message: line.replace(/^[⚠️\s]+/, "").slice(0, 200), resetsAt };
+}
+
 /** The parts of a Paseo agent snapshot the browser needs. */
 export interface AgentView {
   hostId: string;
@@ -72,6 +91,8 @@ export interface AgentView {
   queued: Array<{ id: string; text: string; at: string; held?: boolean; hub?: boolean; images?: number }>;
   /** Last chat message, for list cards. Filled in by the hub after the timeline is read. */
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
+  /** The last reply says the account's usage limit ran out (a turn that ends at once with "quota reached"). */
+  quota: { message: string; resetsAt: string | null } | null;
 }
 
 export interface WorkspaceView {
@@ -120,6 +141,7 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
       .filter((c) => c?.type === "toggle" && typeof c.key === "string")
       .map((c) => ({ key: c.key, label: c.label ?? c.key, description: c.description ?? null, on: agent.options?.[c.key] === true })),
     preview: null,
+    quota: null,
     queued: [],
   };
 }

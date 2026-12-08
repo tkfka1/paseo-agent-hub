@@ -3,7 +3,7 @@ import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { authFailureOf, connectionFailureMessage, probeConnection, withPassword, type AuthFailure } from "./probe.js";
 import { describeConnection, type HostStore, type SavedHost } from "./store.js";
-import { plain, toAgentView, toWorkspaceView, type AgentView, type HostHealth, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
+import { plain, quotaOf, toAgentView, toWorkspaceView, type AgentView, type HostHealth, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
 import { HeldStore, TurnStore, type HeldImages } from "./stores.js";
 
 type Any = Record<string, any>;
@@ -26,6 +26,9 @@ export class HostConnection {
   private retryTimer: NodeJS.Timeout | null = null;
   private attempt = 0;
   private pingTimer: NodeJS.Timeout | null = null;
+  private providerTimer: NodeJS.Timeout | null = null;
+  /** When providers were last refreshed by the hub, and what was still not ready. */
+  providerRefresh: { at: string | null; notReady: string[] } = { at: null, notReady: [] };
   private pings: number[] = [];
   readonly health: HostHealth = { latencyMs: null, latencyMedianMs: null, latencyAt: null, onlineSince: null, lastDropAt: null, lastDropReason: null, drops: 0 };
 
@@ -60,9 +63,11 @@ export class HostConnection {
     if (status === "online" && was !== "online") {
       this.health.onlineSince = new Date().toISOString();
       this.startPings();
+      this.scheduleProviderRefresh(20_000);
     } else if (was === "online" && status !== "online") {
       this.health.onlineSince = null;
       this.stopPings();
+      if (this.providerTimer) clearTimeout(this.providerTimer);
       if (status !== "disabled") {
         this.health.lastDropAt = new Date().toISOString();
         this.health.lastDropReason = error;
@@ -94,6 +99,33 @@ export class HostConnection {
     this.pingTimer = setInterval(() => void beat(), 60_000);
     this.pingTimer.unref();
   }
+  /**
+   * Providers that install or sign in after the daemon started stay missing until it looks again.
+   * Look shortly after connecting, then every 6 hours, and every 30 minutes while one that is
+   * installed (status "error" or "loading") is not ready. Not-installed ones ("unavailable") are left alone.
+   */
+  private scheduleProviderRefresh(delay: number): void {
+    if (this.providerTimer) clearTimeout(this.providerTimer);
+    this.providerTimer = setTimeout(() => void this.refreshProviders(), delay);
+    this.providerTimer.unref();
+  }
+  async refreshProviders(): Promise<{ notReady: string[] }> {
+    let notReady: string[] = [];
+    try {
+      if (!this.api || this.status !== "online") return { notReady };
+      await this.api.providers.refresh();
+      const snap: Any = await (this.api.providers as Any).waitForReady({ timeoutMs: 45_000 }).catch(() => this.api!.providers.snapshot());
+      notReady = ((snap?.entries ?? []) as Any[]).filter((e) => e.enabled !== false && (e.status === "error" || e.status === "loading")).map((e) => e.provider);
+      this.providerRefresh = { at: new Date().toISOString(), notReady };
+      this.emit("providers", { hostId: this.saved.id });
+    } catch {
+      /* try again on the next round */
+    } finally {
+      if (this.status === "online") this.scheduleProviderRefresh(notReady.length ? 30 * 60_000 : 6 * 3_600_000);
+    }
+    return { notReady };
+  }
+
   private stopPings(): void {
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
@@ -179,7 +211,8 @@ export class HostConnection {
   private previewBusy = 0;
 
   private withPreview(view: AgentView): AgentView {
-    return { ...view, preview: this.previews.get(view.id)?.value ?? null, queued: this.queuedOf(view.id), lastTurn: this.turns.get(this.saved.id, view.id) };
+    const preview = this.previews.get(view.id)?.value ?? null;
+    return { ...view, preview, quota: this.quotaFrom(preview), queued: this.queuedOf(view.id), lastTurn: this.turns.get(this.saved.id, view.id) };
   }
 
   /**
@@ -384,7 +417,7 @@ export class HostConnection {
       this.previews.set(agentId, { updatedAt, value });
       const view = this.agents.get(agentId);
       if (view) {
-        const next = { ...view, preview: value };
+        const next = { ...view, preview: value, quota: this.quotaFrom(value) };
         this.agents.set(agentId, next);
         this.emit("agent", next);
       }
@@ -393,6 +426,11 @@ export class HostConnection {
     } finally {
       this.previewBusy -= 1;
     }
+  }
+
+  /** Only a reply counts, and only while the agent is not working on something new. */
+  private quotaFrom(preview: AgentView["preview"]): AgentView["quota"] {
+    return preview?.role === "assistant" ? quotaOf(preview.text, preview.at) : null;
   }
 
   private readonly modeCache = new Map<string, { at: number; modes: unknown[] }>();
@@ -796,6 +834,7 @@ export class HostConnection {
   async stop(): Promise<void> {
     this.stopped = true;
     this.stopPings();
+    if (this.providerTimer) clearTimeout(this.providerTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     await this.teardown();
     const hadAgents = this.agents.size > 0;

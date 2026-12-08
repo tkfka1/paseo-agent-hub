@@ -4,7 +4,7 @@ import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
 import { useLive } from "../live";
 import { agentHref, href } from "../router";
-import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type ProviderInfo } from "../types";
+import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type ProviderInfo, quotaLabel } from "../types";
 import { AgentPage } from "./AgentPage";
 import { useReorder } from "../reorder";
 import { PaneIcon } from "../components/PaneIcon";
@@ -80,8 +80,8 @@ export function FavoritesPage() {
                   <a className={`fav-row b-${b}`} href={agentHref({ hostId: a.hostId, agentId: a.id }, undefined, "replace")}>
                     <ProviderLogo provider={a.provider} size={16} />
                     <span className="fav-title">{a.title || "(제목 없음)"}</span>
-                    <span className={`pill ${b}`}>
-                      <i className={`dot ${b}`} />
+                    <span className={`pill ${quotaLabel(a) ? "error" : b}`} title={quotaLabel(a) ? a.quota?.message : undefined}>
+                      <i className={`dot ${quotaLabel(a) ? "error" : b}`} />
                       {statusLabel(a)}
                     </span>
                     <span className="fav-preview muted">{a.preview?.text ?? ""}</span>

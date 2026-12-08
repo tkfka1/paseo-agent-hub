@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useNow, usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
 import { isOpen, openAgent, opensInTab, useRoute, toggleHref } from "../router";
-import { bucketOf, lastActivity, turnTiming, type Agent } from "../types";
+import { bucketOf, lastActivity, quotaLabel, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 import { prefetchTimeline } from "../timelineCache";
 import { api } from "../api";
@@ -22,7 +22,7 @@ export function Dock() {
   // Errors get their own section: a failed turn, or Paseo flagging the agent for an error.
   const isError = (a: Agent) => {
     const b = bucketOf(a);
-    return b === "error" || (b === "attention" && !a.pendingPermissions.length && a.attentionReason === "error");
+    return b === "error" || (b !== "running" && !!quotaLabel(a)) || (b === "attention" && !a.pendingPermissions.length && a.attentionReason === "error");
   };
   const errors = top.filter(isError).sort(byRecent);
   const attention = top.filter((a) => bucketOf(a) === "attention" && !isError(a)).sort(byRecent);
@@ -32,7 +32,9 @@ export function Dock() {
     const ref = { hostId: a.hostId, agentId: a.id };
     // What Paseo says the agent is waiting for, in words.
     const [why, tone] =
-      isError(a)
+      quotaLabel(a) && bucketOf(a) !== "running"
+        ? ["한도 소진", "error"]
+        : isError(a)
         ? ["오류", "error"]
         : bucketOf(a) === "running"
         ? [a.status === "running" || a.status === "initializing" ? "실행 중" : `백그라운드 ${a.backgroundRunning ?? ""}`.trim(), "running"]
@@ -50,7 +52,7 @@ export function Dock() {
         className={`dock-row ${isOpen(ref) ? "open" : ""}`}
         href={toggleHref(ref)}
         onClick={(e) => opensInTab() && (e.preventDefault(), openAgent(ref))}
-        title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}${isError(a) && a.lastError ? `\n${a.lastError}` : ""}`}
+        title={`${a.title ?? ""} · ${label.get(a.hostId) ?? ""}${quotaLabel(a) ? `\n${quotaLabel(a)}: ${a.quota?.message ?? ""}` : isError(a) && a.lastError ? `\n${a.lastError}` : ""}`}
       >
         <ProviderLogo provider={a.provider} size={14} />
         <span className="dock-title">{a.title || "(제목 없음)"}</span>
@@ -63,7 +65,7 @@ export function Dock() {
           ) : null;
         })()}
         <span className={`dock-why ${tone}`}>{why}</span>
-        {isError(a) ? <RetryButton hostId={a.hostId} agentId={a.id} /> : null}
+        {isError(a) && !quotaLabel(a) ? <RetryButton hostId={a.hostId} agentId={a.id} /> : null}
       </a>
     );
   };

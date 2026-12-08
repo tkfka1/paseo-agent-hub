@@ -13,6 +13,7 @@ export async function liveRoutes(app: FastifyInstance, { manager, boards, contro
 
     const forward: Array<[string, (payload: unknown) => void]> = [
       ["host", (host) => send({ t: "host", host })],
+      ["providers", (p) => send({ t: "providers", ...(p as object) })],
       ["boards", (value) => send({ t: "boards", boards: value })],
       ["host_rm", (payload) => send({ t: "host_rm", ...(payload as Any) })],
       ["agents", (payload) => send({ t: "agents", ...(payload as Any) })],

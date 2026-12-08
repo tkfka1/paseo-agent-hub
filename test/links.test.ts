@@ -36,3 +36,16 @@ test("read aloud: code, links and Markdown marks are not read", async () => {
   assert.ok(out.includes("(코드는 생략)") && out.includes("npm test 통과") && out.includes("(링크)"));
   assert.ok(!/[#*`]|kubectl|https?:/.test(out));
 });
+
+test("quota replies are recognised, with the reset time when given", async () => {
+  const { quotaOf } = await import("../server/views.ts");
+  const at = "2026-12-08T09:27:18.000Z";
+  const q = quotaOf("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 149h25m50s.", at);
+  assert.equal(q?.message.startsWith("Individual quota reached"), true);
+  assert.equal(q?.resetsAt, new Date(Date.parse(at) + (149 * 60 + 25) * 60_000).toISOString());
+  assert.ok(quotaOf("You've hit your usage limit. Try again later.", at));
+  assert.equal(quotaOf("You've hit your usage limit.", at)?.resetsAt, null);
+  assert.ok(quotaOf("Rate limit exceeded, resets in 2d 3h", at)?.resetsAt);
+  assert.equal(quotaOf("테스트 결과 한도 초과 오류는 없었고 배포를 마쳤습니다.".repeat(30), at), null, "long replies are real answers");
+  assert.equal(quotaOf("배포를 마쳤습니다.", at), null);
+});

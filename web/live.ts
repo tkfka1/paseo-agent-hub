@@ -25,6 +25,9 @@ interface Snapshot {
   controller: ControllerState;
 }
 
+/** Hosts whose provider list the hub refreshed. */
+export const providersChanged = new Set<(hostId: string) => void>();
+
 export interface ControllerAction {
   id: string;
   summary: string;
@@ -141,6 +144,10 @@ class LiveStore {
         break;
       case "controller":
         this.update({ controller: message.state });
+        break;
+      case "providers":
+        // The hub refreshed this host's providers: model pickers fetch the list again.
+        for (const fn of providersChanged) fn(message.hostId);
         break;
       case "automation":
         automationChanged(message.config);

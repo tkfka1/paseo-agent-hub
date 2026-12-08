@@ -9,7 +9,7 @@ import { selection, useSelection } from "../selection";
 import { usePrefs } from "../hooks";
 import { agentHref, isOpen, openAgent, opensInTab, toggleHref, toggleAgent } from "../router";
 import { prefetchTimeline } from "../timelineCache";
-import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type BoardGroup, type Boards, type Host } from "../types";
+import { bucketOf, formatAgo, lastActivity, statusLabel, turnTiming, type Agent, type BoardGroup, type Boards, type Host, quotaLabel } from "../types";
 
 export const DRAG_TYPE = "application/x-agent-hub-agent";
 
@@ -159,9 +159,10 @@ function CardTime({ agent, now }: { agent: Agent; now: number }) {
 
 function StatusPill({ agent }: { agent: Agent }) {
   const bucket = bucketOf(agent);
+  const out = quotaLabel(agent) ? "error" : bucket;
   return (
-    <span className={`pill ${bucket}`}>
-      <i className={`dot ${bucket}`} />
+    <span className={`pill ${out}`} title={agent.quota && out === "error" ? agent.quota.message : undefined}>
+      <i className={`dot ${out}`} />
       {statusLabel(agent)}
     </span>
   );

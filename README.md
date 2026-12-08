@@ -133,13 +133,14 @@ Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://
 
 ### Hosts
 
-**프로바이더 새로고침** on a host card (and 새로고침 next to 프로바이더 when starting an agent) makes the daemon look for its providers again and reload their models; providers that are still not ready are listed with their state and error. Each host card shows the link's response time (median of the last ten pings, one a minute), how long it has been connected, and how often it dropped since the hub started, with the last reason.
+The hub also refreshes each host's providers on its own: shortly after it connects, every 6 hours, and every 30 minutes while an installed provider is not ready. **프로바이더 새로고침** on a host card (and 새로고침 next to 프로바이더 when starting an agent) makes the daemon look for its providers again and reload their models; providers that are still not ready are listed with their state and error. Each host card shows the link's response time (median of the last ten pings, one a minute), how long it has been connected, and how often it dropped since the hub started, with the last reason.
 
 ### Automation (Settings → 자동화)
 
 - **사용량 경고**: when an account passes a threshold (90% by default), a push notification to every subscribed device and, optionally, a note to the favorites' controllers. Checked every 5 minutes; each limit warns once until it resets; the same account on several hosts counts once.
 - **예약 보내기**: a message to an agent at a time of day, on chosen weekdays or once on a date (hub time zone, Asia/Seoul by default).
 - **지시 모음**: saved prompts; ☰ next to the message box (and in the favorites' bulk send) puts one into the box.
+- **한도 소진**: an agent whose last reply only says its usage limit ran out ("quota reached", "usage limit", …) shows 한도 소진 with when it resets on its card, its favorites row and in the bottom-right list (with errors); the controller and push notifications say so too.
 - **다시 보내기**: an agent that stopped with an error has ↻ in the bottom-right list and a button in its favorites row; it sends the last message again.
 - **다시 로드** (⋯ in the agent's header, and in a failed favorite's row): Paseo reopens the provider session with the current settings; the conversation stays, a running turn stops.
 
