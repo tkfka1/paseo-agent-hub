@@ -1078,3 +1078,11 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 /* While the iOS keyboard is open the app is as tall as the visible area (see useKeyboardViewport). */
 html[data-keyboard] .app, html[data-keyboard] .app-shell[data-route="agent"] .hk-main__body > .agent-page { height: var(--app-height, 100dvh); }
 html[data-keyboard] .app-shell[data-route="agent"] .agent-page .composer { padding-bottom: 8px; }
+
+/* Touch screens: no double-tap zoom on taps, and inputs at 16px on screen even with 글자 크기 작게
+   (CSS zoom scales the font; iOS zooms the page into any input under 16px and keeps that zoom).
+   !important: every input style (composer, records, settings) sets its own size. */
+@media (pointer: coarse) {
+  html { touch-action: manipulation; }
+  input, select, textarea { font-size: max(16px, calc(16px / var(--ui-scale, 1))) !important; }
+}

@@ -124,6 +124,10 @@ HUB_ENCRYPTION_KEY=… node dist-server/server/copy-storage.js --from ./data --t
 `--from` and `--to` take a URL from the table above or a data directory. The copy reads everything before writing and refuses a target that already has saved hosts unless you pass `--force`.
 
 Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`.
+### Phones
+
+The chat follows the visible area while the on-screen keyboard is open (iOS keeps the page height), inputs are never under 16px on screen whatever the text size (so iOS does not zoom in), taps do not double-tap zoom, and if Safari zoomed in anyway it snaps back to normal size when you leave an input or the page.
+
 ### Voice
 
 - **말로 입력**: 🎤 next to the message box turns speech into text in the box (press again or send to stop). It uses the browser's speech recognition: Chrome, Edge and Safari (Chrome and Edge send the audio to their speech service; Firefox has none).

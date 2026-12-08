@@ -140,6 +140,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   }, [theme.mode]);
   useEffect(() => {
     document.documentElement.style.setProperty("zoom", prefs.scale === 1 ? "" : String(prefs.scale));
+    // Inputs stay at 16px on screen whatever the text size (iOS zooms into anything smaller).
+    document.documentElement.style.setProperty("--ui-scale", String(prefs.scale || 1));
   }, [prefs.scale]);
   useKeyboardViewport();
 
@@ -378,6 +380,29 @@ function PushToggle() {
  * the message box floats above an empty band. Follow the visible area instead while it is smaller.
  */
 function useKeyboardViewport(): void {
+  // If iOS zoomed in anyway (an input, a double tap), snap back to normal size when the input is
+  // left or the page changes: rewriting the viewport tag makes Safari re-apply scale 1.
+  useEffect(() => {
+    if (!matchMedia("(pointer: coarse)").matches) return;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (!meta) return;
+    const base = meta.content;
+    const snap = () => {
+      if ((window.visualViewport?.scale ?? 1) <= 1.01) return;
+      meta.content = `${base.replace(/,?\s*maximum-scale=[\d.]+/, "")}, maximum-scale=1`;
+      requestAnimationFrame(() => (meta.content = base));
+    };
+    const onBlur = (e: FocusEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) setTimeout(snap, 50);
+    };
+    document.addEventListener("focusout", onBlur);
+    window.addEventListener("hashchange", snap);
+    return () => {
+      document.removeEventListener("focusout", onBlur);
+      window.removeEventListener("hashchange", snap);
+    };
+  }, []);
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv || !matchMedia("(pointer: coarse)").matches) return;

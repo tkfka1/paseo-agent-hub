@@ -358,6 +358,18 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/widgets-chat-${label.replace(/\s/g, "-")}.png` });
       await setW({ show: true, side: "list" });
     });
+    if (w <= 900) await check(`${label}: no input is under 16px on screen, even with small text (iOS would zoom in)`, async () => {
+      const z = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
+      await z.goto(B + "/"); await z.fill("input", token); await z.keyboard.press("Enter"); await z.waitForSelector(".app-shell");
+      await z.evaluate(() => { const pr = JSON.parse(localStorage.getItem("agent-hub:prefs") || "{}"); pr.scale = 0.9; localStorage.setItem("agent-hub:prefs", JSON.stringify(pr)); localStorage.setItem("agent-hub:scratch", JSON.stringify({ open: true })); });
+      const small = [];
+      for (const r of ["#/", `#/agent/${agents[0].hostId}/${agents[0].agentId}`, "#/favorites", "#/notes", "#/settings", "#/new"]) {
+        await z.goto(B + "/" + r); await z.reload(); await z.waitForTimeout(1200);
+        small.push(...(await z.evaluate(() => { const zoom = Number(getComputedStyle(document.documentElement).zoom || 1); return [...document.querySelectorAll("textarea, input:not([type=checkbox]):not([type=file]), select")].filter((e) => e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) * zoom < 15.9).map((e) => `${location.hash} ${e.getAttribute("placeholder") || e.tagName}`); })));
+      }
+      await z.close();
+      assert(!small.length, `small inputs: ${small.slice(0, 5).join(", ")}`);
+    });
     if (w <= 900) await check(`${label}: with the keyboard open the chat fits the visible area`, async () => {
       const k = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
       await k.addInitScript(() => {
