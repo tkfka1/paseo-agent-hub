@@ -162,6 +162,21 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
     assert(cfg.snippets.some((x) => x.title === `테스트 ${label}`), "saved prompt not stored");
   });
   if (agents.length) {
+    if (w > 900 && !dark) await check(`${label}: usage widget rows tell when each limit resets`, async () => {
+      // Fake limits for the widget: one account, a 5h and a weekly window.
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const soon = new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString();
+      const later = new Date(Date.now() + 5 * 86_400_000).toISOString();
+      await v.route("**/api/usage", (r) => r.fulfill({ json: { hosts: [{ hostId: "x", label: "집", providers: [{ providerId: "claude", displayName: "Claude (me@example.com)", status: "ok", planLabel: "Pro", windows: [{ id: "s", label: "Session", usedPct: 94, resetsAt: soon }, { id: "w", label: "Weekly", usedPct: 40, resetsAt: later }], balances: [], details: [] }] }] } }));
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.evaluate(() => localStorage.setItem("agent-hub:usage-widget", JSON.stringify({ collapsed: false })));
+      await v.reload(); await v.waitForSelector(".uwd-row", { timeout: 15_000 });
+      const row = await v.locator(".uwd-row").first().getAttribute("title");
+      assert(/Session 94% · 3시간 5분 뒤 \(오늘 .*\)/.test(row) && /Weekly 40% · 5일 뒤 \(/.test(row), `row tooltip: ${row}`);
+      const cell = await v.locator(".uwd-row .uwd-cell").first().getAttribute("title");
+      assert(/94% · 3시간/.test(cell) || /Session/.test(cell || ""), `cell tooltip: ${cell}`);
+      await v.close();
+    });
     await check(`${label}: hosts page shows the link's response time`, async () => {
       for (let i = 0; i < 20 && !(await api("GET", "/api/state")).hosts[0]?.health?.latencyMs; i++) await sleep(500);
       await p.goto(B + "/#/hosts");

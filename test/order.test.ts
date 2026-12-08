@@ -47,3 +47,14 @@ test("usage: the same account on several hosts is shown once, with the other hos
   assert.equal(out[2].merged, 3);
   assert.equal(accountKey(p("opencode", "OpenCode", []) as any), null);
 });
+
+test("usage reset text: relative time and the clock time", async () => {
+  const { resetText } = await import("../web/components/UsageWidget.tsx");
+  const now = new Date(2026, 11, 8, 12, 0, 0).getTime(); // local noon
+  assert.match(resetText(new Date(now + (3 * 60 + 5) * 60_000).toISOString(), now), /^3시간 5분 뒤 \(오늘 .*3:05\)$/);
+  assert.match(resetText(new Date(now + 40 * 60_000).toISOString(), now), /^40분 뒤 \(오늘 /);
+  assert.match(resetText(new Date(now + 20 * 3_600_000).toISOString(), now), /^20시간 0분 뒤 \(내일 /);
+  assert.match(resetText(new Date(now + 6 * 86_400_000).toISOString(), now), /^6일 뒤 \(12\/14\(/);
+  assert.equal(resetText(null, now), "초기화 시각 모름");
+  assert.equal(resetText(new Date(now - 1000).toISOString(), now), "곧 초기화");
+});
