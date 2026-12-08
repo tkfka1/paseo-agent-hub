@@ -219,6 +219,43 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await api("PUT", "/api/favorites/config", { notify: true, notifyKinds: { finished: true, error: true, permission: true } });
       if (process.env.E2E_SHOTS) await p.locator(".fav-list").screenshot({ path: `${process.env.E2E_SHOTS}/favorites-${label.replace(/\s/g, "-")}.png` });
     });
+    if (w > 900) await check(`${label}: closing a terminal asks, 화면만 닫기 keeps it, 터미널도 끄기 stops it`, async () => {
+      await p.goto(B + "/#/");
+      await p.waitForSelector(".agent-card");
+      const opened = await p.locator(".agent-card").first().getAttribute("data-agent");
+      const st = await api("GET", "/api/state");
+      const ag = st.agents.find((x) => `${x.hostId}:${x.id}` === opened);
+      const wsPath = `/api/hosts/${ag.hostId}/workspaces/${ag.workspaceId}/terminals`;
+      for (const t of await api("GET", wsPath)) await api("DELETE", `/api/hosts/${ag.hostId}/terminals/${t.id}`);
+      await p.locator(".agent-card").first().click();
+      await p.waitForSelector(".msg.assistant");
+      await p.locator(".pane a[aria-label='터미널']").first().click();
+      await p.locator(".terminal-tabs >> text=+ 새 터미널").click();
+      await p.waitForSelector(".xterm", { timeout: 10_000 });
+      let made = [];
+      for (let i = 0; i < 20 && made.length !== 1; i++) {
+        made = await api("GET", wsPath);
+        if (made.length !== 1) await sleep(500);
+      }
+      assert(made.length === 1, `terminal not created (${made.length}; panel: ${(await p.locator(".terminal-panel").innerText()).slice(0, 80)})`);
+      // × on the terminal pane asks; 화면만 닫기 leaves it running.
+      await p.locator(".tool-pane .tool-head a[aria-label='닫기']").click();
+      await p.waitForSelector(".term-close-dialog");
+      if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/term-close-${label.replace(/\s/g, "-")}.png` });
+      await p.locator(".term-close-dialog button:text-is('화면만 닫기')").click();
+      await p.waitForTimeout(600);
+      assert(!(await p.locator(".tool-pane").count()), "pane still open");
+      assert((await api("GET", wsPath)).length === 1, "terminal should still run");
+      assert((await p.locator(".term-count").first().innerText()) === "1", "count badge missing");
+      // Open again: the same terminal is there; close and stop it.
+      await p.locator(".pane a[aria-label='터미널']").first().click();
+      await p.waitForSelector(".terminal-tabs .chip.active");
+      await p.locator(".tool-pane .tool-head a[aria-label='닫기']").click();
+      await p.locator(".term-close-dialog button:text-is('터미널도 끄기')").click();
+      await p.waitForTimeout(1500);
+      assert((await api("GET", wsPath)).length === 0, "terminal not stopped");
+      assert(!(await p.locator(".term-count").count()), "count badge should be gone");
+    });
     await check(`${label}: favorites row expands with the last reply`, async () => {
       await p.goto(B + "/#/favorites");
       await p.locator(".fav-expand").first().click();

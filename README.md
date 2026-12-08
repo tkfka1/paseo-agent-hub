@@ -29,7 +29,7 @@ The UI is in Korean.
 - Live timeline with grouped tool calls, one-click copy for code and replies, and images you paste or drop.
 - Header: rename, permission mode, model and thinking level, provider switches such as Auto Accept, memo, files, terminal, and ⋯ (stop, archive, details).
 - **Files** and **terminal** open as panes of their own, right of the chat (on a phone or the full-page view, beside it). Files: browse the agent's working folder, preview text and images, copy, download; access stays inside that folder. Closing the chat closes its files and terminal panes too. The terminal is a real one (xterm.js on Paseo's terminal stream): type straight into it, full-screen programs like top or vim work, and it follows the pane's size; on a phone a key row adds Esc, Tab, Ctrl+C/D and arrows.
-  Copy with Ctrl+C while something is selected (otherwise it interrupts), Ctrl+Shift+C, ⌘C or right-click; the 복사 button copies the selection or the whole screen, 붙여넣기 pastes. Hold Shift (Option on a Mac) to select in programs that use the mouse.
+  Copy with Ctrl+C while something is selected (otherwise it interrupts), Ctrl+Shift+C, ⌘C or right-click; the 복사 button copies the selection or the whole screen, 붙여넣기 pastes. Hold Shift (Option on a Mac) to select in programs that use the mouse. Terminals keep running on the host when their pane closes; the terminal button shows how many are open, and closing a terminal pane asks whether to stop them too (터미널도 끄기) or just close the view (화면만 닫기).
 - **Sending while it works**: wait for the turn, join it, or stop it and start over. "Send when done" messages are handed over one turn at a time (or all together, if you prefer), and can be edited, deleted, or sent right away.
 
 **Permissions**

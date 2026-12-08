@@ -4,6 +4,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "../api";
 import { copyText } from "./Copy";
+import { refreshTerminals } from "../terminals";
 import type { Terminal } from "../types";
 
 /** Keys a phone keyboard does not have. */
@@ -26,7 +27,7 @@ export function TerminalPanel({ hostId, workspaceId }: { hostId: string; workspa
 
   const refreshList = async () => {
     try {
-      const list = await api.terminals(hostId, workspaceId);
+      const list = await refreshTerminals(hostId, workspaceId);
       setTerminals(list);
       setActive((current) => (current && list.some((t) => t.id === current) ? current : (list[0]?.id ?? null)));
     } catch (e) {

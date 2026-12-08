@@ -1,11 +1,14 @@
 import { useLive } from "../live";
 import { closePaneHref, type AgentRef, type PaneTool } from "../router";
+
+const navigate = (hash: string) => (location.hash = hash.replace(/^#?/, "#"));
 import { FilesPanel } from "./FilesPanel";
 
 import { lazyNamed } from "../lazy";
 
 /** xterm.js is large; it loads the first time a terminal opens. */
 const TerminalPanel = lazyNamed<{ hostId: string; workspaceId: string }>(() => import("./TerminalPanel"), "TerminalPanel");
+import { useCloseTerminal } from "../terminals";
 import { PaneIcon } from "./PaneIcon";
 
 /** An agent's files or terminal as a pane of its own, next to the chat. The header is the drag handle. */
@@ -13,6 +16,7 @@ export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
   const { agents, workspaces } = useLive();
   const agent = agents.find((a) => a.hostId === ref_.hostId && a.id === ref_.agentId);
   const ws = agent?.workspaceId ? workspaces.find((w) => w.hostId === ref_.hostId && w.id === agent.workspaceId) : null;
+  const term = useCloseTerminal(ref_.hostId, agent?.workspaceId, () => navigate(closePaneHref(ref_)));
   const where = ws?.title || ws?.name || agent?.cwd?.split(/[\\/]/).filter(Boolean).pop() || "";
   return (
     <div className="agent-page pane tool-pane">
@@ -31,9 +35,20 @@ export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
             {agent?.title ? ` · ${agent.title}` : ""}
           </span>
         </div>
-        <a className="pane-icon" href={closePaneHref(ref_)} title="닫기" aria-label="닫기">
+        <a
+          className="pane-icon"
+          href={closePaneHref(ref_)}
+          title="닫기"
+          aria-label="닫기"
+          onClick={(e) => {
+            if (tool !== "term") return;
+            e.preventDefault();
+            void term.ask();
+          }}
+        >
           <PaneIcon name="close" />
         </a>
+        {term.dialog}
       </header>
       <div className="tool-body">
         {!agent ? <p className="muted center">불러오는 중…</p> : null}

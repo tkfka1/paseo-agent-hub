@@ -18,6 +18,7 @@ import { lazyNamed } from "../lazy";
 
 /** xterm.js is large; it loads the first time a terminal opens. */
 const TerminalPanel = lazyNamed<{ hostId: string; workspaceId: string }>(() => import("../components/TerminalPanel"), "TerminalPanel");
+import { TerminalCount, useCloseTerminal } from "../terminals";
 import { AgentTitle, NoteBar, TurnTime, Unarchive } from "./agent/header";
 
 /**
@@ -79,6 +80,10 @@ export function AgentPage({
   // One side panel at a time: files or terminal.
   const setShowTerminal = (v: boolean) => (setShowTerminalRaw(v), v && setShowFilesRaw(false));
   const setShowFiles = (v: boolean) => (setShowFilesRaw(v), v && setShowTerminalRaw(false));
+  const closeTerm = useCloseTerminal(hostId, agent?.workspaceId, () => {
+    if (variant === "pane" && termOpen) location.hash = toolHref({ hostId, agentId }, "term").replace(/^#?/, "#");
+    else setShowTerminal(false);
+  });
   const bottomRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const seq = useRef(0);
@@ -220,8 +225,20 @@ export function AgentPage({
           ) : null}
           {agent?.workspaceId ? (
             variant === "pane" ? (
-              <a className={`pane-icon ${termOpen ? "on" : ""}`} href={toolHref({ hostId, agentId }, "term")} title={termOpen ? "터미널 닫기" : "터미널 (옆 창)"} aria-label="터미널" aria-pressed={termOpen}>
+              <a
+                className={`pane-icon ${termOpen ? "on" : ""}`}
+                href={toolHref({ hostId, agentId }, "term")}
+                title={termOpen ? "터미널 닫기" : "터미널 (옆 창)"}
+                aria-label="터미널"
+                aria-pressed={termOpen}
+                onClick={(e) => {
+                  if (!termOpen) return;
+                  e.preventDefault();
+                  void closeTerm.ask();
+                }}
+              >
                 <PaneIcon name="terminal" />
+                <TerminalCount hostId={hostId} workspaceId={agent.workspaceId} />
               </a>
             ) : (
               <button
@@ -230,9 +247,10 @@ export function AgentPage({
                 title={showTerminal ? "터미널 닫기" : "터미널"}
                 aria-label="터미널"
                 aria-pressed={showTerminal}
-                onClick={() => setShowTerminal(!showTerminal)}
+                onClick={() => (showTerminal ? void closeTerm.ask() : setShowTerminal(true))}
               >
                 <PaneIcon name="terminal" />
+                <TerminalCount hostId={hostId} workspaceId={agent.workspaceId} />
               </button>
             )
           ) : null}
@@ -311,6 +329,7 @@ export function AgentPage({
       {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} agentQueued={agent.queued?.length ?? 0} /> : null}
       {agent?.archivedAt ? <Unarchive hostId={hostId} agentId={agentId} onDone={() => setFetched((f) => (f ? { ...f, archivedAt: null } : f))} /> : null}
     </div>
+      {closeTerm.dialog}
     </AgentCtx.Provider>
   );
 }

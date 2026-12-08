@@ -1453,3 +1453,10 @@ body[data-widget-drag] .dock { transition: none; }
 .fav-switch input { width: auto !important; accent-color: var(--accent); }
 .fav-kinds { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .fav-kinds .hk-chip:disabled { opacity: .45; }
+
+/* running terminals: count on the button, and the close question */
+.pane-icon { position: relative; }
+.term-count { position: absolute; top: -3px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 14px; text-align: center; pointer-events: none; }
+.palette.term-close-dialog { max-width: 440px; }
+.term-close-dialog h2 { margin: 0 0 6px; font-size: 15px; }
+.term-close-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
