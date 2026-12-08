@@ -280,6 +280,33 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert((await p.locator(".queued-msg").first().innerText()).includes("엔터로 고친 메시지"), "text not changed");
       await api("POST", `/api/hosts/${hostId}/agents/${agentId}/stop`, {}).catch(() => {});
     });
+    if (w > 900 && !dark) await check(`${label}: 말하기 puts speech into the box, 읽기 reads a reply`, async () => {
+      // No microphone or speakers here: a fake recogniser says one sentence; a fake speaker records.
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      v.errs = []; v.on("pageerror", (e) => v.errs.push(e.message)); v.on("console", (m) => m.type() === "error" && v.errs.push(m.text()));
+      await v.addInitScript(() => {
+        window.__spoken = [];
+        class FakeRec { start() { setTimeout(() => { this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: "테스트 돌려줘" }], { isFinal: true })] }); setTimeout(() => this.onend?.(), 50); }, 100); } stop() { this.onend?.(); } abort() {} }
+        window.webkitSpeechRecognition = FakeRec;
+        window.SpeechRecognition = FakeRec;
+        window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
+        Object.defineProperty(window, "speechSynthesis", { value: { speak: (u) => { window.__spoken.push(u.text); setTimeout(() => u.onend?.(), 10); }, cancel() {}, getVoices: () => [] } });
+      });
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      await v.waitForSelector(".msg.assistant", { timeout: 15_000 });
+      await v.locator(".composer-mic").click();
+      await v.waitForTimeout(500);
+      const boxText = await v.locator("textarea[placeholder='메시지'], textarea[placeholder='말씀하세요…']").first().inputValue();
+      assert(boxText.includes("테스트 돌려줘"), `box: "${boxText}" mic=${await v.locator(".composer-mic").count()} err=${await v.locator(".composer .error").allInnerTexts()} pageerrors=${v.errs?.join("|")}`);
+      await v.locator(".msg.assistant").last().hover();
+      if (process.env.E2E_SHOTS) await v.locator(".agent-page").first().screenshot({ path: `${process.env.E2E_SHOTS}/voice.png` });
+      await v.locator(".msg.assistant").last().locator("button[aria-label='읽어주기']").click();
+      await v.waitForTimeout(300);
+      const spoken = await v.evaluate(() => window.__spoken.join(" "));
+      assert(spoken.length > 0, "nothing was read");
+      await v.close();
+    });
     await check(`${label}: ⋯ → 다시 로드 reopens the agent and keeps the conversation`, async () => {
       await p.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await p.waitForSelector(".msg.assistant", { timeout: 15_000 });

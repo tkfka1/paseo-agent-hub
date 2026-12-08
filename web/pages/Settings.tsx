@@ -133,6 +133,38 @@ export function Settings() {
             onChange={(v) => setPrefs({ ...prefs, linksNewTab: v === "tab" })}
           />
         </Row>
+        <Row label="말하기 · 읽어주기 언어" hint="입력창 🎤와 답변의 읽기 버튼">
+          <Segmented
+            value={prefs.voice?.lang ?? "ko-KR"}
+            options={[
+              ["ko-KR", "한국어"],
+              ["en-US", "English"],
+              ["ja-JP", "日本語"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, voice: { ...(prefs.voice ?? { rate: 1.05, autoRead: false }), lang: v } })}
+          />
+        </Row>
+        <Row label="읽는 속도">
+          <Segmented
+            value={String(prefs.voice?.rate ?? 1.05)}
+            options={[
+              ["0.85", "느리게"],
+              ["1.05", "보통"],
+              ["1.3", "빠르게"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, voice: { ...(prefs.voice ?? { lang: "ko-KR", autoRead: false }), rate: Number(v) } })}
+          />
+        </Row>
+        <Row label="새 답 읽어주기" hint="열어 둔 채팅의 작업이 끝나면 마지막 답을 소리 내어 읽습니다 (이 기기만)">
+          <Segmented
+            value={prefs.voice?.autoRead ? "on" : "off"}
+            options={[
+              ["on", "켜기"],
+              ["off", "끄기"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, voice: { ...(prefs.voice ?? { lang: "ko-KR", rate: 1.05 }), autoRead: v === "on" } })}
+          />
+        </Row>
         <Row label="카드에 마지막 메시지">
           <Segmented
             value={prefs.showPreview ? "on" : "off"}

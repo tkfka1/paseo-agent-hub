@@ -1,9 +1,11 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { api } from "../../api";
 import { CopyButton } from "../../components/Copy";
 import { SaveToRecord } from "../../components/SaveToRecord";
 import { Modal } from "../../components/Modal";
 import { type TimelineItem } from "../../types";
+import { usePrefs } from "../../hooks";
+import { canSpeak, speak, stopSpeaking, useSpeaking } from "../../speech";
 import { Linkify, Markdown } from "../../components/Markdown";
 
 export interface Row {
@@ -155,6 +157,7 @@ export function TimelineRow({ item }: { item: TimelineItem }) {
           <Markdown text={item.text} />
           <CopyButton text={item.text} label="답변 복사" className="msg-copy" />
           <SaveToRecord text={item.text} className="msg-copy" />
+          <ReadAloud text={item.text} />
         </div>
       );
     case "reasoning":
@@ -311,5 +314,34 @@ export function WorkGroup({ rows, live }: { rows: Row[]; live: boolean }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** 읽어주기 under a reply: reads it aloud, again to stop. */
+function ReadAloud({ text }: { text: string }) {
+  const [prefs] = usePrefs();
+  const playing = useSpeaking();
+  const id = useMemo(() => `r${text.length}:${text.slice(0, 40)}`, [text]);
+  if (!canSpeak()) return null;
+  const on = playing === id;
+  const voice = prefs.voice ?? { lang: "ko-KR", rate: 1.05, autoRead: false };
+  return (
+    <button
+      type="button"
+      className={`copy-btn msg-copy ${on ? "ok" : ""}`}
+      title={on ? "읽기 멈추기" : "읽어주기"}
+      aria-label={on ? "읽기 멈추기" : "읽어주기"}
+      aria-pressed={on}
+      onClick={(e) => {
+        e.stopPropagation();
+        on ? stopSpeaking() : speak(text, { lang: voice.lang, rate: voice.rate, id });
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4 9v6h4l5 4V5L8 9z" />
+        {on ? <path d="M17 9l4 6M21 9l-4 6" /> : <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />}
+      </svg>
+      <span className="copy-label">{on ? "멈추기" : "읽기"}</span>
+    </button>
   );
 }

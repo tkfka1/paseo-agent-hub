@@ -58,11 +58,13 @@ export interface Prefs {
   dock: boolean;
   /** The bottom-right widgets side by side, or stacked in one column. */
   widgetLayout: "row" | "column";
+  /** 말하기 / 읽어주기: language, reading speed, read new replies of the open chat aloud. */
+  voice: { lang: string; rate: number; autoRead: boolean };
   /** Links inside agent replies: a new browser tab, or this one. */
   linksNewTab: boolean;
   /** Clicking an agent (card, list, search): the pane on the right, or a new browser tab. */
   openAgentIn: "pane" | "tab";
   newAgent: { hostId: string; provider: string; model: string; modeId: string };
 }
-const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, dock: true, widgetLayout: "row", linksNewTab: true, openAgentIn: "pane", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
+const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, dock: true, widgetLayout: "row", voice: { lang: "ko-KR", rate: 1.05, autoRead: false }, linksNewTab: true, openAgentIn: "pane", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
 export const usePrefs = () => useStored<Prefs>("prefs", DEFAULT_PREFS);

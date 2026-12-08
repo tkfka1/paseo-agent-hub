@@ -27,3 +27,12 @@ test("timelines: long reasoning and tool output are clipped in the list, the ful
   assert.equal(fullToolCall("h", "a", "c1")?.detail.output, big);
   assert.ok(clipText(big).startsWith("aaa") && clipText(big).endsWith("zzz") && clipText(big).includes("자 생략"));
 });
+
+test("read aloud: code, links and Markdown marks are not read", async () => {
+  const { speakable } = await import("../web/speech.ts");
+  const text = "## 결과\n**배포**가 끝났습니다. 자세한 건 [대시보드](https://x.example/d)를 보세요.\n```sh\nkubectl get pods\n```\n- `npm test` 통과\nhttps://raw.example/a";
+  const out = speakable(text);
+  assert.ok(out.startsWith("결과\n배포가 끝났습니다. 자세한 건 대시보드를 보세요."));
+  assert.ok(out.includes("(코드는 생략)") && out.includes("npm test 통과") && out.includes("(링크)"));
+  assert.ok(!/[#*`]|kubectl|https?:/.test(out));
+});

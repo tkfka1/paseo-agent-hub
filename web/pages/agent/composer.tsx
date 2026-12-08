@@ -4,6 +4,7 @@ import {  useMenu } from "../../a11y";
 import { usePrefs } from "../../hooks";
 import type { SendBehavior } from "../../api";
 import { SnippetPicker } from "../../automation";
+import { useDictation } from "../../speech";
 import { thumbnail } from "./timeline";
 
 export const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string }> = [
@@ -80,9 +81,22 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
     }
   };
   const draftKey = useMemo(() => `agent-hub:draft:${hostId}:${agentId}`, [hostId, agentId]);
+  // 말하기: recognised words go into the box (what is still being recognised shows after it).
+  const voice = prefs.voice ?? { lang: "ko-KR", rate: 1.05, autoRead: false };
+  const [interim, setInterim] = useState("");
+  const dictation = useDictation(voice.lang, (final, partial) => {
+    if (final)
+      setText((t) => {
+        const next = `${t}${t && !/\s$/.test(t) ? " " : ""}${final.trim()}`;
+        sessionStorage.setItem(draftKey, next);
+        return next;
+      });
+    setInterim(partial);
+  });
   useEffect(() => setText(sessionStorage.getItem(draftKey) ?? ""), [draftKey]);
 
   const send = async () => {
+    if (dictation.listening) dictation.stop();
     const value = text.trim();
     if (!value && !images.length) return;
     setBusy(true);
@@ -140,8 +154,9 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
             addFiles(files);
           }
         }}
-        value={text}
-        placeholder="메시지"
+        value={interim ? `${text}${text && !/\s$/.test(text) ? " " : ""}${interim}` : text}
+        placeholder={dictation.listening ? "말씀하세요…" : "메시지"}
+        readOnly={!!interim}
         onChange={(e) => {
           setText(e.target.value);
           sessionStorage.setItem(draftKey, e.target.value);
@@ -165,6 +180,23 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
       />
       <div className="composer-actions">
         {error ? <span className="error small">{error}</span> : null}
+        {dictation.supported ? (
+          <button
+            type="button"
+            className={`pane-icon composer-mic ${dictation.listening ? "on" : ""}`}
+            title={dictation.listening ? "말하기 끝내기" : "말로 입력"}
+            aria-label={dictation.listening ? "말하기 끝내기" : "말로 입력"}
+            aria-pressed={dictation.listening}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={dictation.toggle}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+            </svg>
+          </button>
+        ) : null}
+        {dictation.error ? <span className="error small">{dictation.error}</span> : null}
         <SnippetPicker
           onPick={(t) => {
             const next = text.trim() ? `${text}\n${t}` : t;

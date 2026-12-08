@@ -4,7 +4,8 @@ import { PermissionPrompt } from "../components/Permission";
 import { FilesPanel } from "../components/FilesPanel";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { PaneIcon } from "../components/PaneIcon";
-import { useNow } from "../hooks";
+import { useNow, usePrefs } from "../hooks";
+import { speak } from "../speech";
 import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate, backHref, isOpen, toolHref } from "../router";
 import { BUCKET_LABEL, bucketOf, statusLabel, formatAgo, noteOf, type Cursor, type TimelineEntry } from "../types";
@@ -128,6 +129,20 @@ export function AgentPage({
     }
   }, [hostId, agentId]);
   useTimelineEvents(hostId, agentId, onEvent);
+
+  // 새 답 읽어주기 (Settings): when this chat's turn ends, read its last reply aloud.
+  const [prefs] = usePrefs();
+  const wasRunning = useRef(false);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  useEffect(() => {
+    const now = agent?.status === "running";
+    if (wasRunning.current && !now && prefs.voice?.autoRead) {
+      const last = [...rowsRef.current].reverse().find((r) => r.item.type === "assistant_message");
+      if (last) speak((last.item as { text: string }).text, { lang: prefs.voice.lang, rate: prefs.voice.rate, id: `auto:${agentId}` });
+    }
+    wasRunning.current = now;
+  }, [agent?.status, prefs.voice, agentId]);
 
   useEffect(() => {
     if (stick.current) bottomRef.current?.scrollIntoView({ block: "end" });

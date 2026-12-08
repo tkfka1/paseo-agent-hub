@@ -126,6 +126,11 @@ HUB_ENCRYPTION_KEY=… node dist-server/server/copy-storage.js --from ./data --t
 `--from` and `--to` take a URL from the table above or a data directory. The copy reads everything before writing and refuses a target that already has saved hosts unless you pass `--force`.
 
 Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`.
+### Voice
+
+- **말로 입력**: 🎤 next to the message box turns speech into text in the box (press again or send to stop). It uses the browser's speech recognition: Chrome, Edge and Safari (Chrome and Edge send the audio to their speech service; Firefox has none).
+- **읽어주기**: 읽기 under a reply reads it aloud with the system voice (code and links are skipped); press again to stop. Settings → 새 답 읽어주기 reads the last reply of an open chat when its turn ends. Language and speed are in Settings, per device.
+
 ### Hosts
 
 Each host card shows the link's response time (median of the last ten pings, one a minute), how long it has been connected, and how often it dropped since the hub started, with the last reason.

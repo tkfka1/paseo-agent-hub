@@ -1066,3 +1066,7 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .host-latency.ok { color: var(--hk-color-success-text, #16a34a); }
 .host-latency.warn { color: color-mix(in srgb, var(--warn) 85%, var(--text)); }
 .host-latency.bad { color: var(--danger); }
+
+.composer-mic.on { color: #fff; background: var(--danger); animation: mic-pulse 1.2s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--danger) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .composer-mic.on { animation: none; } }
