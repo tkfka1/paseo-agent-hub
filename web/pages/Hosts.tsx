@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { HostUpdates } from "./HostUpdates";
 import { ApiError, api, type AutoLogEntry, type AutoRule, type DirectConnection, type HostInfo } from "../api";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useLive } from "../live";
@@ -33,6 +34,8 @@ export function Hosts() {
           </button>
         ) : null}
       </div>
+
+      {hosts.length ? <HostUpdates /> : null}
 
       {adding === "menu" ? (
         <div className="panel">

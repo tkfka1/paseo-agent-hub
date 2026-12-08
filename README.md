@@ -43,7 +43,8 @@ The UI is in Korean.
 - All three are kept on the hub (and in its backups), update live in every open browser, and can import a mynote export from Settings.
 
 **Hub**
-- **Hosts**: add Paseo daemons like the Paseo app does (host and port with a password, or a pairing link). Per host: Paseo version, providers and their versions, update checks and updates, Paseo update, restart.
+- **Hosts**: add Paseo daemons like the Paseo app does (host and port with a password, or a pairing link). Per host: Paseo version, providers and their versions, update checks and updates, Paseo update, restart. The top of the page has **전체 확인**: it compares every connected host's Paseo with the newest release and runs each provider's update check, with an update button (asking first) next to each new version.
+- **Patch notes** (under Settings): two tabs, the hub's own notes (`web/patchnotes.ts`, add an entry with each user-visible release) and Paseo's release notes, read from its public GitHub releases and cached for 30 minutes (the last copy is shown if GitHub cannot be reached).
 - **Usage**: per host, two lists. What Paseo reports (plan limits of the accounts signed in there), and what the hub reads itself with the tools' own CLIs for providers Paseo does not cover: Kiro monthly credits, OpenCode tokens and every account in a codex-multi-auth pool (read-only, no model calls; collected in the background every 30 minutes through a short-lived terminal on the host, the page only reads what was collected).
 - **Search** (`Ctrl K` / `⌘K`) agents by title, path, memo, ID or recent conversation, and 메모장, 아이디어 and 위키 by their text.
 - **Push notifications** for permission requests, finished work, and errors (pick which in settings).

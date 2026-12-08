@@ -93,6 +93,7 @@ export const api = {
   addRule: (rule: { scope: AutoRule["scope"]; tool: string; commandPrefix?: string }) => request<AutoRule>("POST", "/api/auto-approve", rule),
   setRule: (id: string, enabled: boolean) => request<void>("PATCH", `/api/auto-approve/${encodeURIComponent(id)}`, { enabled }),
   removeRule: (id: string) => request<void>("DELETE", `/api/auto-approve/${encodeURIComponent(id)}`),
+  paseoNotes: () => request<PaseoNotes>("GET", "/api/patchnotes/paseo"),
   hostInfo: (hostId: string) => request<HostInfo>("GET", `/api/hosts/${encodeURIComponent(hostId)}/info`),
   maintain: (hostId: string, action: "check" | "update-provider" | "update-daemon" | "restart", provider?: string) =>
     request<{ result: Record<string, unknown> | null }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/maintain`, { action, provider }),
@@ -281,6 +282,13 @@ export interface AutoLogEntry {
   summary: string;
 }
 
+export interface PaseoNotes {
+  latest: string | null;
+  releases: Array<{ tag: string; version: string; date: string; body: string; url: string }>;
+  fetchedAt: string | null;
+  stale: boolean;
+  error: string | null;
+}
 export interface HostInfo {
   version: string | null;
   startedAt: string | null;

@@ -170,11 +170,39 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.route("**/api/usage", (r) => r.fulfill({ json: { hosts: [{ hostId: "x", label: "집", providers: [{ providerId: "claude", displayName: "Claude (me@example.com)", status: "ok", planLabel: "Pro", windows: [{ id: "s", label: "Session", usedPct: 94, resetsAt: soon }, { id: "w", label: "Weekly", usedPct: 40, resetsAt: later }], balances: [], details: [] }] }] } }));
       await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
       await v.evaluate(() => localStorage.setItem("agent-hub:usage-widget", JSON.stringify({ collapsed: false })));
-      await v.reload(); await v.waitForSelector(".uwd-row", { timeout: 15_000 });
-      const row = await v.locator(".uwd-row").first().getAttribute("title");
+      await v.reload();
+      await v.waitForFunction(() => [...document.querySelectorAll(".uwd-row")].some((r) => /Session/.test(r.getAttribute("title") || "")), null, { timeout: 15_000 });
+      const row = await v.locator(".uwd-row", { has: v.locator("[title*='Session']") }).first().getAttribute("title").catch(() => null)
+        ?? await v.evaluate(() => [...document.querySelectorAll(".uwd-row")].map((r) => r.getAttribute("title")).find((t) => /Session/.test(t || "")));
       assert(/Session 94% · 3시간 5분 뒤 \(오늘 .*\)/.test(row) && /Weekly 40% · 5일 뒤 \(/.test(row), `row tooltip: ${row}`);
-      const cell = await v.locator(".uwd-row .uwd-cell").first().getAttribute("title");
-      assert(/94% · 3시간/.test(cell) || /Session/.test(cell || ""), `cell tooltip: ${cell}`);
+      const cell = await v.evaluate(() => [...document.querySelectorAll(".uwd-row .uwd-cell")].map((c) => c.getAttribute("title")).find((t) => /Session/.test(t || "")));
+      assert(/Session 94% · 3시간/.test(cell || ""), `cell tooltip: ${cell}`);
+      await v.close();
+    });
+    if (!dark) await check(`${label}: patch notes show the hub and Paseo tabs`, async () => {
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      await v.route("**/api/patchnotes/paseo", (r) => r.fulfill({ json: { latest: "9.9.9", releases: [{ tag: "v9.9.9", version: "9.9.9", date: "2026-12-08T00:00:00Z", body: "### Fixed\n- Something got fixed", url: "https://example.com/r" }], fetchedAt: null, stale: false, error: null } }));
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/#/patchnotes"); await v.waitForSelector(".note-release");
+      assert((await v.locator(".note-release").first().innerText()).includes("12/09"), "hub notes first");
+      await v.getByRole("tab", { name: "Paseo" }).click();
+      await v.waitForSelector("text=Something got fixed");
+      assert((await v.locator(".note-release summary").first().innerText()).includes("v9.9.9"), "paseo release title");
+      await v.close();
+    });
+    if (w > 900 && !dark) await check(`${label}: hosts page can check every host's versions`, async () => {
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      await v.route("**/api/patchnotes/paseo", (r) => r.fulfill({ json: { latest: "9.9.9", releases: [], fetchedAt: null, stale: false, error: null } }));
+      await v.route("**/api/hosts/*/info", (r) => r.fulfill({ json: { version: "1.0.0", startedAt: null, relay: false, tailscale: null, providers: [{ provider: "codex", available: true, version: "1.2.3", canUpdate: true }] } }));
+      await v.route("**/api/hosts/*/maintain", (r) => r.fulfill({ json: { result: { status: "available", versions: ["1.3.0"] } } }));
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/#/hosts"); await v.waitForSelector(".host-updates");
+      const btn = v.getByRole("button", { name: "전체 확인" });
+      await btn.waitFor(); await v.waitForFunction(() => !document.querySelector(".host-updates button[disabled]"), null, { timeout: 15_000 });
+      await btn.click();
+      await v.waitForSelector(".host-updates-row");
+      const text = await v.locator(".host-updates").innerText();
+      assert(/Paseo v1\.0\.0/.test(text) && /→ v9\.9\.9/.test(text) && /codex/.test(text) && /→ 1\.3\.0/.test(text), text);
       await v.close();
     });
     await check(`${label}: hosts page shows the link's response time`, async () => {

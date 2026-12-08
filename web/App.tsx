@@ -29,6 +29,7 @@ const NotesPage = lazyNamed<{ id: string | null }>(() => import("./pages/records
 const IdeasPage = lazyNamed<{ id: string | null }>(() => import("./pages/records/Ideas"), "IdeasPage");
 const WikiPage = lazyNamed<{ slug: string | null; edit: boolean }>(() => import("./pages/records/Wiki"), "WikiPage");
 const Settings = lazyNamed<object>(() => import("./pages/Settings"), "Settings");
+const PatchNotes = lazyNamed<object>(() => import("./pages/PatchNotes"), "PatchNotes");
 const Hosts = lazyNamed<object>(() => import("./pages/Hosts"), "Hosts");
 
 type AuthState = "checking" | "in" | "out";
@@ -109,6 +110,8 @@ function titleOf(route: Route): string {
       return "사용량";
     case "settings":
       return "설정";
+    case "patchnotes":
+      return "패치노트";
     case "favorites":
       return "즐겨찾기 에이전트";
     case "notes":
@@ -258,6 +261,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {navLink(href({ page: "usage" }), "사용량", "gauge", route.page === "usage")}
             {navLink(href({ page: "hosts" }), "호스트", "server", route.page === "hosts", offline, true)}
             {navLink(href({ page: "settings" }), "설정", "gear", route.page === "settings")}
+            {navLink(href({ page: "patchnotes" }), "패치노트", "book", route.page === "patchnotes")}
           </ul>
         </nav>
         <div className="hk-sidebar__footer">
@@ -322,6 +326,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "ideas" ? <IdeasPage id={route.id} /> : null}
           {route.page === "wiki" ? <WikiPage slug={route.slug} edit={!!route.edit} /> : null}
           {route.page === "settings" ? <Settings /> : null}
+          {route.page === "patchnotes" ? <PatchNotes /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
         {/* Only beside the agent list: on other pages it would cover the content. */}

@@ -24,6 +24,7 @@ import { agentsRoutes } from "./routes/agents.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { filesRoutes } from "./routes/files.js";
 import { terminalsRoutes } from "./routes/terminals.js";
+import { patchnotesRoutes } from "./routes/patchnotes.js";
 import { liveRoutes } from "./routes/live.js";
 import type { Ctx } from "./routes/ctx.js";
 import { FavoritesController } from "./controller.js";
@@ -187,6 +188,7 @@ await terminalsRoutes(app, ctx);
 await recordsRoutes(app, ctx);
 await automationRoutes(app, ctx);
 await liveRoutes(app, ctx);
+await patchnotesRoutes(app);
 
 // ---- web app -----------------------------------------------------------------
 if (existsSync(config.webDir)) {
