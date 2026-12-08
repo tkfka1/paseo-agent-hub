@@ -45,15 +45,42 @@ export interface HostHealth {
 export function quotaOf(text: string, at: string | null): { message: string; resetsAt: string | null } | null {
   const t = text.trim();
   if (t.length > 600) return null;
-  if (!/(quota (reached|exceeded)|usage limit|rate[ -]?limit(ed)? (reached|exceeded)|limit reached|hit your (usage )?limit|out of credits|credits? (exhausted|depleted)|한도.*(초과|소진|도달))/i.test(t)) return null;
+  if (!/(quota (reached|exceeded)|usage limit|rate[ -]?limit(ed)? (reached|exceeded)|limit reached|hit your [\w -]*limit|out of credits|credits? (exhausted|depleted)|한도.*(초과|소진|도달))/i.test(t)) return null;
   let resetsAt: string | null = null;
+  // "resets 8:50pm (Asia/Seoul)", "resets at 5am": the next such time in that zone (Seoul if none).
+  const abs = t.match(/resets?(?: at)?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:\(([\w/+-]+)\))?/i);
+  if (abs && (abs[2] || abs[3])) {
+    let hour = Number(abs[1]) % 12;
+    if (abs[3]?.toLowerCase() === "pm") hour += 12;
+    if (!abs[3]) hour = Number(abs[1]);
+    resetsAt = nextLocalTime(hour, Number(abs[2] ?? 0), abs[4] ?? "Asia/Seoul", at ? Date.parse(at) : Date.now());
+  }
   const rel = t.match(/resets? in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i);
-  if (rel && (rel[1] || rel[2] || rel[3])) {
+  if (!resetsAt && rel && (rel[1] || rel[2] || rel[3])) {
     const ms = ((Number(rel[1] ?? 0) * 24 + Number(rel[2] ?? 0)) * 60 + Number(rel[3] ?? 0)) * 60_000;
     resetsAt = new Date((at ? Date.parse(at) : Date.now()) + ms).toISOString();
   }
   const line = t.split("\n").map((l) => l.trim()).find(Boolean) ?? t;
   return { message: line.replace(/^[⚠️\s]+/, "").slice(0, 200), resetsAt };
+}
+
+/** The next moment it is hour:minute in `timeZone`, after `from`. */
+function nextLocalTime(hour: number, minute: number, timeZone: string, from: number): string | null {
+  try {
+    for (let step = 0; step < 48 * 60; step += 1) {
+      const t = from + step * 60_000;
+      const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(t).map((x) => [x.type, x.value]));
+      if (Number(p.hour) === hour && Number(p.minute) === minute) return new Date(Math.floor(t / 60_000) * 60_000).toISOString();
+    }
+  } catch {
+    /* unknown zone */
+  }
+  return null;
+}
+
+/** "Failed to authenticate", "login expired", "please log in": the provider wants its login renewed. */
+export function needsLogin(text: string | null | undefined): boolean {
+  return !!text && /(failed to authenticate|authentication (failed|required)|login (has )?expired|reached its time limit|please (log|sign) ?in|not (logged|signed) in|invalid api key|unauthori[sz]ed)/i.test(text);
 }
 
 /** The parts of a Paseo agent snapshot the browser needs. */
@@ -93,6 +120,8 @@ export interface AgentView {
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
   /** The last reply says the account's usage limit ran out (a turn that ends at once with "quota reached"). */
   quota: { message: string; resetsAt: string | null } | null;
+  /** The provider's login ran out (from the last error). */
+  needsLogin: boolean;
 }
 
 export interface WorkspaceView {
@@ -142,6 +171,7 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
       .map((c) => ({ key: c.key, label: c.label ?? c.key, description: c.description ?? null, on: agent.options?.[c.key] === true })),
     preview: null,
     quota: null,
+    needsLogin: false,
     queued: [],
   };
 }

@@ -3,7 +3,7 @@ import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { authFailureOf, connectionFailureMessage, probeConnection, withPassword, type AuthFailure } from "./probe.js";
 import { describeConnection, type HostStore, type SavedHost } from "./store.js";
-import { plain, quotaOf, toAgentView, toWorkspaceView, type AgentView, type HostHealth, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
+import { needsLogin, plain, quotaOf, toAgentView, toWorkspaceView, type AgentView, type HostHealth, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
 import { HeldStore, TurnStore, type HeldImages } from "./stores.js";
 
 type Any = Record<string, any>;
@@ -212,7 +212,7 @@ export class HostConnection {
 
   private withPreview(view: AgentView): AgentView {
     const preview = this.previews.get(view.id)?.value ?? null;
-    return { ...view, preview, quota: this.quotaFrom(preview), queued: this.queuedOf(view.id), lastTurn: this.turns.get(this.saved.id, view.id) };
+    return { ...view, preview, quota: this.quotaFrom(preview, view), needsLogin: view.status === "error" && needsLogin(view.lastError), queued: this.queuedOf(view.id), lastTurn: this.turns.get(this.saved.id, view.id) };
   }
 
   /**
@@ -417,7 +417,7 @@ export class HostConnection {
       this.previews.set(agentId, { updatedAt, value });
       const view = this.agents.get(agentId);
       if (view) {
-        const next = { ...view, preview: value, quota: this.quotaFrom(value) };
+        const next = { ...view, preview: value, quota: this.quotaFrom(value, view) };
         this.agents.set(agentId, next);
         this.emit("agent", next);
       }
@@ -429,7 +429,12 @@ export class HostConnection {
   }
 
   /** Only a reply counts, and only while the agent is not working on something new. */
-  private quotaFrom(preview: AgentView["preview"]): AgentView["quota"] {
+  private quotaFrom(preview: AgentView["preview"], view: AgentView): AgentView["quota"] {
+    // A turn that failed on the limit puts it in the error; one that "answered" puts it in the reply.
+    if (view.status === "error" && view.lastError) {
+      const q = quotaOf(view.lastError, view.updatedAt);
+      if (q) return q;
+    }
     return preview?.role === "assistant" ? quotaOf(preview.text, preview.at) : null;
   }
 

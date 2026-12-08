@@ -73,6 +73,8 @@ export interface Agent {
   preview: { role: "user" | "assistant"; text: string; at: string | null } | null;
   /** The last reply says the usage limit ran out. */
   quota?: { message: string; resetsAt: string | null } | null;
+  /** The provider's login ran out: sign in again on that host. */
+  needsLogin?: boolean;
 }
 
 export interface Workspace {
@@ -183,6 +185,7 @@ export function bucketOf(agent: Agent): Bucket {
 /** Status words for an agent: "백그라운드 실행 2" when only background work is going. */
 /** "한도 소진 · 6일 뒤 초기화" when the last reply said the usage limit ran out. */
 export function quotaLabel(agent: Agent, now = Date.now()): string | null {
+  if (agent.needsLogin && agent.status !== "running") return "로그인 필요";
   if (!agent.quota || agent.status === "running") return null;
   const ms = agent.quota.resetsAt ? Date.parse(agent.quota.resetsAt) - now : NaN;
   if (!(ms > 0)) return "한도 소진";

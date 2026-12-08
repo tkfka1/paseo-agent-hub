@@ -49,3 +49,13 @@ test("quota replies are recognised, with the reset time when given", async () =>
   assert.equal(quotaOf("테스트 결과 한도 초과 오류는 없었고 배포를 마쳤습니다.".repeat(30), at), null, "long replies are real answers");
   assert.equal(quotaOf("배포를 마쳤습니다.", at), null);
 });
+
+test("Claude's 5-hour limit with a clock time, and an expired login", async () => {
+  const { quotaOf, needsLogin } = await import("../server/views.ts");
+  const at = "2026-12-08T10:00:00.000Z"; // 19:00 in Seoul
+  const q = quotaOf("You've hit your 5-hour limit · resets 8:50pm (Asia/Seoul)", at);
+  assert.equal(q?.resetsAt, "2026-12-08T11:50:00.000Z");
+  assert.equal(quotaOf("You've hit your 5-hour limit · resets 5:40am (Asia/Seoul)", at)?.resetsAt, "2026-12-08T20:40:00.000Z", "the next morning");
+  assert.equal(needsLogin("Failed to authenticate: this login reached its time limit and needs to sign in again"), true);
+  assert.equal(needsLogin("ACP agent exited unexpectedly (0)"), false);
+});

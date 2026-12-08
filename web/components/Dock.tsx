@@ -33,7 +33,7 @@ export function Dock() {
     // What Paseo says the agent is waiting for, in words.
     const [why, tone] =
       quotaLabel(a) && bucketOf(a) !== "running"
-        ? ["한도 소진", "error"]
+        ? [a.needsLogin ? "로그인 필요" : "한도 소진", "error"]
         : isError(a)
         ? ["오류", "error"]
         : bucketOf(a) === "running"

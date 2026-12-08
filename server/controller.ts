@@ -176,7 +176,7 @@ export class FavoritesController {
       }
       if (!favorites.includes(key) || before === undefined) return;
       const failed = view.status === "error" || (view.requiresAttention && view.attentionReason === "error");
-      const quota = finished ? quotaOf(view.preview?.role === "assistant" ? view.preview.text : "", view.preview?.at ?? null) : null;
+      const quota = finished ? (view.quota ?? quotaOf(view.preview?.role === "assistant" ? view.preview.text : "", view.preview?.at ?? null)) : null;
       if (!this.config.notify) return;
       const kinds = this.config.notifyKinds;
       const name = this.label(view);
