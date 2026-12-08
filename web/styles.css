@@ -1415,3 +1415,7 @@ body[data-widget-drag] .dock { transition: none; }
 
 .usage-merge { margin: 0 0 4px; }
 .usage-also { font-size: 11px; }
+
+.usage-hosts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.usage-host-chip { font-size: 10.5px; line-height: 1.5; padding: 0 6px; border-radius: 5px; color: var(--muted); background: var(--soft); white-space: nowrap; }
+.usage-quiet { margin: 6px 2px 0; }

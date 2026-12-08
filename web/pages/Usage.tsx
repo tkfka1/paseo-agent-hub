@@ -147,11 +147,6 @@ function UsageTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]; 
                         {p.planLabel}
                       </span>
                     ) : null}
-                    {(p as MergedProvider).alsoOn?.length ? (
-                      <span className="sub muted usage-also" title="같은 계정이 로그인된 다른 호스트">
-                        같은 계정: {(p as MergedProvider).alsoOn!.join(", ")}
-                      </span>
-                    ) : null}
                     {rows.some((r) => r.note && Object.keys(r.cells).length) ? (
                       <span className={`sub ${p.status === "error" ? "error" : "muted"}`}>{rows.find((r) => r.note && Object.keys(r.cells).length)!.note}</span>
                     ) : null}
@@ -207,6 +202,124 @@ function UsageTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]; 
   );
 }
 
+/**
+ * One row per account (provider), however many hosts it is logged in on; the hosts are listed small
+ * under it. Hosts with an error or nothing to show get a short line at the end.
+ */
+function AccountTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]; now: number; showEmpty: boolean; at: (h: UsageHost) => number | null; local?: boolean }) {
+  const merged = mergeAccounts(hosts);
+  const items = merged.flatMap((h) =>
+    h.providers.filter((p) => local || showEmpty || !isEmptyPlan(p)).map((p) => ({ h, p, rows: rowsOf(p), hostNames: [h.label, ...((p as MergedProvider).alsoOn ?? [])] })),
+  );
+  // Same tools together (Claude, then Codex accounts, …), fullest first inside a tool.
+  const top = (rows: Row[]) => Math.max(-1, ...rows.flatMap((r) => Object.values(r.cells).map((w) => usedOf(w!) ?? -1)));
+  items.sort((a, b) => a.p.providerId.localeCompare(b.p.providerId) || top(b.rows) - top(a.rows));
+  const all = items.flatMap((i) => i.rows);
+  const cols = (["five", "week", "month"] as Col[]).filter((c) => all.some((r) => r.cells[c]));
+  const showFamily = all.some((r) => r.family);
+  const span = cols.length || 1;
+  const quiet = merged.filter((h) => h.error || !h.providers.some((p) => local || showEmpty || !isEmptyPlan(p)));
+  const body: React.ReactNode[] = [];
+  for (const { h, p, rows, hostNames } of items) {
+    const [name, account] = splitName(p.displayName);
+    rows.forEach((row, k) => {
+      body.push(
+        <tr key={`${h.hostId}:${p.providerId}:${p.displayName}:${k}`} className={k === 0 ? "first" : ""}>
+          {k === 0 ? (
+            <td className="ut" rowSpan={rows.length}>
+              <span className="usage-tool">
+                <ProviderLogo provider={p.providerId} size={18} />
+                <span className="usage-tool-name">
+                  <b>{name}</b>
+                  {account || p.planLabel ? (
+                    <span className="sub muted">
+                      {account}
+                      {account && p.planLabel ? " · " : ""}
+                      {p.planLabel}
+                    </span>
+                  ) : null}
+                  <span className="usage-hosts" title="이 계정이 로그인된 호스트">
+                    {hostNames.map((n) => (
+                      <span key={n} className="usage-host-chip">
+                        {n}
+                      </span>
+                    ))}
+                  </span>
+                  {rows.some((r) => r.note && Object.keys(r.cells).length) ? (
+                    <span className={`sub ${p.status === "error" ? "error" : "muted"}`}>{rows.find((r) => r.note && Object.keys(r.cells).length)!.note}</span>
+                  ) : null}
+                </span>
+              </span>
+            </td>
+          ) : null}
+          {showFamily ? <td className="uf">{row.family || <span className="muted">—</span>}</td> : null}
+          {row.note && !Object.keys(row.cells).length ? (
+            <td colSpan={span} className={`un ${row.noteTone === "error" ? "error" : "muted"}`}>
+              {row.note}
+            </td>
+          ) : cols.length ? (
+            cols.map((c) => <Cell key={c} w={row.cells[c]} now={now} />)
+          ) : (
+            <td className="uw muted">—</td>
+          )}
+          {k === 0 ? (
+            <td className="ua muted" rowSpan={rows.length}>
+              {ago(at(h), now)}
+            </td>
+          ) : null}
+        </tr>,
+      );
+    });
+  }
+  return (
+    <>
+      {items.length ? (
+        <div className="tbl-wrap">
+          <table className="usage-tbl" style={{ minWidth: 290 + (showFamily ? 110 : 0) + span * 200 }}>
+            <colgroup>
+              <col style={{ width: 240 }} />
+              {showFamily ? <col style={{ width: 110 }} /> : null}
+              {Array.from({ length: span }, (_, k) => (
+                <col key={k} />
+              ))}
+              <col style={{ width: 70 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>도구 · 계정</th>
+                {showFamily ? <th>구분</th> : null}
+                {cols.length ? cols.map((c) => <th key={c}>{COL_LABEL[c]}</th>) : <th>한도</th>}
+                <th className="r">수집</th>
+              </tr>
+            </thead>
+            <tbody>{body}</tbody>
+          </table>
+        </div>
+      ) : null}
+      {quiet.length ? (
+        <p className="muted small usage-quiet">
+          {quiet.map((h, i) => (
+            <span key={h.hostId}>
+              {i ? " · " : ""}
+              <b>{h.label}</b>{" "}
+              <span className={h.error ? "error" : ""}>
+                {h.error ??
+                  ((h as LocalHost).pending
+                    ? "아직 조회 전"
+                    : (h as MergedHost).merged
+                      ? "다른 호스트와 같은 계정"
+                      : local
+                        ? "Kiro·OpenCode 없음"
+                        : "한도를 알려 주는 제공자 없음")}
+              </span>
+            </span>
+          ))}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 /** Kiro and OpenCode numbers, collected by the hub in the background. */
 function useLocalUsage(): { hosts: LocalHost[] | null; refresh: () => Promise<unknown> } {
   const [hosts, setHosts] = useState<LocalHost[] | null>(null);
@@ -226,7 +339,6 @@ export function Usage() {
   const [error, setError] = useState<string | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
   const [view, setView] = useStored("usage-view", { merge: true });
-  const shown = <T extends UsageHost>(list: T[]) => (view.merge ? mergeAccounts(list) : list);
   const mergedCount = view.merge ? [...mergeAccounts(hosts ?? []), ...mergeAccounts(local.hosts ?? [])].reduce((n, h) => n + (h.merged ?? 0), 0) : 0;
   const now = useNow(30_000);
   const hiddenCount = (hosts ?? []).reduce((n, h) => n + h.providers.filter(isEmptyPlan).length, 0);
@@ -253,9 +365,9 @@ export function Usage() {
 
       <p className="muted small usage-merge">
         <button type="button" className="link-btn" onClick={() => setView({ merge: !view.merge })}>
-          {view.merge ? "같은 계정도 호스트마다 따로 보기" : "같은 계정 합쳐 보기"}
+          {view.merge ? "호스트별로 보기" : "계정별로 보기"}
         </button>
-        {view.merge && mergedCount ? ` · 여러 호스트에 같은 계정으로 로그인된 ${mergedCount}개를 합쳤습니다` : ""}
+        {view.merge && mergedCount ? ` · 같은 계정 ${mergedCount}개를 한 줄로 합쳤습니다` : ""}
       </p>
 
       <h2 className="usage-section">
@@ -266,13 +378,21 @@ export function Usage() {
           </button>
         ) : null}
       </h2>
-      {!hosts ? <p className="muted">불러오는 중…</p> : hosts.length ? <UsageTable hosts={shown(hosts)} now={now} showEmpty={showEmpty} at={() => at} /> : <p className="muted">연결된 호스트 없음</p>}
+      {!hosts ? <p className="muted">불러오는 중…</p> : hosts.length ? view.merge ? (
+          <AccountTable hosts={hosts} now={now} showEmpty={showEmpty} at={() => at} />
+        ) : (
+          <UsageTable hosts={hosts} now={now} showEmpty={showEmpty} at={() => at} />
+        ) : <p className="muted">연결된 호스트 없음</p>}
 
       <h2 className="usage-section">내부 사용량</h2>
       {!local.hosts ? (
         <p className="muted">불러오는 중…</p>
       ) : local.hosts.length ? (
-        <UsageTable hosts={shown(local.hosts)} now={now} showEmpty local at={(h) => ((h as LocalHost).at ? Date.parse((h as LocalHost).at!) : null)} />
+        view.merge ? (
+          <AccountTable hosts={local.hosts} now={now} showEmpty local at={(h) => ((h as LocalHost).at ? Date.parse((h as LocalHost).at!) : null)} />
+        ) : (
+          <UsageTable hosts={local.hosts} now={now} showEmpty local at={(h) => ((h as LocalHost).at ? Date.parse((h as LocalHost).at!) : null)} />
+        )
       ) : (
         <p className="muted">연결된 호스트 없음</p>
       )}
