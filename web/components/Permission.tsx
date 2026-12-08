@@ -148,6 +148,14 @@ function QuestionPrompt({ agent, request, questions }: { agent: Agent; request: 
               className="question-other"
               value={other[i] ?? ""}
               onChange={(e) => setOther((o) => ({ ...o, [i]: e.target.value }))}
+              // Enter answers (once every question has an answer); not while composing Korean.
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!busy && complete) void send("allow");
+                }
+              }}
+              enterKeyHint="send"
               placeholder={q.options?.length ? "직접 입력 (선택)" : "답"}
               disabled={busy}
             />
