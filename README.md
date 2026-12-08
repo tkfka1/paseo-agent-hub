@@ -33,6 +33,8 @@ The UI is in Korean.
 - **메모장**: quick notes, pinned first, saved as you type; Markdown preview.
 - **아이디어**: ideas with a status (정리 중 · 진행 중 · 완료 · 보관), a category and follow-up notes; filter by status and category.
 - **위키**: documents with tags, `[[문서 이름]]` links between them (a missing one offers to create it) and backlinks; side-by-side editing.
+  Each editing session keeps the previous text (last 30 per document) under 이력, and any of them can be put back.
+- An agent reply can be saved as a 메모 or a 위키 document from the bookmark button under it.
 - All three are kept on the hub (and in its backups), update live in every open browser, and can import a mynote export from Settings.
 
 **Hub**

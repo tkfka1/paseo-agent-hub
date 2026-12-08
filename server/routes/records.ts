@@ -28,6 +28,10 @@ export async function recordsRoutes(app: FastifyInstance, { records }: Ctx): Pro
   const wiki = z.object({ title: z.string().max(200).optional(), tag: z.string().max(40).optional(), content: z.string().max(500_000).optional() });
   app.post("/api/records/wiki", async (request) => records.addWiki(wiki.parse(request.body)));
   app.patch("/api/records/wiki/:id", async (request) => records.updateWiki((request.params as Any).id, wiki.parse(request.body)));
+  app.get("/api/records/wiki/:id/history", async (request) => ({ versions: records.wikiHistory((request.params as Any).id) }));
+  app.post("/api/records/wiki/:id/restore", async (request) =>
+    records.restoreWiki((request.params as Any).id, z.object({ at: z.string().max(40) }).parse(request.body).at),
+  );
 
   app.delete("/api/records/:kind/:id", async (request) => {
     const { id } = request.params as Any;

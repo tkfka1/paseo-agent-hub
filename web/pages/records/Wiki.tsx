@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Markdown } from "../../components/Markdown";
 import { href, navigate } from "../../router";
-import { excerpt, matchesQuery, recordsApi, useRecords, type WikiDoc } from "../../records";
+import { excerpt, matchesQuery, recordsApi, useRecords, type WikiDoc, type WikiVersion } from "../../records";
 import { Empty, ListHeader, RecordsLayout, SaveState, SearchBox, ago, useAutosave } from "./layout";
 
 /** Same rule as the server: letters (any script) and digits, dashes between. */
@@ -28,7 +28,7 @@ export function wikiLinks(content: string, docs: WikiDoc[]): string {
 }
 
 /** Documents whose text links to `doc` with [[…]]. */
-function backlinks(doc: WikiDoc, docs: WikiDoc[]): WikiDoc[] {
+export function backlinks(doc: WikiDoc, docs: WikiDoc[]): WikiDoc[] {
   return docs.filter((d) => d.id !== doc.id && [...d.content.matchAll(/\[\[([^\]|\n]+)/g)].some((m) => {
     const t = m[1].trim().toLowerCase();
     return t === doc.title.toLowerCase() || t === doc.slug || slugify(t) === doc.slug;
@@ -97,7 +97,7 @@ export function WikiPage({ slug, edit }: { slug: string | null; edit: boolean })
           edit ? (
             <WikiEditor key={selected.id} doc={selected} docs={items ?? []} tags={tags} onSaved={upsert} />
           ) : (
-            <WikiView doc={selected} docs={items ?? []} onDeleted={() => (drop(selected.id), navigate({ page: "wiki", slug: null }))} />
+            <WikiView key={selected.id} doc={selected} docs={items ?? []} onDeleted={() => (drop(selected.id), navigate({ page: "wiki", slug: null }))} onRestored={(d) => (upsert(d), d.slug !== selected.slug && location.replace(href({ page: "wiki", slug: d.slug })))} />
           )
         ) : wanted ? (
           <Empty title={`"${wanted}" 문서가 아직 없습니다`} action={<button className="hk-btn hk-btn--primary hk-btn--sm" onClick={() => create(wanted)}>이 이름으로 만들기</button>} />
@@ -134,8 +134,9 @@ function NewDoc({ onCreate }: { onCreate: (title: string) => void }) {
   );
 }
 
-function WikiView({ doc, docs, onDeleted }: { doc: WikiDoc; docs: WikiDoc[]; onDeleted: () => void }) {
+function WikiView({ doc, docs, onDeleted, onRestored }: { doc: WikiDoc; docs: WikiDoc[]; onDeleted: () => void; onRestored: (d: WikiDoc) => void }) {
   const [confirm, setConfirm] = useState(false);
+  const [history, setHistory] = useState(false);
   const back = useMemo(() => backlinks(doc, docs), [doc, docs]);
   return (
     <div className="rec-editor">
@@ -146,6 +147,9 @@ function WikiView({ doc, docs, onDeleted }: { doc: WikiDoc; docs: WikiDoc[]; onD
         <h2 className="rec-doc-title">{doc.title}</h2>
         {doc.tag ? <span className="hk-badge">#{doc.tag}</span> : null}
         <span className="spacer" />
+        <button type="button" className="hk-btn hk-btn--ghost hk-btn--sm" aria-pressed={history} onClick={() => setHistory(!history)}>
+          이력
+        </button>
         <a className="hk-btn hk-btn--sm" href={href({ page: "wiki", slug: doc.slug, edit: true })}>
           편집
         </a>
@@ -164,7 +168,8 @@ function WikiView({ doc, docs, onDeleted }: { doc: WikiDoc; docs: WikiDoc[]; onD
           </button>
         )}
       </div>
-      <article className="rec-preview rec-article" onDoubleClick={() => navigate({ page: "wiki", slug: doc.slug, edit: true })}>
+      {history ? <WikiHistory doc={doc} docs={docs} onRestored={(d) => (setHistory(false), onRestored(d))} /> : null}
+      <article hidden={history} className="rec-preview rec-article" onDoubleClick={() => navigate({ page: "wiki", slug: doc.slug, edit: true })}>
         {doc.content.trim() ? <Markdown text={wikiLinks(doc.content, docs)} /> : <p className="muted">내용이 없습니다. 편집을 눌러 적어 보세요.</p>}
       </article>
       {back.length ? (
@@ -182,6 +187,53 @@ function WikiView({ doc, docs, onDeleted }: { doc: WikiDoc; docs: WikiDoc[]; onD
       <div className="rec-foot muted small">
         만든 때 {new Date(doc.createdAt).toLocaleString("ko-KR")} · 고친 때 {ago(doc.updatedAt)} · 주소 #/wiki/{doc.slug}
       </div>
+    </div>
+  );
+}
+
+/** Earlier versions of a document (one per editing session); pick one to read it and put it back. */
+function WikiHistory({ doc, docs, onRestored }: { doc: WikiDoc; docs: WikiDoc[]; onRestored: (d: WikiDoc) => void }) {
+  const [versions, setVersions] = useState<WikiVersion[] | null>(null);
+  const [pick, setPick] = useState<WikiVersion | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    recordsApi.wikiHistory(doc.id).then((r) => setVersions(r.versions), (e: Error) => setError(e.message));
+  }, [doc.id, doc.updatedAt]);
+  const restore = (v: WikiVersion) => void recordsApi.restoreWiki(doc.id, v.at).then(onRestored, (e: Error) => setError(e.message));
+  return (
+    <div className="rec-section rec-history">
+      {error ? <p className="error small">{error}</p> : null}
+      {!versions ? <p className="muted small">불러오는 중…</p> : null}
+      {versions && !versions.length ? <p className="muted small">아직 이전 버전이 없습니다. 10분 넘게 쉬었다가 고치면 고치기 전 내용이 여기에 남습니다.</p> : null}
+      {versions?.length ? (
+        <ul className="hk-list rec-rows">
+          {versions.map((v) => (
+            <li key={v.at}>
+              <button type="button" className="hk-list__item rec-row" aria-current={pick?.at === v.at ? "true" : undefined} onClick={() => setPick(pick?.at === v.at ? null : v)}>
+                <div className="hk-list__main">
+                  <span className="hk-list__title">{new Date(v.at).toLocaleString("ko-KR")}</span>
+                  <span className="hk-list__meta">
+                    {v.title !== doc.title ? `제목 "${v.title}" · ` : ""}
+                    {v.content.trim() ? excerpt(v.content, 60) : "(빈 문서)"}
+                  </span>
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {pick ? (
+        <div className="rec-history-pick">
+          <div className="rec-detail-head">
+            <strong className="small">{new Date(pick.at).toLocaleString("ko-KR")} 버전</strong>
+            <span className="spacer" />
+            <button type="button" className="hk-btn hk-btn--primary hk-btn--sm" onClick={() => restore(pick)}>
+              이 버전으로 되돌리기
+            </button>
+          </div>
+          <article className="rec-preview rec-article">{pick.content.trim() ? <Markdown text={wikiLinks(pick.content, docs)} /> : <p className="muted">(빈 문서)</p>}</article>
+        </div>
+      ) : null}
     </div>
   );
 }

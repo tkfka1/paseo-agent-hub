@@ -15,6 +15,7 @@ export interface Idea {
   updatedAt: string;
 }
 export interface WikiDoc { id: string; slug: string; title: string; tag: string; content: string; createdAt: string; updatedAt: string }
+export interface WikiVersion { at: string; title: string; tag: string; content: string }
 type Kinds = { notes: Note; ideas: Idea; wiki: WikiDoc };
 export type RecordKind = keyof Kinds;
 
@@ -36,6 +37,8 @@ export const recordsApi = {
   removeComment: (id: string, commentId: string) => request<Idea>("DELETE", `/api/records/ideas/${enc(id)}/comments/${enc(commentId)}`),
   addWiki: (body: Partial<Pick<WikiDoc, "title" | "tag" | "content">>) => request<WikiDoc>("POST", "/api/records/wiki", body),
   updateWiki: (id: string, body: Partial<Pick<WikiDoc, "title" | "tag" | "content">>) => request<WikiDoc>("PATCH", `/api/records/wiki/${enc(id)}`, body),
+  wikiHistory: (id: string) => request<{ versions: WikiVersion[] }>("GET", `/api/records/wiki/${enc(id)}/history`),
+  restoreWiki: (id: string, at: string) => request<WikiDoc>("POST", `/api/records/wiki/${enc(id)}/restore`, { at }),
   remove: (kind: RecordKind, id: string) => request<void>("DELETE", `/api/records/${kind}/${enc(id)}`),
   import: (data: { notes?: unknown[]; ideas?: unknown[]; wiki?: unknown[] }) => request<{ added: Record<RecordKind, number> }>("POST", "/api/records/import", data),
 };

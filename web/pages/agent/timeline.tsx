@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { api } from "../../api";
 import { CopyButton } from "../../components/Copy";
+import { SaveToRecord } from "../../components/SaveToRecord";
 import { Modal } from "../../components/Modal";
 import { type TimelineItem } from "../../types";
 import { Linkify, Markdown } from "../../components/Markdown";
@@ -153,6 +154,7 @@ export function TimelineRow({ item }: { item: TimelineItem }) {
         <div className="msg assistant">
           <Markdown text={item.text} />
           <CopyButton text={item.text} label="답변 복사" className="msg-copy" />
+          <SaveToRecord text={item.text} className="msg-copy" />
         </div>
       );
     case "reasoning":

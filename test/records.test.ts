@@ -59,3 +59,45 @@ test("import takes mynote shapes and skips what is already there", async () => {
   assert.equal(s.list("ideas")[0].status, "open");
   assert.equal(s.list("wiki")[0].slug, "intro");
 });
+
+test("wiki history: one version per editing session, restore keeps the replaced text, delete drops it", async (t) => {
+  const st = memory();
+  const s = new RecordStore(st as any);
+  await s.load();
+  const d = await s.addWiki({ title: "배포", content: "v1" });
+  // Saves within one session (autosave) keep no versions.
+  await s.updateWiki(d.id, { content: "v1 수정" });
+  assert.equal(s.wikiHistory(d.id).length, 0);
+  // After a pause, the next change keeps what was there before it.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 11 * 60_000 });
+  await s.updateWiki(d.id, { content: "v2" });
+  await s.updateWiki(d.id, { content: "v2 더" });
+  assert.deepEqual(s.wikiHistory(d.id).map((v) => v.content), ["v1 수정"]);
+  // An unchanged save is not a new session.
+  t.mock.timers.setTime(Date.now() + 11 * 60_000);
+  await s.updateWiki(d.id, { content: "v2 더" });
+  assert.equal(s.wikiHistory(d.id).length, 1);
+  // Restore brings the old text back and keeps the current one as a version; it survives a reload.
+  const back = await s.restoreWiki(d.id, s.wikiHistory(d.id)[0].at);
+  assert.equal(back.content, "v1 수정");
+  const again = new RecordStore(st as any);
+  await again.load();
+  assert.deepEqual(again.wikiHistory(d.id).map((v) => v.content), ["v2 더", "v1 수정"]);
+  await assert.rejects(async () => s.restoreWiki(d.id, "nope"), /찾을 수 없습니다/);
+  await s.remove("wiki", d.id);
+  assert.equal((st.m.get("records-wiki-history") as any)[d.id], undefined);
+});
+
+test("wiki links, backlinks and saved-reply titles", async () => {
+  const { wikiLinks, backlinks } = await import("../web/pages/records/Wiki.tsx");
+  const { recordTitle } = await import("../web/components/SaveToRecord.tsx");
+  const docs = [
+    { id: "1", slug: "쿠버네티스", title: "쿠버네티스", tag: "", content: "", createdAt: "", updatedAt: "" },
+    { id: "2", slug: "배포", title: "배포", tag: "", content: "[[쿠버네티스|k8s]] 참고, [[없는 문서]]", createdAt: "", updatedAt: "" },
+  ];
+  assert.equal(wikiLinks(docs[1].content, docs), "[k8s](#/wiki/%EC%BF%A0%EB%B2%84%EB%84%A4%ED%8B%B0%EC%8A%A4) 참고, [없는 문서](#/wiki/%EC%97%86%EB%8A%94-%EB%AC%B8%EC%84%9C?new=%EC%97%86%EB%8A%94%20%EB%AC%B8%EC%84%9C)");
+  assert.deepEqual(backlinks(docs[0], docs).map((d) => d.id), ["2"]);
+  assert.deepEqual(backlinks(docs[1], docs), []);
+  assert.equal(recordTitle("\n## **배포 순서**\n1. 빌드"), "배포 순서");
+  assert.equal(recordTitle("   "), "에이전트 답변");
+});

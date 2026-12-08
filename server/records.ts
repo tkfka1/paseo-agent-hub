@@ -38,12 +38,23 @@ export interface WikiDoc {
   createdAt: string;
   updatedAt: string;
 }
+/** A wiki document as it was before an editing session. */
+export interface WikiVersion {
+  at: string;
+  title: string;
+  tag: string;
+  content: string;
+}
 export type RecordKind = "notes" | "ideas" | "wiki";
 type Doc = { notes: Note[]; ideas: Idea[]; wiki: WikiDoc[] };
 
 const LIMIT = 2000;
 export const RECORD_KEYS: Record<RecordKind, string> = { notes: "records-notes", ideas: "records-ideas", wiki: "records-wiki" };
+export const WIKI_HISTORY_KEY = "records-wiki-history";
 const STATUSES: IdeaStatus[] = ["open", "active", "done", "archived"];
+/** Versions kept per document, and the pause after which the next save starts a new version. */
+const VERSIONS = 30;
+const SESSION_GAP_MS = 10 * 60_000;
 
 const now = () => new Date().toISOString();
 const id = () => randomUUID();
@@ -78,6 +89,7 @@ export function noteTitle(title: string, body: string): string {
 
 export class RecordStore {
   private doc: Doc = { notes: [], ideas: [], wiki: [] };
+  private history: Record<string, WikiVersion[]> = {};
   private chain: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly storage: Storage,
@@ -86,13 +98,16 @@ export class RecordStore {
 
   async load(): Promise<void> {
     for (const kind of Object.keys(RECORD_KEYS) as RecordKind[]) (this.doc as Any)[kind] = (await this.storage.get<unknown[]>(RECORD_KEYS[kind])) ?? [];
+    this.history = (await this.storage.get<Record<string, WikiVersion[]>>(WIKI_HISTORY_KEY)) ?? {};
   }
 
   /** Writes run one at a time, in order. */
   private write<T>(kind: RecordKind, fn: () => T): Promise<T> {
     const run = this.chain.then(async () => {
+      const before = kind === "wiki" ? JSON.stringify(this.history) : "";
       const out = fn();
       await this.storage.set(RECORD_KEYS[kind], this.doc[kind]);
+      if (kind === "wiki" && JSON.stringify(this.history) !== before) await this.storage.set(WIKI_HISTORY_KEY, this.history);
       this.changed(kind);
       return out;
     });
@@ -193,9 +208,39 @@ export class RecordStore {
     const doc: WikiDoc = { id: id(), slug: this.uniqueSlug(title), title, tag: str(input.tag, 40).trim(), content: str(input.content, 500_000), createdAt: t, updatedAt: t };
     return this.write("wiki", () => (this.doc.wiki.unshift(doc), doc));
   }
+  /** Saved versions of a document, newest first. */
+  wikiHistory(itemId: string): WikiVersion[] {
+    this.find("wiki", itemId);
+    return this.history[itemId] ?? [];
+  }
+  /** Keeps the document's current text as a version (unless it is the newest one already). */
+  private snapshot(doc: WikiDoc): void {
+    const list = this.history[doc.id] ?? [];
+    const top = list[0];
+    if (top && top.title === doc.title && top.tag === doc.tag && top.content === doc.content) return;
+    this.history[doc.id] = [{ at: doc.updatedAt, title: doc.title, tag: doc.tag, content: doc.content }, ...list].slice(0, VERSIONS);
+  }
+  /** Puts an earlier version back; the text it replaces is kept as a version too. */
+  restoreWiki(itemId: string, at: string): Promise<WikiDoc> {
+    const doc = this.find("wiki", itemId);
+    const version = (this.history[itemId] ?? []).find((v) => v.at === at);
+    if (!version) throw Object.assign(new Error("그 버전을 찾을 수 없습니다."), { statusCode: 404 });
+    return this.write("wiki", () => {
+      this.snapshot(doc);
+      if (version.title !== doc.title) doc.slug = this.uniqueSlug(version.title, doc.id);
+      Object.assign(doc, { title: version.title, tag: version.tag, content: version.content, updatedAt: now() });
+      return doc;
+    });
+  }
   updateWiki(itemId: string, patch: { title?: string; tag?: string; content?: string }): Promise<WikiDoc> {
     const doc = this.find("wiki", itemId);
     return this.write("wiki", () => {
+      const changes =
+        (patch.title !== undefined && str(patch.title, 200).trim() !== doc.title) ||
+        (patch.tag !== undefined && str(patch.tag, 40).trim() !== doc.tag) ||
+        (patch.content !== undefined && str(patch.content, 500_000) !== doc.content);
+      // Autosave sends many small saves; keep one version per editing session.
+      if (changes && Date.now() - Date.parse(doc.updatedAt) > SESSION_GAP_MS) this.snapshot(doc);
       const title = patch.title !== undefined ? str(patch.title, 200).trim() : doc.title;
       if (title && title !== doc.title) {
         doc.title = title;
@@ -212,6 +257,7 @@ export class RecordStore {
     this.find(kind, itemId);
     return this.write(kind, () => {
       (this.doc as Any)[kind] = (this.doc[kind] as Array<{ id: string }>).filter((x) => x.id !== itemId);
+      if (kind === "wiki") delete this.history[itemId];
     });
   }
 
