@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, type AutoLogEntry, type AutoRule, type DirectConnection, type HostInfo } from "../api";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useLive } from "../live";
-import type { Host } from "../types";
+import { formatAgo, type Host } from "../types";
+import { useNow } from "../hooks";
 
 const STATUS_LABEL: Record<string, string> = {
   online: "온라인",
@@ -514,6 +515,7 @@ function HostCard({ host }: { host: Host }) {
         {host.hostname && host.hostname !== host.label ? ` · ${host.hostname}` : ""}
         {host.version ? ` · v${host.version}` : ""}
       </div>
+      <HostHealthLine host={host} />
       {host.error && !needsPassword ? <div className="error small">{host.error}</div> : null}
       {admin && host.status === "online" ? <HostAdmin host={host} /> : null}
 
@@ -791,6 +793,45 @@ function HostAdmin({ host }: { host: Host }) {
         ))}
       </div>
       {error ? <div className="error small">{error}</div> : null}
+    </div>
+  );
+}
+
+/** 응답 시간, 연결된 지, 끊긴 기록: how the hub's link to this host has been since the hub started. */
+function HostHealthLine({ host }: { host: Host }) {
+  const h = host.health;
+  const now = useNow(30_000);
+  if (!h) return null;
+  const since = (iso: string | null) => (iso ? formatAgo(iso, now).replace(/ 전$/, "") : "");
+  const tone = h.latencyMedianMs == null ? "" : h.latencyMedianMs >= 800 ? "bad" : h.latencyMedianMs >= 300 ? "warn" : "ok";
+  const parts: React.ReactNode[] = [];
+  if (host.status === "online" && h.latencyMs != null)
+    parts.push(
+      <span key="ms" className={`host-latency ${tone}`} title={`마지막 ${h.latencyMs}ms · 최근 10번 중앙값 ${h.latencyMedianMs}ms (1분마다 잼)`}>
+        응답 {h.latencyMedianMs}ms
+      </span>,
+    );
+  if (host.status === "online" && h.onlineSince) {
+    const up = since(h.onlineSince);
+    parts.push(<span key="up">{up === "방금" || !up ? "방금 연결됨" : `${up}째 연결`}</span>);
+  }
+  if (h.drops)
+    parts.push(
+      <span key="drops" title={h.lastDropReason ?? undefined}>
+        끊김 {h.drops}번{h.lastDropAt ? ` · 마지막 ${formatAgo(h.lastDropAt, now)}` : ""}
+        {h.lastDropReason ? ` (${h.lastDropReason.length > 40 ? `${h.lastDropReason.slice(0, 40)}…` : h.lastDropReason})` : ""}
+      </span>,
+    );
+  else if (host.status === "online") parts.push(<span key="nodrop">허브 시작 뒤 끊긴 적 없음</span>);
+  if (!parts.length) return null;
+  return (
+    <div className="muted small host-health">
+      {parts.map((p, i) => (
+        <span key={i}>
+          {i ? " · " : ""}
+          {p}
+        </span>
+      ))}
     </div>
   );
 }

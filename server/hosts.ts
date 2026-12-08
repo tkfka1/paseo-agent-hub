@@ -3,7 +3,7 @@ import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { authFailureOf, connectionFailureMessage, probeConnection, withPassword, type AuthFailure } from "./probe.js";
 import { describeConnection, type HostStore, type SavedHost } from "./store.js";
-import { plain, toAgentView, toWorkspaceView, type AgentView, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
+import { plain, toAgentView, toWorkspaceView, type AgentView, type HostHealth, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
 import { HeldStore, TurnStore, type HeldImages } from "./stores.js";
 
 type Any = Record<string, any>;
@@ -25,6 +25,9 @@ export class HostConnection {
   private stopped = false;
   private retryTimer: NodeJS.Timeout | null = null;
   private attempt = 0;
+  private pingTimer: NodeJS.Timeout | null = null;
+  private pings: number[] = [];
+  readonly health: HostHealth = { latencyMs: null, latencyMedianMs: null, latencyAt: null, onlineSince: null, lastDropAt: null, lastDropReason: null, drops: 0 };
 
   constructor(
     public saved: SavedHost,
@@ -46,13 +49,54 @@ export class HostConnection {
       hostname: this.hostname,
       version: this.version,
       agentCount: this.agents.size,
+      health: { ...this.health },
     };
   }
 
   private setStatus(status: HostStatus, error: string | null = null): void {
+    const was = this.status;
     this.status = status;
     this.error = error;
+    if (status === "online" && was !== "online") {
+      this.health.onlineSince = new Date().toISOString();
+      this.startPings();
+    } else if (was === "online" && status !== "online") {
+      this.health.onlineSince = null;
+      this.stopPings();
+      if (status !== "disabled") {
+        this.health.lastDropAt = new Date().toISOString();
+        this.health.lastDropReason = error;
+        this.health.drops += 1;
+      }
+    }
     this.emit("host", this.view());
+  }
+
+  /** Measures the round trip every minute while online. */
+  private startPings(): void {
+    this.stopPings();
+    const beat = async () => {
+      const c = this.client as Any;
+      if (!c?.ping || this.status !== "online") return;
+      try {
+        const r = await c.ping({ timeoutMs: 10_000 });
+        this.pings = [...this.pings, Math.round(r.rttMs)].slice(-10);
+        const sorted = [...this.pings].sort((a, b) => a - b);
+        this.health.latencyMs = Math.round(r.rttMs);
+        this.health.latencyMedianMs = sorted[Math.floor(sorted.length / 2)];
+        this.health.latencyAt = new Date().toISOString();
+        this.emit("host", this.view());
+      } catch {
+        /* a lost link shows up as a status change */
+      }
+    };
+    void beat();
+    this.pingTimer = setInterval(() => void beat(), 60_000);
+    this.pingTimer.unref();
+  }
+  private stopPings(): void {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.pingTimer = null;
   }
 
   start(): void {
@@ -751,6 +795,7 @@ export class HostConnection {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.stopPings();
     if (this.retryTimer) clearTimeout(this.retryTimer);
     await this.teardown();
     const hadAgents = this.agents.size > 0;

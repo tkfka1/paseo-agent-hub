@@ -126,6 +126,10 @@ HUB_ENCRYPTION_KEY=… node dist-server/server/copy-storage.js --from ./data --t
 `--from` and `--to` take a URL from the table above or a data directory. The copy reads everything before writing and refuses a target that already has saved hosts unless you pass `--force`.
 
 Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`.
+### Hosts
+
+Each host card shows the link's response time (median of the last ten pings, one a minute), how long it has been connected, and how often it dropped since the hub started, with the last reason.
+
 ### Automation (Settings → 자동화)
 
 - **사용량 경고**: when an account passes a threshold (90% by default), a push notification to every subscribed device and, optionally, a note to the favorites' controllers. Checked every 5 minutes; each limit warns once until it resets; the same account on several hosts counts once.
@@ -188,7 +192,7 @@ Layout:
 - `web/a11y.ts` has the menu and focus-trap hooks; `web/components/` the shared pieces.
 
 
-Screen tests: `npm run build && npm run test:e2e`. They start a throwaway Paseo daemon and hub on free ports, add two quick Kiro agents when Kiro is installed, and check every page plus the widgets, chats, favorites and 자동화 at desktop, dark and phone sizes in headless Chromium (`npx playwright-core install chromium-headless-shell` once). Everything they create is removed afterwards.
+Screen tests: `npm run build && npm run test:e2e`; `scripts/build-image.sh` runs them (and the unit tests) before it builds, and stops on a failure (`SKIP_E2E=1` skips them). They start a throwaway Paseo daemon and hub on free ports, add two quick Kiro agents when Kiro is installed, and check every page plus the widgets, chats, favorites and 자동화 at desktop, dark and phone sizes in headless Chromium (`npx playwright-core install chromium-headless-shell` once). Everything they create is removed afterwards.
 ## License
 
 MIT

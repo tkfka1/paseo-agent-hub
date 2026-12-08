@@ -19,6 +19,22 @@ export interface HostView {
   hostname: string | null;
   version: string | null;
   agentCount: number;
+  health: HostHealth;
+}
+
+/** How the hub's link to a host has been (since the hub started). */
+export interface HostHealth {
+  /** Round trip of the last ping, and the median of the last few, in ms. */
+  latencyMs: number | null;
+  latencyMedianMs: number | null;
+  latencyAt: string | null;
+  /** When it came online this time. */
+  onlineSince: string | null;
+  /** The last time an online host dropped, and why. */
+  lastDropAt: string | null;
+  lastDropReason: string | null;
+  /** How many times it dropped and came back. */
+  drops: number;
 }
 
 /** The parts of a Paseo agent snapshot the browser needs. */

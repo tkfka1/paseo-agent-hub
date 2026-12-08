@@ -12,6 +12,15 @@ export interface Host {
   hostname: string | null;
   version: string | null;
   agentCount: number;
+  health?: {
+    latencyMs: number | null;
+    latencyMedianMs: number | null;
+    latencyAt: string | null;
+    onlineSince: string | null;
+    lastDropAt: string | null;
+    lastDropReason: string | null;
+    drops: number;
+  };
 }
 
 interface PermissionAction {

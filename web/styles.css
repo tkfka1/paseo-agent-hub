@@ -1061,3 +1061,8 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 @media (max-width: 640px) {
   .picker-menu.floating { top: auto !important; left: 8px !important; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); max-height: 60dvh !important; }
 }
+
+.host-health { margin-top: 2px; }
+.host-latency.ok { color: var(--hk-color-success-text, #16a34a); }
+.host-latency.warn { color: color-mix(in srgb, var(--warn) 85%, var(--text)); }
+.host-latency.bad { color: var(--danger); }

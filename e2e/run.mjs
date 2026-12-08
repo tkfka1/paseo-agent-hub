@@ -158,6 +158,14 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
     assert(cfg.snippets.some((x) => x.title === `테스트 ${label}`), "saved prompt not stored");
   });
   if (agents.length) {
+    await check(`${label}: hosts page shows the link's response time`, async () => {
+      for (let i = 0; i < 20 && !(await api("GET", "/api/state")).hosts[0]?.health?.latencyMs; i++) await sleep(500);
+      await p.goto(B + "/#/hosts");
+      await p.waitForSelector(".host-health");
+      const t = await p.locator(".host-health").first().innerText();
+      assert(/응답 \d+ms/.test(t) && /연결/.test(t), `health line: ${t}`);
+      if (process.env.E2E_SHOTS) await p.locator(".host-card").first().screenshot({ path: `${process.env.E2E_SHOTS}/host-${label.replace(/\s/g, "-")}.png` });
+    });
     await check(`${label}: 지시 모음 puts a saved prompt into the message box`, async () => {
       await p.goto(B + "/#/");
       await p.waitForSelector(".agent-card");
