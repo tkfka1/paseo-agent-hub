@@ -1330,10 +1330,11 @@ body[data-widget-drag] .dock { transition: none; }
 .dock-area > .dock.collapsed, .dock-area > .scratch-chip { flex: none; }
 
 /* 세로로 쌓기: one column at the bottom-right, every widget the same width; 확인 nearest the corner. */
-.hk-main > .dock-area.dock-area--column { left: auto; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-end; width: 270px; max-width: calc(100% - 24px); gap: 6px; }
-.dock-area--column > .dock:not(.floating) { flex: 0 1 auto; min-height: 0; min-width: 0; width: auto; max-height: none; }
+.hk-main > .dock-area.dock-area--column { left: auto; flex-direction: column; flex-wrap: nowrap; align-items: flex-end; justify-content: flex-end; width: auto; max-width: calc(100% - 24px); gap: 6px; }
+/* Same width for all; a resized one grows to the left, staying on the right edge. */
+.dock-area--column > .dock:not(.floating) { flex: 0 0 auto; min-height: 0; min-width: 0; width: 270px; max-width: 100%; max-height: none; }
 .dock-area--column > .dock:not(.floating):not(.collapsed) > .dock-list { max-height: 30vh; }
-.dock-area--column > .dock.scratch:not(.floating) { height: 200px; flex-shrink: 1; min-height: 110px; }
+.dock-area--column > .dock.scratch:not(.floating) { height: 200px; }
 .dock-area--column > .scratch-chip:not(.floating) { justify-content: flex-start; }
 .dock-area--column > .arrange-chip { align-self: flex-end; }
 .dock-area--column > .usage-widget { order: 1; }
@@ -1341,4 +1342,10 @@ body[data-widget-drag] .dock { transition: none; }
 .dock-area--column > .scratch, .dock-area--column > .scratch-chip:not(.arrange-chip) { order: 3; }
 .dock-area--column > .dock:not(.usage-widget):not(.favorites):not(.scratch):not(.scratch-chip) { order: 4; }
 .dock-area--column > .arrange-chip { order: 0; }
-@media (max-width: 899.98px) { .hk-main > .dock-area.dock-area--column { left: auto; right: 10px; width: min(270px, calc(100% - 20px)); } }
+@media (max-width: 899.98px) { .hk-main > .dock-area.dock-area--column { left: 10px; right: 10px; } }
+
+/* The memo's resize corner is always shown (the main thing people resize), a little larger. */
+.dock.scratch > .widget-grip { opacity: .55; width: 18px; height: 18px; }
+.dock.scratch:hover > .widget-grip, .dock.scratch > .widget-grip:active { opacity: 1; }
+.dock-area--column > .dock:not(.floating) { flex-basis: auto !important; }
+.dock-area--column > .arrange-chip:not(.floating) { width: auto; }
