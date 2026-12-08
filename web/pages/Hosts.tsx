@@ -482,6 +482,14 @@ function HostCard({ host }: { host: Host }) {
   const [error, setError] = useState<string | null>(null);
   const [incorrect, setIncorrect] = useState(false);
   const [admin, setAdmin] = useState(false);
+  const [provState, setProvState] = useState<{ busy: boolean; text: string | null; others: Array<{ label: string; status: string; error: string | null }> }>({ busy: false, text: null, others: [] });
+  const refreshProviders = () => {
+    setProvState({ busy: true, text: null, others: [] });
+    api
+      .refreshProviders(host.id)
+      .then((r) => setProvState({ busy: false, text: r.providers.map((p) => `${p.label} ${p.models.length}`).join(" · ") || "준비된 프로바이더가 없습니다", others: r.others }))
+      .catch((e) => setProvState({ busy: false, text: `새로고침하지 못했습니다: ${(e as Error).message}`, others: [] }));
+  };
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -516,6 +524,18 @@ function HostCard({ host }: { host: Host }) {
         {host.version ? ` · v${host.version}` : ""}
       </div>
       <HostHealthLine host={host} />
+      {provState.text ? (
+        <div className="small host-providers">
+          <span className="muted">모델 수: {provState.text}</span>
+          {provState.others.map((o) => (
+            <span key={o.label} className={o.status === "error" ? "error" : "muted"}>
+              {" · "}
+              {o.label} {o.status === "loading" ? "불러오는 중" : o.status === "error" ? "오류" : "쓸 수 없음"}
+              {o.error ? ` (${o.error.length > 80 ? `${o.error.slice(0, 80)}…` : o.error})` : ""}
+            </span>
+          ))}
+        </div>
+      ) : null}
       {host.error && !needsPassword ? <div className="error small">{host.error}</div> : null}
       {admin && host.status === "online" ? <HostAdmin host={host} /> : null}
 
@@ -590,6 +610,11 @@ function HostCard({ host }: { host: Host }) {
           {host.status === "online" ? (
             <button className={`button ${admin ? "primary" : ""}`} onClick={() => setAdmin(!admin)} aria-expanded={admin}>
               관리
+            </button>
+          ) : null}
+          {host.status === "online" ? (
+            <button className="button" disabled={provState.busy} title="이 호스트의 프로바이더를 다시 찾고 모델 목록을 새로 받습니다" onClick={refreshProviders}>
+              {provState.busy ? "새로고침 중…" : "프로바이더 새로고침"}
             </button>
           ) : null}
           <button className="button" disabled={busy} onClick={() => void run(() => api.updateHost(host.id, { enabled: !host.enabled }))}>

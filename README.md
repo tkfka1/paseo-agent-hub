@@ -133,7 +133,7 @@ Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://
 
 ### Hosts
 
-Each host card shows the link's response time (median of the last ten pings, one a minute), how long it has been connected, and how often it dropped since the hub started, with the last reason.
+**프로바이더 새로고침** on a host card (and 새로고침 next to 프로바이더 when starting an agent) makes the daemon look for its providers again and reload their models; providers that are still not ready are listed with their state and error. Each host card shows the link's response time (median of the last ten pings, one a minute), how long it has been connected, and how often it dropped since the hub started, with the last reason.
 
 ### Automation (Settings → 자동화)
 

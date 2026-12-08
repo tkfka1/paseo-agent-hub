@@ -65,6 +65,9 @@ export async function request<T>(method: string, url: string, body?: unknown): P
 const agentPath = (hostId: string, agentId: string) =>
   `/api/hosts/${encodeURIComponent(hostId)}/agents/${encodeURIComponent(agentId)}`;
 
+/** Told when a host's providers were refreshed (the model pickers' cache follows). */
+export const providersRefreshed = new Set<(hostId: string, providers: ProviderInfo[]) => void>();
+
 export const api = {
   session: () => request<{ authenticated: boolean }>("GET", "/api/session"),
   login: (token: string) => request<{ authenticated: boolean }>("POST", "/api/login", { token }),
@@ -123,6 +126,12 @@ export const api = {
   orderGroups: (ids: string[]) => request<Boards>("POST", "/api/boards/order", { ids }),
   assign: (target: { kind: "agent" | "workspace"; hostId: string; id: string }, groupId: string | null) =>
     request<Boards>("POST", "/api/boards/assign", { ...target, groupId }),
+  refreshProviders: (hostId: string) =>
+    request<{ providers: ProviderInfo[]; others: Array<{ provider: string; label: string; status: string; error: string | null }>; at: string }>(
+      "POST",
+      `/api/hosts/${encodeURIComponent(hostId)}/providers/refresh`,
+      {},
+    ).then((r) => (providersRefreshed.forEach((fn) => fn(hostId, r.providers)), r)),
   removeHost: (id: string) => request<void>("DELETE", `/api/hosts/${encodeURIComponent(id)}`),
   archived: (hostId: string) => request<Agent[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/archived`),
   timeline: (hostId: string, agentId: string, cursor?: unknown, fresh = false) =>

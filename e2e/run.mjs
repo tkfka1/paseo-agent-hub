@@ -170,6 +170,13 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(/응답 \d+ms/.test(t) && /연결/.test(t), `health line: ${t}`);
       if (process.env.E2E_SHOTS) await p.locator(".host-card").first().screenshot({ path: `${process.env.E2E_SHOTS}/host-${label.replace(/\s/g, "-")}.png` });
     });
+    await check(`${label}: 프로바이더 새로고침 lists the models again`, async () => {
+      await p.goto(B + "/#/hosts");
+      await p.locator(".host-card button:text-is('프로바이더 새로고침')").first().click();
+      await p.waitForSelector(".host-providers", { timeout: 60_000 });
+      const t = await p.locator(".host-providers").first().innerText();
+      assert(/Kiro[^·]* \d+/.test(t), `after refresh: ${t}`);
+    });
     await check(`${label}: 지시 모음 puts a saved prompt into the message box`, async () => {
       await p.goto(B + "/#/");
       await p.waitForSelector(".agent-card");

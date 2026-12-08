@@ -94,7 +94,29 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
   app.get("/api/hosts/:hostId/providers", async (request) => {
     const { hostId } = request.params as Any;
     const snapshot: Any = await manager.api(hostId).providers.snapshot();
-    return snapshot.entries
+    return readyProviders(snapshot.entries);
+  });
+
+  /**
+   * 프로바이더 새로고침: the daemon looks for its providers again and reloads their model lists.
+   * Returns the ready ones (as GET) and the others with their state, so the page can say why one is missing.
+   */
+  app.post("/api/hosts/:hostId/providers/refresh", async (request) => {
+    const { hostId } = request.params as Any;
+    const providers = manager.api(hostId).providers;
+    await providers.refresh();
+    const snapshot: Any = await providers.waitForReady({ timeoutMs: 45_000 } as any).catch(() => providers.snapshot());
+    return {
+      providers: readyProviders(snapshot.entries),
+      others: (snapshot.entries as Any[])
+        .filter((e) => e.enabled !== false && e.status !== "ready")
+        .map((e) => ({ provider: e.provider, label: e.label ?? e.provider, status: e.status, error: e.error ?? null })),
+      at: new Date().toISOString(),
+    };
+  });
+
+  function readyProviders(entries: Any[]) {
+    return entries
       .filter((entry: Any) => entry.enabled !== false && entry.status === "ready")
       .map((entry: Any) => ({
         provider: entry.provider,
@@ -108,7 +130,7 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
           thinkingOptions: (model.thinkingOptions ?? []).map((option: Any) => ({ id: option.id, label: option.label ?? option.id })),
         })),
       }));
-  });
+  }
 
   app.post("/api/hosts/:hostId/agents", async (request) => {
     const { hostId } = request.params as Any;

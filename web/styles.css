@@ -1070,3 +1070,6 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .composer-mic.on { color: #fff; background: var(--danger); animation: mic-pulse 1.2s ease-in-out infinite; }
 @keyframes mic-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--danger) 25%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .composer-mic.on { animation: none; } }
+
+.host-providers { margin-top: 2px; }
+.label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

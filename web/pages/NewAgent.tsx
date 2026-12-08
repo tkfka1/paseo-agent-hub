@@ -31,19 +31,21 @@ export function NewAgent() {
     setHostId(online.find((h) => h.id === defaults.hostId)?.id ?? online[0].id);
   }, [hostId, online, defaults.hostId]);
 
+  const [refreshing, setRefreshing] = useState(false);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     if (!hostId) return;
     setProviders(null);
     setError(null);
-    api
-      .providers(hostId)
+    (reload ? api.refreshProviders(hostId).then((r) => r.providers) : api.providers(hostId))
       .then((list) => {
         setProviders(list);
         const first = list.find((p) => p.provider === defaults.provider) ?? list[0];
         setProvider(first?.provider ?? "");
       })
-      .catch((e) => setError((e as Error).message));
-  }, [hostId]);
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setRefreshing(false));
+  }, [hostId, reload]);
 
   const current = providers?.find((p) => p.provider === provider);
   useEffect(() => {
@@ -146,7 +148,22 @@ export function NewAgent() {
         ) : null}
         <div className="grid2">
           <label>
-            프로바이더
+            <span className="label-row">
+              프로바이더
+              <button
+                type="button"
+                className="link-btn small"
+                disabled={refreshing || !hostId}
+                title="이 호스트의 프로바이더를 다시 찾고 모델 목록을 새로 받습니다"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setRefreshing(true);
+                  setReload((n) => n + 1);
+                }}
+              >
+                {refreshing ? "새로고침 중…" : "새로고침"}
+              </button>
+            </span>
             <select value={provider} onChange={(e) => setProvider(e.target.value)} disabled={!providers}>
               {(providers ?? []).map((p) => (
                 <option key={p.provider} value={p.provider}>

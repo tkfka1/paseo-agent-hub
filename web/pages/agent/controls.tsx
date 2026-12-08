@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api";
+import { api, providersRefreshed } from "../../api";
 import { InlineCode } from "../../components/Copy";
 import { useDismiss, useMenu, useMenuKeys } from "../../a11y";
 import { type Agent, type ProviderInfo } from "../../types";
@@ -251,6 +251,7 @@ export function AutoAcceptChip({ agent }: { agent: Agent }) {
 
 /** Provider catalogs per host, fetched once per page load. */
 export const catalogs = new Map<string, Promise<ProviderInfo[]>>();
+providersRefreshed.add((hostId, list) => catalogs.set(hostId, Promise.resolve(list)));
 
 export const catalogOf = (hostId: string) => {
   let hit = catalogs.get(hostId);
