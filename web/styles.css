@@ -1086,3 +1086,15 @@ html[data-keyboard] .app-shell[data-route="agent"] .agent-page .composer { paddi
   html { touch-action: manipulation; }
   input, select, textarea { font-size: max(16px, calc(16px / var(--ui-scale, 1))) !important; }
 }
+
+/* Agent header in narrow places (phone, narrow pane): the title gets the first row, the buttons
+   move to a second row instead of squeezing the title into "도…". */
+@container agent-head (max-width: 560px) {
+  .agent-head { flex-wrap: wrap !important; row-gap: 4px; }
+  .agent-head-main { flex: 1 1 calc(100% - 80px) !important; }
+  .agent-head > .pane-actions { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+}
+.agent-page { container: agent-head / inline-size; }
+/* Workspace columns: one-line titles, so every column's cards start at the same height. */
+.ws-card .ws-card-title strong, .ws-card .ws-card-title .ws-title { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-card .ws-card-title { flex-wrap: nowrap; }

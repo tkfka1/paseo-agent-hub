@@ -11,7 +11,7 @@ import { useFloating } from "../floating";
 /** Bottom-right: agents that need attention, then the ones running. Click to open. */
 export function Dock() {
   const { agents, hosts } = useLive();
-  const [state, setState] = useStored("dock", { collapsed: false });
+  const [state, setState] = useStored("dock", { collapsed: matchMedia("(max-width: 899.98px)").matches });
   const route = useRoute();
   const now = useNow(30_000);
   const float = useFloating("dock");

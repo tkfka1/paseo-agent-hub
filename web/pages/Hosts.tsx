@@ -838,7 +838,7 @@ function HostHealthLine({ host }: { host: Host }) {
     );
   if (host.status === "online" && h.onlineSince) {
     const up = since(h.onlineSince);
-    parts.push(<span key="up">{up === "방금" || !up ? "방금 연결됨" : `${up}째 연결`}</span>);
+    parts.push(<span key="up">{up === "방금" || !up ? "방금 연결됨" : `${up} 동안 연결`}</span>);
   }
   if (h.drops)
     parts.push(

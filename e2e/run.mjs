@@ -339,12 +339,12 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(spoken.length > 0, "nothing was read");
       await v.close();
     });
-    if (w > 900) await check(`${label}: widgets turn off, and sit on the chat side above the message box`, async () => {
+    if (w > 900) await check(`${label}: widgets turn off, and move to the chat side above the message box when a pane opens`, async () => {
       const setW = (v) => p.evaluate((v) => { const pr = JSON.parse(localStorage.getItem("agent-hub:prefs") || "{}"); pr.widgets = v; localStorage.setItem("agent-hub:prefs", JSON.stringify(pr)); }, v);
-      await setW({ show: false, side: "list" });
+      await setW({ show: false });
       await p.goto(B + "/#/"); await p.reload(); await p.waitForSelector(".agent-card"); await p.waitForTimeout(600);
       assert(!(await p.locator(".dock-area").count()), "widgets still shown when off");
-      await setW({ show: true, side: "chat" });
+      await setW({ show: true });
       await p.reload(); await p.waitForSelector(".agent-card");
       await p.locator(".agent-card").first().click();
       await p.waitForSelector(".pane .composer");
@@ -356,7 +356,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(area.y + area.height <= composer.y + 2, `widgets cover the message box (${area.y + area.height} > ${composer.y})`);
       assert(area.x >= pane.x - 2, "widgets are not on the chat side");
       if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/widgets-chat-${label.replace(/\s/g, "-")}.png` });
-      await setW({ show: true, side: "list" });
+      await setW({ show: true });
     });
     if (w <= 900) await check(`${label}: no input is under 16px on screen, even with small text (iOS would zoom in)`, async () => {
       const z = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });

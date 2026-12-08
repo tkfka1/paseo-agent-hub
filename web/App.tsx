@@ -174,7 +174,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const paneOpen = open.length > 0 && !compact;
   // Widgets: off, in the list's corner, or on the chat side when a chat pane is open (never on phones).
   const widgetsOn = prefs.widgets?.show ?? true;
-  const widgetsOnChat = (prefs.widgets?.side ?? "list") === "chat" && paneOpen;
+  // With a chat pane open the list is narrow; widgets there would cover its cards, so they go
+  // to the chat side (above the message box) whatever was chosen.
+  const widgetsOnChat = paneOpen;
   const widgetArea = (extra: string) => (
     <div className={`dock-area ${prefs.widgetLayout === "column" ? "dock-area--column" : ""} ${extra}`}>
       <ArrangeButton />

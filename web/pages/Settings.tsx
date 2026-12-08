@@ -100,20 +100,10 @@ export function Settings() {
               ["on", "켜기"],
               ["off", "끄기"],
             ]}
-            onChange={(v) => setPrefs({ ...prefs, widgets: { side: prefs.widgets?.side ?? "list", show: v === "on" } })}
+            onChange={(v) => setPrefs({ ...prefs, widgets: { show: v === "on" } })}
           />
         </Row>
-        <Row label="위젯 위치" hint="채팅 쪽: 채팅 창을 열었을 때 그 오른쪽 아래, 입력창 위 (폰은 늘 목록 쪽)">
-          <Segmented
-            value={prefs.widgets?.side ?? "list"}
-            options={[
-              ["list", "에이전트 목록 쪽"],
-              ["chat", "채팅 쪽"],
-            ]}
-            onChange={(v) => setPrefs({ ...prefs, widgets: { show: prefs.widgets?.show ?? true, side: v as "list" | "chat" } })}
-          />
-        </Row>
-        <Row label="오른쪽 아래 위젯 배치" hint="메모, 즐겨찾기, 확인, 사용량">
+        <Row label="위젯 배치" hint="채팅 창을 열면 위젯은 채팅 쪽(입력창 위)으로 옮겨 갑니다">
           <Segmented
             value={prefs.widgetLayout}
             options={[

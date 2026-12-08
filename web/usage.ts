@@ -5,6 +5,8 @@ export const usedOf = (w: UsageWindow): number | null => w.usedPct ?? (w.remaini
 
 /** A card that says nothing useful: no limits at all (e.g. a plan with 0 premium requests). */
 export function isEmptyPlan(p: UsageProvider): boolean {
+  // "Not fetched yet" with nothing to show is hidden with the empty ones.
+  if (p.error === "아직 조회 안 됨" && !p.windows.length && !p.balances.length) return true;
   if (p.error) return false;
   const zeroBalance = p.balances.length > 0 && p.balances.every((b) => (b.limit ?? 0) === 0 && (b.remaining ?? 0) === 0);
   const zeroDetail = p.details.some((d) => /^0\s*\/\s*0$/.test(d.value.trim()));

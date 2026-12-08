@@ -12,7 +12,7 @@ import { useFloating } from "../floating";
 /** Starred agents, between the memo and the dock. Shown once something is starred. Click to open. */
 export function Favorites() {
   const { agents, boards } = useLive();
-  const [state, setState] = useStored("favorites", { collapsed: false });
+  const [state, setState] = useStored("favorites", { collapsed: matchMedia("(max-width: 899.98px)").matches });
   const now = useNow(30_000);
   const float = useFloating("favorites");
   const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);

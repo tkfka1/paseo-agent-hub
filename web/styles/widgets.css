@@ -101,7 +101,7 @@ body[data-widget-drag] .dock { transition: none; }
 .dock.scratch:hover > .widget-grip, .dock.scratch > .widget-grip:active { opacity: 1; }
 
 /* ---- 사용량 widget ---- */
-.uwd-top { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.uwd-top { margin-left: 6px; word-spacing: 2px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .uwd-top.ok { color: var(--hk-color-success-text, #16a34a); }
 .uwd-top.warn, .uwd-cell.warn b { color: color-mix(in srgb, var(--warn) 85%, var(--text)); }
 .uwd-top.bad, .uwd-cell.bad b { color: var(--danger); }

@@ -67,7 +67,7 @@ export function UsageWidget() {
       <button type="button" className="dock-head" {...float.headProps} onClick={() => setState({ collapsed: !state.collapsed })} aria-expanded={!state.collapsed}>
         <span className="dock-count">사용량</span>
         <b className={`uwd-top ${toneOf(top)}`} title="가장 많이 쓴 한도">
-          최대 {Math.round(top)}%
+          최대&nbsp;{Math.round(top)}%
         </b>
         <span className="dock-caret">{state.collapsed ? "▴" : "▾"}</span>
       </button>

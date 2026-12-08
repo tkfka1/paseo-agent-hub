@@ -33,9 +33,13 @@ test("usage warnings: over the threshold, the same account once, again only afte
   await a.load();
   assert.equal((await a.checkUsage()).length, 1);
   assert.equal((await a.checkUsage()).length, 0, "not again for the same window");
+  data = hosts(96, "2026-12-08T11:50:00.4Z");
+  await a.checkUsage();
+  data = hosts(96, "2026-12-08T11:50:01.9Z");
+  assert.equal((await a.checkUsage()).length, 0, "a reset time that moved by a second is the same window");
   data = hosts(97, "r2");
   assert.equal((await a.checkUsage()).length, 1, "again after the limit reset");
-  assert.equal(pushes.length, 2);
+  assert.equal(pushes.length, 3, "r1, the 11:50 window once, r2");
   assert.match(told[0], /Claude \(me@x\.com\) · Session 95%/);
   await a.set({ usageAlert: { enabled: false, threshold: 90, toController: true } });
   data = hosts(99, "r3");
