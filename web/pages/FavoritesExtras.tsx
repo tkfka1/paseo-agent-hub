@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type FavoritesConfig } from "../api";
 import { Markdown } from "../components/Markdown";
 import { useRecords } from "../records";
+import { SnippetPicker } from "../automation";
 import type { Agent, PermissionRequest } from "../types";
 
 const keyOf = (a: Agent) => `${a.hostId}:${a.id}`;
@@ -63,6 +64,15 @@ export function FavDetail({ agent }: { agent: Agent }) {
           </button>
         </div>
       ))}
+      {agent.status === "error" || agent.attentionReason === "error" ? (
+        <div className="fav-perm">
+          <span className="hk-badge hk-badge--danger">오류</span>
+          <span className="fav-perm-text">{agent.lastError ?? "작업이 오류로 멈췄습니다"}</span>
+          <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.retry(agent.hostId, agent.id), "마지막 메시지를 다시 보냈습니다")}>
+            다시 보내기
+          </button>
+        </div>
+      ) : null}
       <div className="fav-reply">{reply == null ? <span className="muted small">불러오는 중…</span> : reply.trim() ? <Markdown text={reply.length > 4000 ? `${reply.slice(0, 4000)}…` : reply} /> : <span className="muted small">(아직 답이 없습니다)</span>}</div>
       <div className="fav-send">
         <input
@@ -100,7 +110,10 @@ export function BulkSend({ targets, onDone }: { targets: Agent[]; onDone: () => 
   };
   return (
     <div className="fav-bulk">
-      <strong className="small">선택한 {targets.length}개에 보내기</strong>
+      <div className="fav-bulk-head">
+        <strong className="small">선택한 {targets.length}개에 보내기</strong>
+        <SnippetPicker onPick={(t) => setText(text.trim() ? `${text}\n${t}` : t)} />
+      </div>
       <textarea value={text} rows={2} placeholder="같은 메시지를 모두에게 보냅니다 (작업 중이면 끝난 뒤에)" onChange={(e) => setText(e.target.value)} />
       <div className="fav-tools">
         <button type="button" className="button small primary" disabled={busy || !text.trim()} onClick={() => void send()}>

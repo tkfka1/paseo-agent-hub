@@ -1,5 +1,6 @@
 import { gateRequired, probeGate } from "./gate";
 import { useEffect, useSyncExternalStore } from "react";
+import { automationChanged } from "./automation";
 import { agentKey, type Agent, type Boards, type Host, type Workspace } from "./types";
 
 type Listener = () => void;
@@ -140,6 +141,9 @@ class LiveStore {
         break;
       case "controller":
         this.update({ controller: message.state });
+        break;
+      case "automation":
+        automationChanged(message.config);
         break;
       case "tl":
         for (const fn of this.timelineListeners.get(`${message.hostId}:${message.agentId}`) ?? []) fn(message);

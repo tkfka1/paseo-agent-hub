@@ -242,6 +242,14 @@ export class FavoritesController {
     await this.manager.connection(ref.hostId).send(ref.agentId, text, { activeTurnBehavior: "queue" }).catch(() => {});
   }
 
+  /** A hub note to every saved controller (usage warnings and the like). */
+  async tellControllers(text: string): Promise<void> {
+    for (const key of this.boards.get().controllers) {
+      const ref = this.controllerRef(key);
+      if (ref) await this.manager.connection(ref.hostId).send(ref.agentId, `${ALERT_PREFIX}\n${text}`, { activeTurnBehavior: "queue" }).catch(() => {});
+    }
+  }
+
   /** The agent's reply since its last user message (streamed chunks joined), and that message. */
   private async lastExchange(hostId: string, agentId: string): Promise<{ reply: string; userText: string; sig: string }> {
     const page: Any = await this.manager.connection(hostId).api!.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 80, projection: "projected" } as any);

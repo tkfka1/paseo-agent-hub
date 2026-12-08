@@ -3,6 +3,7 @@ import { api } from "../../api";
 import {  useMenu } from "../../a11y";
 import { usePrefs } from "../../hooks";
 import type { SendBehavior } from "../../api";
+import { SnippetPicker } from "../../automation";
 import { thumbnail } from "./timeline";
 
 export const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string }> = [
@@ -164,6 +165,13 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
       />
       <div className="composer-actions">
         {error ? <span className="error small">{error}</span> : null}
+        <SnippetPicker
+          onPick={(t) => {
+            const next = text.trim() ? `${text}\n${t}` : t;
+            setText(next);
+            sessionStorage.setItem(draftKey, next);
+          }}
+        />
         <label className="pane-icon composer-attach" title="이미지" aria-label="이미지">
           <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => (addFiles(e.target.files ?? []), (e.target.value = ""))} />
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

@@ -28,8 +28,10 @@ import { liveRoutes } from "./routes/live.js";
 import type { Ctx } from "./routes/ctx.js";
 import { FavoritesController } from "./controller.js";
 import { TimelineCache } from "./timelineCache.js";
+import { Automation } from "./automation.js";
 import { RecordStore } from "./records.js";
 import { recordsRoutes } from "./routes/records.js";
+import { automationRoutes } from "./routes/automation.js";
 
 type Any = Record<string, any>;
 
@@ -157,7 +159,21 @@ await controller.load();
 controller.start();
 const timelineCache = new TimelineCache(manager, boards);
 timelineCache.start();
-const ctx: Ctx = { manager, boards, thumbs, storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache };
+const automation = new Automation(storage, manager, {
+  usage: async () => {
+    const online = manager.hosts().filter((h) => h.status === "online");
+    const paseo = await Promise.all(online.map(async (h) => ({ label: h.label, providers: await manager.connection(h.id).providerUsage(false).catch(() => []) })));
+    const local = await Promise.all(online.map((h) => localUsage.get(h.id, h.label, false)));
+    return [...paseo, ...local] as any;
+  },
+  push: (p) => notifier.send(p),
+  toControllers: (text) => controller.tellControllers(text),
+  onChange: () => manager.emit("automation", automation.get()),
+  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
+});
+await automation.load();
+automation.start();
+const ctx: Ctx = { manager, boards, thumbs, storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);
 await backupRoutes(app, ctx);
@@ -168,6 +184,7 @@ await settingsRoutes(app, ctx);
 await filesRoutes(app, ctx);
 await terminalsRoutes(app, ctx);
 await recordsRoutes(app, ctx);
+await automationRoutes(app, ctx);
 await liveRoutes(app, ctx);
 
 // ---- web app -----------------------------------------------------------------

@@ -105,6 +105,17 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     };
   });
 
+  /** 다시 보내기: the agent's last user message again (after an error). Images are not re-sent. */
+  app.post("/api/hosts/:hostId/agents/:agentId/retry", async (request) => {
+    const { hostId, agentId } = request.params as Any;
+    const page: Any = await manager.api(hostId).agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 200, projection: "projected" } as any);
+    const last = [...(page.entries ?? [])].reverse().find((e: Any) => e.item?.type === "user_message" && String(e.item.text ?? "").trim());
+    if (!last) throw Object.assign(new Error("다시 보낼 메시지가 없습니다."), { statusCode: 404 });
+    const text = String(last.item.text);
+    await manager.connection(hostId).send(agentId, text, { activeTurnBehavior: "queue" });
+    return { text: text.slice(0, 200) };
+  });
+
   /** One tool call in full (the list clips long output). */
   app.get("/api/hosts/:hostId/agents/:agentId/tool/:callId", async (request) => {
     const { hostId, agentId, callId } = request.params as Any;

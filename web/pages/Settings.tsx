@@ -5,6 +5,7 @@ import { useLive } from "../live";
 import { disablePush, enablePush, pushState, type PushState } from "../push";
 import type { ProviderInfo } from "../types";
 import { BackupPanel, RulesPanel } from "./Hosts";
+import { AutomationPanel } from "../automation";
 import { recordsApi } from "../records";
 
 function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
@@ -147,6 +148,7 @@ export function Settings() {
       <NotifySettings />
       <NewAgentDefaults />
       <RulesPanel />
+      <AutomationPanel />
       <BackupPanel />
       <RecordsImport />
     </div>

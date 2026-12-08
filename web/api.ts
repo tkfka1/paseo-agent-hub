@@ -145,6 +145,7 @@ export const api = {
       ...(behavior ? { behavior } : {}),
       ...(behavior === "queue" && oneByOne ? { oneByOne: true } : {}),
     }),
+  retry: (hostId: string, agentId: string) => request<{ text: string }>("POST", `${agentPath(hostId, agentId)}/retry`, {}),
   toolCall: (hostId: string, agentId: string, callId: string) => request<unknown>("GET", `${agentPath(hostId, agentId)}/tool/${encodeURIComponent(callId)}`),
   thumbs: (ids: string[]) => request<{ thumbs: Record<string, string[]> }>("POST", "/api/thumbs", { ids }),
   providerModes: (hostId: string, provider: string, cwd?: string) =>

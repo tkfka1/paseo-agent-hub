@@ -20,6 +20,7 @@ export async function liveRoutes(app: FastifyInstance, { manager, boards, contro
       ["agent_rm", (payload) => send({ t: "agent_rm", ...(payload as Any) })],
       ["workspaces", (payload) => send({ t: "workspaces", ...(payload as Any) })],
       ["controller", (state) => send({ t: "controller", state })],
+      ["automation", (config) => send({ t: "automation", config })],
       ["records", (payload) => send({ t: "records", ...(payload as Any) })],
     ];
     for (const [event, handler] of forward) manager.on(event, handler);

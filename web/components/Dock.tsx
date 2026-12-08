@@ -1,10 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNow, usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
 import { isOpen, openAgent, opensInTab, useRoute, toggleHref } from "../router";
 import { bucketOf, lastActivity, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
 import { prefetchTimeline } from "../timelineCache";
+import { api } from "../api";
 import { useFloating } from "../floating";
 
 /** Bottom-right: agents that need attention, then the ones running. Click to open. */
@@ -62,6 +63,7 @@ export function Dock() {
           ) : null;
         })()}
         <span className={`dock-why ${tone}`}>{why}</span>
+        {isError(a) ? <RetryButton hostId={a.hostId} agentId={a.id} /> : null}
       </a>
     );
   };
@@ -109,5 +111,27 @@ export function Dock() {
       )}
       {state.collapsed ? null : float.grip}
     </aside>
+  );
+}
+
+/** 다시 보내기 on an error row: sends the agent's last message again. */
+function RetryButton({ hostId, agentId }: { hostId: string; agentId: string }) {
+  const [state, setState] = useState<"idle" | "busy" | "done" | "fail">("idle");
+  return (
+    <button
+      type="button"
+      className={`dock-retry ${state}`}
+      title={state === "fail" ? "다시 보내지 못했습니다" : "마지막 메시지 다시 보내기"}
+      aria-label="마지막 메시지 다시 보내기"
+      disabled={state === "busy" || state === "done"}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setState("busy");
+        api.retry(hostId, agentId).then(() => setState("done"), () => setState("fail"));
+      }}
+    >
+      {state === "done" ? "✓" : "↻"}
+    </button>
   );
 }

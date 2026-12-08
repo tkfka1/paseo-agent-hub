@@ -1,0 +1,222 @@
+/**
+ * Screen tests: `npm run build && npm run test:e2e`.
+ *
+ * Starts a throwaway Paseo daemon and a hub on free ports, adds two quick Kiro agents if Kiro is
+ * installed (otherwise only the screens that need no agents run), then checks the main screens in
+ * a headless Chromium at desktop and phone sizes. Needs `paseo` on PATH and a Chromium from
+ * Playwright (`npx playwright-core install chromium-headless-shell`) or PLAYWRIGHT_CHROMIUM.
+ * Everything is deleted afterwards.
+ */
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, readdirSync, existsSync, writeFileSync, readFileSync, cpSync, mkdirSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:net";
+import { chromium } from "playwright-core";
+
+const root = new URL("..", import.meta.url).pathname;
+const work = mkdtempSync(join(tmpdir(), "hub-e2e-"));
+const children = [];
+const failures = [];
+let passed = 0;
+
+const freePort = () => new Promise((res) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function cleanup() {
+  for (const c of children) try { process.kill(-c.pid, "SIGKILL"); } catch {}
+  // The daemon may still be writing as it exits; try a few times.
+  for (let i = 0; i < 5; i++) {
+    try { rmSync(work, { recursive: true, force: true }); break; } catch { execFileSync("sleep", ["0.3"]); }
+  }
+}
+process.on("exit", cleanup);
+process.on("SIGINT", () => process.exit(130));
+
+function chromiumPath() {
+  if (process.env.PLAYWRIGHT_CHROMIUM) return process.env.PLAYWRIGHT_CHROMIUM;
+  const base = join(homedir(), ".cache", "ms-playwright");
+  if (!existsSync(base)) return null;
+  for (const dir of readdirSync(base).filter((d) => d.startsWith("chromium_headless_shell")).sort().reverse()) {
+    for (const sub of readdirSync(join(base, dir))) {
+      for (const name of ["chrome-headless-shell", "headless_shell"]) {
+        const p = join(base, dir, sub, name);
+        if (existsSync(p)) return p;
+      }
+    }
+  }
+  return null;
+}
+
+async function check(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ✔ ${name}`);
+  } catch (e) {
+    failures.push(name);
+    console.log(`  ✖ ${name}\n      ${String(e.message).split("\n")[0]}`);
+  }
+}
+const assert = (ok, msg) => { if (!ok) throw new Error(msg); };
+
+const exe = chromiumPath();
+if (!exe) { console.log("Chromium not found: npx playwright-core install chromium-headless-shell"); process.exit(1); }
+let hasPaseo = true;
+try { execFileSync("paseo", ["--version"], { stdio: "ignore" }); } catch { hasPaseo = false; }
+
+const token = "e2e-token-0123456789";
+const hubPort = await freePort();
+const B = `http://127.0.0.1:${hubPort}`;
+const H = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+const api = async (method, path, body) => {
+  const r = await fetch(B + path, { method, headers: H, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+  return r.status === 204 ? null : r.json();
+};
+
+// Hub
+const hub = spawn("node", ["dist-server/server/index.js"], {
+  cwd: root, detached: true, stdio: ["ignore", "ignore", "inherit"],
+  env: { ...process.env, HUB_PORT: String(hubPort), HUB_HOST: "127.0.0.1", HUB_TOKEN: token, HUB_DATA_DIR: join(work, "hub"), HUB_WEB_DIR: join(root, "dist-web"), LOG_LEVEL: "error", HUB_DATABASE_URL: "" },
+});
+children.push(hub);
+for (let i = 0; i < 60 && !(await fetch(B + "/healthz").then((r) => r.ok, () => false)); i++) await sleep(250);
+
+// Test daemon and agents
+let agents = [];
+if (hasPaseo) {
+  const dPort = await freePort();
+  const home = join(work, "paseo");
+  mkdirSync(join(home, "agents"), { recursive: true });
+  const userCfg = join(homedir(), ".paseo", "config.json");
+  const cfg = existsSync(userCfg) ? JSON.parse(readFileSync(userCfg, "utf8")) : {};
+  cfg.daemon = { ...(cfg.daemon ?? {}), listen: `127.0.0.1:${dPort}`, relay: { ...(cfg.daemon?.relay ?? {}), enabled: false } };
+  writeFileSync(join(home, "config.json"), JSON.stringify(cfg));
+  if (existsSync(join(homedir(), ".paseo", "projects"))) cpSync(join(homedir(), ".paseo", "projects"), join(home, "projects"), { recursive: true });
+  const daemon = spawn("paseo", ["daemon", "run", "--home", home], { cwd: tmpdir(), detached: true, stdio: "ignore", env: { ...process.env, PASEO_HOME: home, PASEO_LISTEN: `127.0.0.1:${dPort}`, PASEO_PASSWORD: "e2e-pw" } });
+  children.push(daemon);
+  await sleep(6000);
+  const host = await api("POST", "/api/hosts", { label: "테스트", direct: { host: "127.0.0.1", port: dPort, password: "e2e-pw" } });
+  await sleep(4000);
+  // Providers report ready a little after the daemon starts.
+  let providers = [];
+  for (let i = 0; i < 30 && !providers.some((p) => p.provider === "kiro"); i++) {
+    providers = (await api("GET", `/api/hosts/${host.id}/providers`).catch(() => [])) ?? [];
+    if (!providers.some((p) => p.provider === "kiro")) await sleep(1000);
+  }
+  if ((providers ?? []).some((p) => p.provider === "kiro")) {
+    for (const prompt of ["도구 쓰지 말고 답만: 하나", "도구 쓰지 말고 답만: 둘"]) agents.push(await api("POST", `/api/hosts/${host.id}/agents`, { provider: "kiro", model: "auto", cwd: tmpdir(), prompt, options: { auto_accept: true } }));
+    for (let i = 0; i < 60; i++) {
+      const st = await api("GET", "/api/state");
+      if (st.agents.filter((a) => a.status !== "running" && a.status !== "initializing").length >= agents.length) break;
+      await sleep(1000);
+    }
+    await api("PUT", `/api/hosts/${agents[0].hostId}/agents/${agents[0].agentId}/favorite`, { on: true });
+  } else console.log("  (Kiro not installed: agent screens skipped)");
+} else console.log("  (paseo not on PATH: agent screens skipped)");
+
+const browser = await chromium.launch({ executablePath: exe });
+async function page(width, height, dark = false) {
+  const p = await browser.newPage({ viewport: { width, height }, colorScheme: dark ? "dark" : "light" });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.goto(B + "/");
+  await p.fill("input", token);
+  await p.keyboard.press("Enter");
+  await p.waitForSelector(".hk-sidebar, .app-shell", { timeout: 10_000 });
+  p.errors = errors;
+  return p;
+}
+const box = (p, sel) => p.locator(sel).first().boundingBox();
+
+console.log("hub screens");
+for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "desktop dark", true], [390, 844, "phone", false]]) {
+  const p = await page(w, h, dark);
+  await check(`${label}: every page opens without errors`, async () => {
+    for (const route of ["#/", "#/favorites", "#/notes", "#/ideas", "#/wiki", "#/usage", "#/hosts", "#/settings", "#/new"]) {
+      await p.goto(B + "/" + route);
+      await p.waitForTimeout(700);
+      assert(!(await p.locator(".error-boundary, .crash").count()), `${route} crashed`);
+    }
+    assert(!p.errors.length, `page errors: ${p.errors.join(" | ")}`);
+  });
+  await check(`${label}: wiki create, link and backlink`, async () => {
+    await api("POST", "/api/records/wiki", { title: `대상 ${label}`, content: "본문" });
+    await api("POST", "/api/records/wiki", { title: `출발 ${label}`, content: `[[대상 ${label}]] 참고` });
+    await p.goto(B + `/#/wiki/${encodeURIComponent(`대상-${label.replace(/\s/g, "-")}`)}`);
+    await p.waitForTimeout(800);
+    assert((await p.locator(".rec-backlinks").innerText()).includes(`출발 ${label}`), "backlink missing");
+  });
+  await check(`${label}: 자동화 settings add a schedule and a saved prompt`, async () => {
+    await p.goto(B + "/#/settings");
+    await p.waitForSelector(".automation");
+    await p.locator(".automation input[aria-label='지시 이름']").fill(`테스트 ${label}`);
+    await p.locator(".automation textarea").last().fill("테스트를 돌리고 결과만 알려줘");
+    await p.locator(".automation button:text-is('지시 추가')").click();
+    await p.waitForTimeout(600);
+    const cfg = await api("GET", "/api/automation");
+    assert(cfg.snippets.some((x) => x.title === `테스트 ${label}`), "saved prompt not stored");
+  });
+  if (agents.length) {
+    await check(`${label}: 지시 모음 puts a saved prompt into the message box`, async () => {
+      await p.goto(B + "/#/");
+      await p.waitForSelector(".agent-card");
+      await p.locator(".agent-card").first().click();
+      await p.waitForSelector(".composer textarea, textarea[placeholder='메시지']");
+      await p.locator(".snippet-picker > button").first().click();
+      await p.locator(".snippet-list button").first().click();
+      const v = await p.locator("textarea[placeholder='메시지']").first().inputValue();
+      assert(v.includes("테스트를 돌리고"), `box has: ${v}`);
+      await p.locator("textarea[placeholder='메시지']").first().fill("");
+    });
+    await check(`${label}: bottom-right widgets sit flush in the corner`, async () => {
+      await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("agent-hub:float-")) localStorage.removeItem(k); });
+      await p.goto(B + "/#/");
+      await p.waitForSelector(".agent-card");
+      await p.waitForTimeout(800);
+      const main = await box(p, ".hk-main");
+      const gaps = await p.evaluate(() => [...document.querySelectorAll(".dock-area > .dock")].map((e) => { const r = e.getBoundingClientRect(); const m = e.closest(".hk-main").getBoundingClientRect(); return [Math.round(m.right - r.right), Math.round(m.bottom - r.bottom), Math.round(r.width)]; }));
+      assert(gaps.length >= 2, `widgets: ${JSON.stringify(gaps)}`);
+      const minBottom = Math.min(...gaps.map((g) => g[1]));
+      assert(minBottom >= 8 && minBottom <= 16, `bottom gap ${minBottom} (main ${main?.height})`);
+      assert(gaps.every((g) => g[2] >= 50), `a widget was squeezed: ${JSON.stringify(gaps)}`);
+    });
+    await check(`${label}: a widget drags, 정렬 puts it back`, async () => {
+      const head = p.locator(".dock.favorites .dock-head");
+      const r = await head.boundingBox();
+      await p.mouse.move(r.x + 20, r.y + 8);
+      await p.mouse.down();
+      await p.mouse.move(r.x - 120, r.y - 200, { steps: 6 });
+      await p.mouse.up();
+      assert(await p.locator(".dock.favorites.floating").count(), "did not float");
+      await p.locator(".arrange-chip").click();
+      await p.waitForTimeout(300);
+      assert(!(await p.locator(".dock.floating").count()), "정렬 did not put it back");
+    });
+    await check(`${label}: opening a chat shows the reply, a pane keeps widgets down`, async () => {
+      await p.locator(".agent-card").first().click();
+      await p.waitForSelector(".msg.assistant", { timeout: 15_000 });
+      if (w > 900) {
+        await p.waitForTimeout(500);
+        const bottoms = await p.evaluate(() => [...document.querySelectorAll(".dock-area > .dock")].map((e) => Math.round(e.closest(".hk-main").getBoundingClientRect().bottom - e.getBoundingClientRect().bottom)));
+        assert(Math.min(...bottoms) <= 16, `widgets jumped up with a pane open: ${bottoms}`);
+      }
+    });
+    await check(`${label}: favorites row expands with the last reply`, async () => {
+      await p.goto(B + "/#/favorites");
+      await p.locator(".fav-expand").first().click();
+      await p.waitForSelector(".fav-detail .fav-reply");
+      await p.waitForTimeout(1200);
+      assert((await p.locator(".fav-detail .fav-reply").innerText()).trim().length > 0, "no reply shown");
+    });
+    assert(!p.errors.length, `page errors: ${p.errors.join(" | ")}`);
+  }
+  await p.close();
+}
+
+await browser.close();
+console.log(`\n${passed} passed, ${failures.length} failed`);
+for (const c of children) try { process.kill(-c.pid, "SIGTERM"); } catch {}
+await sleep(1500);
+cleanup();
+process.exit(failures.length ? 1 : 0);

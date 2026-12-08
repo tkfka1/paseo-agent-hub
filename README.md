@@ -126,6 +126,13 @@ HUB_ENCRYPTION_KEY=… node dist-server/server/copy-storage.js --from ./data --t
 `--from` and `--to` take a URL from the table above or a data directory. The copy reads everything before writing and refuses a target that already has saved hosts unless you pass `--force`.
 
 Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`.
+### Automation (Settings → 자동화)
+
+- **사용량 경고**: when an account passes a threshold (90% by default), a push notification to every subscribed device and, optionally, a note to the favorites' controllers. Checked every 5 minutes; each limit warns once until it resets; the same account on several hosts counts once.
+- **예약 보내기**: a message to an agent at a time of day, on chosen weekdays or once on a date (hub time zone, Asia/Seoul by default). With 이어 달리기 this makes a daily flow.
+- **지시 모음**: saved prompts; ☰ next to the message box (and in the favorites' bulk send) puts one into the box.
+- **다시 보내기**: an agent that stopped with an error has ↻ in the bottom-right list and a button in its favorites row; it sends the last message again.
+
 ### Speed
 
 - Responses over 1 KB are compressed (brotli or gzip).
@@ -180,6 +187,8 @@ Layout:
 - `web/pages/` are the screens; `web/pages/agent/` and `web/pages/dashboard/` are the parts of the agent pane and the list.
 - `web/a11y.ts` has the menu and focus-trap hooks; `web/components/` the shared pieces.
 
+
+Screen tests: `npm run build && npm run test:e2e`. They start a throwaway Paseo daemon and hub on free ports, add two quick Kiro agents when Kiro is installed, and check every page plus the widgets, chats, favorites and 자동화 at desktop, dark and phone sizes in headless Chromium (`npx playwright-core install chromium-headless-shell` once). Everything they create is removed afterwards.
 ## License
 
 MIT

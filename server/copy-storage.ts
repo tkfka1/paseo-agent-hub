@@ -29,6 +29,8 @@ export const STATE_KEYS = [
   "thumbs-index",
   "favoritesConfig",
   "controllerState",
+  "automation",
+  "automation-sent",
 ];
 
 export async function copyStorage(from: Storage, to: Storage, force = false): Promise<{ keys: number }> {
