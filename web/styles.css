@@ -1053,9 +1053,6 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .msg.assistant > .msg-copy[aria-expanded="true"] { opacity: 1; }
 .msg-save-menu .hk-btn { block-size: 26px; padding-inline: 8px; font-size: 12px; }
 .tool-full { display: block; margin: 4px 0 0 8px; }
-@media (max-width: 640px) {
-  .snippet-list, .fav-bulk .snippet-list { position: fixed; left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); min-width: 0; max-width: none; max-height: 60vh; }
-}
 /* running terminals: count on the button, and the close question */
 .pane-icon { position: relative; }
 

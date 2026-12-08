@@ -25,3 +25,7 @@
 .snippet-picker { position: relative; }
 .snippet-list { bottom: calc(100% + 6px); top: auto; right: 0; left: auto; min-width: 240px; max-width: 340px; max-height: 320px; overflow-y: auto; }
 .snippet-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; white-space: normal; }
+/* On phones menus open as a sheet at the bottom. */
+@media (max-width: 640px) {
+  .snippet-list, .fav-bulk .snippet-list { position: fixed; left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); min-width: 0; max-width: none; max-height: 60vh; }
+}
