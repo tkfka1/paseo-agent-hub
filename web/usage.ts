@@ -44,3 +44,47 @@ export function useUsage(everyMs = 120_000): { hosts: UsageHost[] | null; at: nu
   }, [everyMs]);
   return { hosts, at, refresh: () => loadUsage(true) };
 }
+
+/**
+ * The same account logged in on several hosts shows the same limits everywhere. Two cards are one
+ * account when the provider matches and either the account (e-mail) matches, or — with no account
+ * shown or only a masked one — every limit matches too (used %, and reset time to the minute).
+ * Cards without limits (OpenCode's per-machine token counts) are never merged.
+ */
+export function accountKey(p: UsageProvider): string | null {
+  const m = p.displayName.match(/\(([^()]*)\)\s*$/);
+  const account = m?.[1].trim() ?? "";
+  const limits = p.windows
+    .map((w) => `${w.label}=${Math.round(usedOf(w) ?? -1)}@${(w.resetsAt ?? "").slice(0, 16)}`)
+    .sort()
+    .join(";");
+  const masked = /[…*]/.test(account);
+  if (account && !masked) return `${p.providerId}|${p.displayName.replace(/\s*\([^()]*\)\s*$/, "")}|${account.toLowerCase()}`;
+  if (!limits) return null;
+  return `${p.providerId}|${p.displayName.replace(/\s*\([^()]*\)\s*$/, "")}|${account}|${limits}`;
+}
+
+export type MergedProvider = UsageProvider & { alsoOn?: string[] };
+export type MergedHost = UsageHost & { providers: MergedProvider[]; merged?: number };
+
+/** Keeps each account once (on the first host that has it) and lists the other hosts beside it. */
+export function mergeAccounts<H extends UsageHost>(hosts: H[]): Array<H & MergedHost> {
+  const seen = new Map<string, MergedProvider>();
+  return hosts.map((h) => {
+    const providers: MergedProvider[] = [];
+    let merged = 0;
+    for (const p of h.providers) {
+      const key = accountKey(p);
+      const first = key ? seen.get(key) : undefined;
+      if (first) {
+        first.alsoOn = [...(first.alsoOn ?? []), h.label];
+        merged++;
+        continue;
+      }
+      const copy: MergedProvider = { ...p };
+      if (key) seen.set(key, copy);
+      providers.push(copy);
+    }
+    return { ...h, providers, merged };
+  });
+}

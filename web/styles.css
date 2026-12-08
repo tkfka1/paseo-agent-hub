@@ -1412,3 +1412,6 @@ body[data-widget-drag] .dock { transition: none; }
 .dock-count.error { color: var(--danger); }
 .dock-section.errors { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); margin-top: 2px; padding-top: 2px; }
 .dock-section:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+
+.usage-merge { margin: 0 0 4px; }
+.usage-also { font-size: 11px; }

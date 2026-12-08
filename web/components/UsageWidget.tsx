@@ -3,7 +3,7 @@ import { api, type UsageHost } from "../api";
 import { useStored } from "../hooks";
 import { useFloating } from "../floating";
 import { COL_LABEL, colOf, splitName, toneOf, type Col } from "../pages/Usage";
-import { isEmptyPlan, usedOf, useUsage } from "../usage";
+import { isEmptyPlan, mergeAccounts, usedOf, useUsage, type MergedProvider } from "../usage";
 import { ProviderLogo } from "./ProviderLogo";
 
 const COLS: Col[] = ["five", "week", "month"];
@@ -19,9 +19,10 @@ interface Line {
   top: number;
 }
 
-function linesOf(hosts: UsageHost[], prefix: string): Line[] {
+function linesOf(all: UsageHost[], prefix: string): Line[] {
   const out: Line[] = [];
-  for (const h of hosts)
+  // One line per account, however many hosts it is logged in on.
+  for (const h of mergeAccounts(all))
     for (const p of h.providers) {
       if (isEmptyPlan(p)) continue;
       const cells: Partial<Record<Col, number>> = {};
@@ -34,7 +35,8 @@ function linesOf(hosts: UsageHost[], prefix: string): Line[] {
       const values = Object.values(cells);
       if (!values.length) continue;
       const [name, account] = splitName(p.displayName);
-      out.push({ key: `${prefix}:${h.hostId}:${p.providerId}:${p.displayName}`, provider: p.providerId, name, account, host: h.label, cells, top: Math.max(...values) });
+      const also = (p as MergedProvider).alsoOn ?? [];
+      out.push({ key: `${prefix}:${h.hostId}:${p.providerId}:${p.displayName}`, provider: p.providerId, name, account, host: also.length ? `${h.label} 외 ${also.length}` : h.label, cells, top: Math.max(...values) });
     }
   return out;
 }

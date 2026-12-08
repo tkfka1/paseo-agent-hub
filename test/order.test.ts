@@ -24,3 +24,26 @@ test("cards scrolled out of view are ignored", () => {
 test("no list rendered (empty box) puts it first", () => {
   assert.deepEqual(dropIndex([], "x", 300, null), { keys: [], at: 0 });
 });
+
+test("usage: the same account on several hosts is shown once, with the other hosts listed", async () => {
+  const { mergeAccounts, accountKey } = await import("../web/usage.ts");
+  const w = (label: string, used: number, resetsAt: string) => ({ id: label, label, usedPct: used, resetsAt });
+  const p = (providerId: string, displayName: string, windows: any[]) => ({ providerId, displayName, status: "ok", planLabel: null, windows, balances: [], details: [] });
+  const claude = () => p("claude", "Claude (me@example.com)", [w("Session", 100, "2026-12-08T11:50:00Z"), w("Weekly", 15, "2026-12-14T14:00:00Z")]);
+  const hosts = [
+    { hostId: "a", label: "A", providers: [claude(), p("antigravity", "Antigravity", [w("Gemini · Weekly", 99.79, "2026-12-14T14:53:10Z")]), p("kiro", "Kiro (ki…@example.com)", [w("월간", 8, "2027-01-01T00:00:00Z")])] },
+    { hostId: "b", label: "B", providers: [claude(), p("antigravity", "Antigravity", [w("Gemini · Weekly", 19.5, "2026-12-13T16:21:00Z")]), p("kiro", "Kiro (tk…@korea.com)", [w("월간", 100, "2027-01-01T00:00:00Z")]), p("opencode", "OpenCode", [])] },
+    { hostId: "c", label: "C", providers: [claude(), p("antigravity", "Antigravity", [w("Gemini · Weekly", 99.79, "2026-12-14T14:53:40Z")]), p("kiro", "Kiro (tk…@korea.com)", [w("월간", 100, "2027-01-01T00:00:00Z")]), p("opencode", "OpenCode", [])] },
+  ];
+  const out = mergeAccounts(hosts as any);
+  const names = out.map((h) => h.providers.map((x) => x.displayName));
+  assert.deepEqual(names[0], ["Claude (me@example.com)", "Antigravity", "Kiro (ki…@example.com)"]);
+  // Antigravity on B has other limits: another account. Kiro korea is new on B. OpenCode has no limits: never merged.
+  assert.deepEqual(names[1], ["Antigravity", "Kiro (tk…@korea.com)", "OpenCode"]);
+  assert.deepEqual(names[2], ["OpenCode"]);
+  assert.deepEqual((out[0].providers[0] as any).alsoOn, ["B", "C"]);
+  assert.deepEqual((out[0].providers[1] as any).alsoOn, ["C"]);
+  assert.deepEqual((out[1].providers[1] as any).alsoOn, ["C"]);
+  assert.equal(out[2].merged, 3);
+  assert.equal(accountKey(p("opencode", "OpenCode", []) as any), null);
+});

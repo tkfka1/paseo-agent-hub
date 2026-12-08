@@ -63,6 +63,7 @@ The UI is in Korean.
 | `Alt 1`–`6` | Focus that pane's message box |
 | `/` | Focus the list search |
 | `?` | Show shortcuts |
+- The same account logged in on several hosts is shown once on the usage page and in the usage widget, with "같은 계정: …" listing the other hosts (same provider and e-mail, or, when the e-mail is hidden or masked, the same limits and reset times). A link switches back to one row per host.
 
 ## Quick start
 

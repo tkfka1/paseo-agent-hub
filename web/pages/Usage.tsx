@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, type UsageHost, type UsageProvider, type UsageWindow } from "../api";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { useNow } from "../hooks";
-import { isEmptyPlan, usedOf, useUsage } from "../usage";
+import { isEmptyPlan, mergeAccounts, usedOf, useUsage, type MergedHost, type MergedProvider } from "../usage";
+import { useStored } from "../hooks";
 
 type LocalHost = UsageHost & { at: string | null; pending?: boolean };
 export type Col = "five" | "week" | "month";
@@ -107,7 +108,15 @@ function UsageTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]; 
       </td>
     );
     if (!total) {
-      const msg = h.error ?? (pending ? "아직 조회 전입니다. 곧 채워집니다." : local ? "Kiro·OpenCode가 설치돼 있지 않습니다." : "한도를 알려 주는 제공자가 없습니다.");
+      const msg =
+        h.error ??
+        (pending
+          ? "아직 조회 전입니다. 곧 채워집니다."
+          : (h as MergedHost).merged
+            ? "모두 위 호스트와 같은 계정입니다."
+            : local
+              ? "Kiro·OpenCode가 설치돼 있지 않습니다."
+              : "한도를 알려 주는 제공자가 없습니다.");
       body.push(
         <tr key={h.hostId} className="first">
           {hostCell(1)}
@@ -136,6 +145,11 @@ function UsageTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]; 
                         {account}
                         {account && p.planLabel ? " · " : ""}
                         {p.planLabel}
+                      </span>
+                    ) : null}
+                    {(p as MergedProvider).alsoOn?.length ? (
+                      <span className="sub muted usage-also" title="같은 계정이 로그인된 다른 호스트">
+                        같은 계정: {(p as MergedProvider).alsoOn!.join(", ")}
                       </span>
                     ) : null}
                     {rows.some((r) => r.note && Object.keys(r.cells).length) ? (
@@ -211,6 +225,9 @@ export function Usage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
+  const [view, setView] = useStored("usage-view", { merge: true });
+  const shown = <T extends UsageHost>(list: T[]) => (view.merge ? mergeAccounts(list) : list);
+  const mergedCount = view.merge ? [...mergeAccounts(hosts ?? []), ...mergeAccounts(local.hosts ?? [])].reduce((n, h) => n + (h.merged ?? 0), 0) : 0;
   const now = useNow(30_000);
   const hiddenCount = (hosts ?? []).reduce((n, h) => n + h.providers.filter(isEmptyPlan).length, 0);
   return (
@@ -234,6 +251,13 @@ export function Usage() {
       </div>
       {error ? <p className="error">{error}</p> : null}
 
+      <p className="muted small usage-merge">
+        <button type="button" className="link-btn" onClick={() => setView({ merge: !view.merge })}>
+          {view.merge ? "같은 계정도 호스트마다 따로 보기" : "같은 계정 합쳐 보기"}
+        </button>
+        {view.merge && mergedCount ? ` · 여러 호스트에 같은 계정으로 로그인된 ${mergedCount}개를 합쳤습니다` : ""}
+      </p>
+
       <h2 className="usage-section">
         Paseo 기본 지원
         {hiddenCount ? (
@@ -242,13 +266,13 @@ export function Usage() {
           </button>
         ) : null}
       </h2>
-      {!hosts ? <p className="muted">불러오는 중…</p> : hosts.length ? <UsageTable hosts={hosts} now={now} showEmpty={showEmpty} at={() => at} /> : <p className="muted">연결된 호스트 없음</p>}
+      {!hosts ? <p className="muted">불러오는 중…</p> : hosts.length ? <UsageTable hosts={shown(hosts)} now={now} showEmpty={showEmpty} at={() => at} /> : <p className="muted">연결된 호스트 없음</p>}
 
       <h2 className="usage-section">내부 사용량</h2>
       {!local.hosts ? (
         <p className="muted">불러오는 중…</p>
       ) : local.hosts.length ? (
-        <UsageTable hosts={local.hosts} now={now} showEmpty local at={(h) => ((h as LocalHost).at ? Date.parse((h as LocalHost).at!) : null)} />
+        <UsageTable hosts={shown(local.hosts)} now={now} showEmpty local at={(h) => ((h as LocalHost).at ? Date.parse((h as LocalHost).at!) : null)} />
       ) : (
         <p className="muted">연결된 호스트 없음</p>
       )}
