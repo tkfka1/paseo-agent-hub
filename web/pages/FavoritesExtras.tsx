@@ -3,6 +3,8 @@ import { api, type FavoritesConfig } from "../api";
 import { Markdown } from "../components/Markdown";
 import { useRecords } from "../records";
 import { SnippetPicker } from "../automation";
+import { requestSummary } from "../components/Permission";
+import { agentHref } from "../router";
 import type { Agent, PermissionRequest } from "../types";
 
 const keyOf = (a: Agent) => `${a.hostId}:${a.id}`;
@@ -52,18 +54,29 @@ export function FavDetail({ agent, route }: { agent: Agent; route?: React.ReactN
   };
   return (
     <div className="fav-detail">
-      {agent.pendingPermissions.map((p: PermissionRequest) => (
-        <div key={p.id} className="fav-perm">
-          <span className="hk-badge hk-badge--warning">권한 요청</span>
-          <span className="fav-perm-text">{p.title || p.name || p.kind}</span>
-          <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.permission(agent.hostId, agent.id, { requestId: p.id, behavior: "allow" }), "허용했습니다")}>
-            허용
-          </button>
-          <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.permission(agent.hostId, agent.id, { requestId: p.id, behavior: "deny" }), "거절했습니다")}>
-            거절
-          </button>
-        </div>
-      ))}
+      {agent.pendingPermissions.map((p: PermissionRequest) =>
+        p.kind === "question" || p.actions?.length ? (
+          // A question (or a choice) needs its own answer: open the chat, where it can be answered.
+          <div key={p.id} className="fav-perm">
+            <span className="hk-badge hk-badge--warning">{p.kind === "question" ? "질문" : "선택 필요"}</span>
+            <span className="fav-perm-text">{requestSummary(p)}</span>
+            <a className="button small primary" href={agentHref({ hostId: agent.hostId, agentId: agent.id }, undefined, "replace")}>
+              열어서 답하기
+            </a>
+          </div>
+        ) : (
+          <div key={p.id} className="fav-perm">
+            <span className="hk-badge hk-badge--warning">권한 요청</span>
+            <span className="fav-perm-text">{p.title || p.name || p.kind}</span>
+            <button type="button" className="button small primary" disabled={busy} onClick={() => act(() => api.permission(agent.hostId, agent.id, { requestId: p.id, behavior: "allow" }), "허용했습니다")}>
+              허용
+            </button>
+            <button type="button" className="button small" disabled={busy} onClick={() => act(() => api.permission(agent.hostId, agent.id, { requestId: p.id, behavior: "deny" }), "거절했습니다")}>
+              거절
+            </button>
+          </div>
+        ),
+      )}
       {agent.status === "error" || agent.attentionReason === "error" ? (
         <div className="fav-perm">
           <span className="hk-badge hk-badge--danger">오류</span>

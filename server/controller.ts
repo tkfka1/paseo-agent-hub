@@ -356,6 +356,7 @@ export class FavoritesController {
     }
     const req = (a.pendingPermissions as Any[])[0];
     if (!req) return "대기 중인 권한 요청이 없습니다";
+    if (req.kind === "question") return "질문은 허용·거절할 수 없습니다. 사용자가 그 에이전트 화면에서 답해야 합니다";
     await conn.api!.agents.ref(a.id).respondToPermission({ requestId: req.id, response: { behavior: op.allow ? "allow" : "deny" } } as any);
     return op.allow ? "허용함" : "거절함";
   }

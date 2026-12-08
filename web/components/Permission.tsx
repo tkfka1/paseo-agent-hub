@@ -46,7 +46,10 @@ function suggestionLabel(s: Record<string, unknown>): string {
 
 type Question = {
   question: string;
+  id?: string;
   header?: string;
+  /** Codex: a free-text answer is allowed. */
+  isOther?: boolean;
   multiSelect?: boolean;
   allowOther?: boolean;
   options?: Array<{ label: string; description?: string }>;
@@ -57,6 +60,20 @@ function questionsOf(request: PermissionRequest): Question[] | null {
   if (!Array.isArray(list)) return null;
   const qs = list.filter((q): q is Question => !!q && typeof q === "object" && typeof (q as Question).question === "string");
   return qs.length ? qs : null;
+}
+
+/**
+ * Each provider looks answers up by a different key: Claude by the question text (or its header),
+ * Codex by its header, Codex's async questions by the index ("0") or "Question 1". Send every key
+ * that names the question, so the answer arrives whichever it is.
+ */
+export function answerKeys(questions: Array<{ question: string; id?: string; header?: string }>, answerOf: (i: number) => string): Record<string, string> {
+  const out: Record<string, string> = {};
+  questions.forEach((q, i) => {
+    const a = answerOf(i);
+    for (const k of [q.question, q.header, q.id, String(i), `Question ${i + 1}`]) if (k && !(k in out)) out[k] = a;
+  });
+  return out;
 }
 
 /** A question from the agent with choices (Claude's AskUserQuestion and similar). */
@@ -81,7 +98,7 @@ function QuestionPrompt({ agent, request, questions }: { agent: Agent; request: 
     setBusy(true);
     setError(null);
     try {
-      const answers = Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)]));
+      const answers = answerKeys(questions, answerOf);
       await api.permission(agent.hostId, agent.id, {
         requestId: request.id,
         behavior,
@@ -126,7 +143,7 @@ function QuestionPrompt({ agent, request, questions }: { agent: Agent; request: 
               );
             })}
           </div>
-          {q.allowOther !== false ? (
+          {q.allowOther !== false || q.isOther ? (
             <input
               className="question-other"
               value={other[i] ?? ""}

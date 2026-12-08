@@ -63,3 +63,17 @@ test("Claude's 5-hour limit with a clock time, and an expired login", async () =
   assert.equal(needsLogin("Failed to authenticate: this login reached its time limit and needs to sign in again"), true);
   assert.equal(needsLogin("ACP agent exited unexpectedly (0)"), false);
 });
+
+test("answers to an agent's question carry every key a provider looks up", async () => {
+  const { answerKeys } = await import("../web/components/Permission.tsx");
+  // Codex async question: options [], isOther, looked up by "0" / "Question 1".
+  const codex = answerKeys([{ id: "0", header: "Question 1", question: "테스트 계정은 어디에 있나요?" }], () => "비밀 저장소의 테스트 항목");
+  assert.equal(codex["0"], "비밀 저장소의 테스트 항목");
+  assert.equal(codex["Question 1"], "비밀 저장소의 테스트 항목");
+  // Claude: by question text (or header); Codex app-server: by header.
+  const claude = answerKeys([{ question: "어느 쪽?", header: "방향" }, { question: "몇 개?", header: "개수" }], (i) => ["왼쪽", "3"][i]);
+  assert.equal(claude["어느 쪽?"], "왼쪽");
+  assert.equal(claude["방향"], "왼쪽");
+  assert.equal(claude["몇 개?"], "3");
+  assert.equal(claude["1"], "3");
+});
