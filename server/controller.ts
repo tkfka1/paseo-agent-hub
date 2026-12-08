@@ -14,7 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { BoardStore } from "./boards.js";
-import type { HostManager } from "./hosts.js";
+import type { HostManager } from "./hostManager.js";
 import { quotaOf, type AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";

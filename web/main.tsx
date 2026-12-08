@@ -12,6 +12,9 @@ try {
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./vendor/hkaiservice.css";
 import "./styles.css";
+import "./styles/shell.css";
+import "./styles/chat.css";
+import "./styles/layout.css";
 import "./styles/widgets.css";
 import "./styles/favorites.css";
 import "./styles/records.css";

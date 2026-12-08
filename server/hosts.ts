@@ -1,10 +1,11 @@
-import { EventEmitter } from "node:events";
 import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
-import { authFailureOf, connectionFailureMessage, probeConnection, withPassword, type AuthFailure } from "./probe.js";
-import { describeConnection, type HostStore, type SavedHost } from "./store.js";
+import { authFailureOf, connectionFailureMessage, type AuthFailure } from "./probe.js";
+import { describeConnection, type SavedHost } from "./store.js";
 import { needsLogin, plain, quotaOf, toAgentView, toWorkspaceView, type AgentView, type HostHealth, type HostStatus, type HostView, type WorkspaceView } from "./views.js";
 import { HeldStore, TurnStore, type HeldImages } from "./stores.js";
+import * as ops from "./hostOps.js";
+import type { HostRef, RawClient } from "./paseoShapes.js";
 
 type Any = Record<string, any>;
 
@@ -37,6 +38,8 @@ export class HostConnection {
     private readonly emit: (event: string, payload: unknown) => void,
     private readonly held: HeldStore,
     private readonly turns: TurnStore,
+    /** Replaceable in tests, so a connection can be exercised without a daemon. */
+    private readonly make: { client: typeof createHostClient; api: typeof createPaseoApi } = { client: createHostClient, api: createPaseoApi },
   ) {}
 
   view(): HostView {
@@ -151,7 +154,7 @@ export class HostConnection {
     if (this.stopped) return;
     await this.teardown();
     this.setStatus("connecting");
-    const client = createHostClient(this.saved.connection, {
+    const client = this.make.client(this.saved.connection, {
       clientId: `agent-hub-web-${this.saved.id}`,
       clientType: "hub",
       connectTimeoutMs: 15_000,
@@ -175,7 +178,7 @@ export class HostConnection {
     this.serverId = info?.serverId ?? null;
     this.hostname = info?.hostname ?? null;
     this.version = info?.version ?? info?.daemonVersion ?? null;
-    this.api = createPaseoApi(client as any);
+    this.api = this.make.api(client as any);
     this.releases.push(
       client.subscribeConnectionStatus((state: Any) => {
         if (this.client !== client) return;
@@ -225,7 +228,7 @@ export class HostConnection {
 
   async send(agentId: string, text: string, options: Any): Promise<{ queued: boolean }> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const receipt: Any = await (this.client as Any).sendAgentMessage(agentId, text, options ?? {});
+    const receipt: Any = await this.client.sendAgentMessage(agentId, text, options ?? {});
     const queued = receipt?.deliveryStatus === "queued";
     if (queued) this.watchQueue(agentId);
     return { queued };
@@ -235,7 +238,7 @@ export class HostConnection {
     if (!this.client || this.queueSubs.has(agentId)) return;
     let store: Any;
     try {
-      store = (this.client as Any).agentQueue(agentId);
+      store = this.client.agentQueue(agentId);
     } catch {
       return; // host too old for queue sync
     }
@@ -306,7 +309,7 @@ export class HostConnection {
     const since = this.dispatching.get(view.id);
     if (!idle || (since && Date.now() - since < 20_000)) return;
     this.dispatching.set(view.id, Date.now());
-    (this.client as Any)
+    this.client
       .sendAgentMessage(view.id, next.text, {
         activeTurnBehavior: "queue",
         ...(next.images?.length ? { images: next.images, messageId: next.messageId } : {}),
@@ -340,7 +343,7 @@ export class HostConnection {
       return true;
     }
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const r: Any = await (this.client as Any).withdrawAgentQueueItem(agentId, id);
+    const r: Any = await this.client.withdrawAgentQueueItem(agentId, id);
     return Boolean(r?.withdrawn);
   }
 
@@ -349,7 +352,7 @@ export class HostConnection {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
     const mine = this.held.list(this.saved.id, agentId).find((q) => q.id === id);
     if (mine) {
-      await (this.client as Any).sendAgentMessage(agentId, mine.text, {
+      await this.client.sendAgentMessage(agentId, mine.text, {
         activeTurnBehavior: behavior,
         ...(mine.images?.length ? { images: mine.images, messageId: mine.messageId } : {}),
       });
@@ -357,7 +360,7 @@ export class HostConnection {
       this.refreshQueued(agentId);
       return true;
     }
-    const r: Any = await (this.client as Any).promoteAgentQueueItem(agentId, id, behavior);
+    const r: Any = await this.client.promoteAgentQueueItem(agentId, id, behavior);
     return Boolean(r?.promoted);
   }
 
@@ -403,8 +406,8 @@ export class HostConnection {
     }
     this.previewBusy += 1;
     try {
-      const page: Any = await this.api.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 60, projection: "projected" } as any);
-      const entries: Any[] = page.entries ?? [];
+      const page = await ops.tailOf(this.api, agentId, 60);
+      const entries = page.entries ?? [];
       let value: AgentView["preview"] = null;
       for (let i = entries.length - 1; i >= 0 && !value; i--) {
         const item = entries[i].item;
@@ -446,7 +449,7 @@ export class HostConnection {
     const key = `${provider}:${cwd ?? ""}`;
     const hit = this.modeCache.get(key);
     if (hit && Date.now() - hit.at < 600_000) return hit.modes;
-    const payload: Any = await (this.client as Any).listProviderModes(provider, cwd ? { cwd } : {});
+    const payload: Any = await this.client.listProviderModes(provider, cwd ? { cwd } : {});
     const modes: unknown[] = payload?.modes ?? payload?.availableModes ?? [];
     this.modeCache.set(key, { at: Date.now(), modes });
     return modes;
@@ -466,10 +469,10 @@ export class HostConnection {
         let cached = this.searchCache.get(view.id);
         if (!cached || cached.updatedAt !== view.updatedAt) {
           try {
-            const page: Any = await this.api!.agents.ref(view.id).timeline.refetch({ direction: "tail", limit: 200, projection: "projected" } as any);
+            const page = await ops.tailOf(this.api!, view.id, 200);
             const text = (page.entries ?? [])
-              .filter((e: Any) => (e.item?.type === "assistant_message" || e.item?.type === "user_message") && e.item.text)
-              .map((e: Any) => ({ role: e.item.type, text: String(e.item.text), at: e.timestamp ?? null }));
+              .filter((e) => (e.item?.type === "assistant_message" || e.item?.type === "user_message") && e.item.text)
+              .map((e) => ({ role: String(e.item?.type), text: String(e.item?.text), at: e.timestamp ?? null }));
             cached = { updatedAt: view.updatedAt, text };
             this.searchCache.set(view.id, cached);
           } catch {
@@ -491,59 +494,22 @@ export class HostConnection {
     return results.slice(0, limit);
   }
 
-  /**
-   * Reads an image the user attached to a message. Only paths that appear as images in this
-   * agent's own timeline are served, so this cannot be used to read other files on the host.
-   */
+  /** An image the user attached to a message (only paths in this agent's own timeline). */
   async readImage(agentId: string, path: string): Promise<{ bytes: Uint8Array; mime: string }> {
-    if (!this.client || !this.api) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const page: Any = await this.api.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 500, projection: "projected" } as any);
-    const known = (page.entries ?? []).some(
-      (e: Any) => e.item?.type === "user_message" && (e.item.images ?? []).some((img: Any) => img?.path === path),
-    );
-    if (!known) throw Object.assign(new Error("Not an image of this agent"), { statusCode: 404 });
-    const dir = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) || "/";
-    const file: Any = await (this.client as Any).readFile(dir, path, undefined, 20_000_000, 20_000);
-    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.mime)) throw Object.assign(new Error("Not an image"), { statusCode: 415 });
-    return { bytes: file.bytes, mime: file.mime };
+    if (!this.api) throw ops.notConnected();
+    return ops.readImage(this.ref(), this.api, agentId, path);
   }
 
   /** Daemon facts for the Hosts page: version, uptime, providers with installed versions. */
-  /**
-   * Runs a short read-only command on the host in a throwaway Paseo terminal and returns what it printed.
-   * The command prints `done` when finished, then sleeps so the output can be captured; the terminal is killed after.
-   */
+  /** Runs a short read-only command on the host in a throwaway terminal and returns what it printed (see hostOps). */
   async runProbe(command: string, args: string[], done: string, timeoutMs = 90_000): Promise<string> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const c = this.client as Any;
-    // Paseo needs a workspace for a terminal, but the folder can be anything that exists. A workspace's
-    // own folder may be gone, so use /tmp, or on Windows the folder of the most recently active agent.
-    const recent = [...this.agents.values()]
-      .filter((a) => a.cwd && !a.archivedAt && a.workspaceId && this.workspaces.has(a.workspaceId))
-      .sort((x, y) => String(y.updatedAt ?? "").localeCompare(String(x.updatedAt ?? "")))[0];
-    const ws = (recent?.workspaceId ? this.workspaces.get(recent.workspaceId) : null) ?? [...this.workspaces.values()].find((w) => w.directory) ?? null;
-    if (!ws) throw new Error("이 호스트에 워크스페이스가 없어 조회할 수 없습니다.");
-    const cwd = this.isWindows ? (recent?.cwd ?? ws.directory) : "/tmp";
-    const r: Any = await c.createTerminal(cwd, "agent-hub usage", undefined, {
-      workspaceId: ws.id,
-      command,
-      args,
-      size: { rows: 60, cols: 400 },
-    });
-    const id = r?.terminal?.id;
-    if (!id) throw new Error(r?.error || "터미널을 열지 못했습니다.");
-    try {
-      const until = Date.now() + timeoutMs;
-      for (;;) {
-        await new Promise((res) => setTimeout(res, 1500));
-        const cap: Any = await c.captureTerminal(id, { start: 0, stripAnsi: true });
-        const text = ((cap?.lines ?? []) as string[]).join("\n");
-        if (text.includes(done)) return text;
-        if (Date.now() > until) throw new Error("조회 시간이 초과됐습니다.");
-      }
-    } finally {
-      await c.killTerminal(id).catch(() => {});
-    }
+    return ops.runProbe(this.ref(), command, args, done, timeoutMs);
+  }
+
+  /** What the operations in hostOps need; throws when the host is not connected. */
+  private ref(): HostRef {
+    if (!this.client) throw ops.notConnected();
+    return { raw: this.client as unknown as RawClient, agents: this.agents, workspaces: this.workspaces, isWindows: this.isWindows };
   }
 
   /** True when the host's folders look like Windows paths. */
@@ -584,145 +550,56 @@ export class HostConnection {
     };
   }
 
-  async daemonInfo(): Promise<unknown> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const c = this.client as Any;
-    const status: Any = await c.getDaemonStatus();
-    const providers = await Promise.all(
-      ((status?.providers ?? []) as Any[]).map(async (p) => {
-        if (!p.available) return { provider: p.provider, available: false, version: null, canUpdate: false };
-        try {
-          const r: Any = await c.inspectProviderInstallation(p.provider);
-          return {
-            provider: p.provider,
-            available: true,
-            version: r?.installation?.inspection?.version ?? null,
-            canUpdate: Boolean(r?.installation?.canUpdate),
-          };
-        } catch {
-          return { provider: p.provider, available: true, version: null, canUpdate: false };
-        }
-      }),
-    );
-    return {
-      version: status?.version ?? null,
-      startedAt: status?.startedAt ?? null,
-      relay: Boolean(status?.relay?.enabled),
-      tailscale: status?.tailscale?.state ?? null,
-      providers,
-    };
+  /** Daemon facts for the Hosts page: version, uptime, providers with installed versions. */
+  daemonInfo(): Promise<unknown> {
+    return ops.daemonInfo(this.ref());
   }
 
   /** Maintenance calls on the daemon. Each one is a deliberate user action from the Hosts page. */
-  async maintain(action: "check" | "update-provider" | "update-daemon" | "restart", provider?: string): Promise<unknown> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const c = this.client as Any;
-    if (action === "check") return (await c.checkProviderUpdates(provider))?.updateCheck ?? null;
-    if (action === "update-provider") return c.updateProvider(provider);
-    if (action === "update-daemon") return c.updateDaemon();
-    return c.restartServer("Requested from the agent hub");
+  maintain(action: "check" | "update-provider" | "update-daemon" | "restart", provider?: string): Promise<unknown> {
+    return ops.maintain(this.ref(), action, provider);
   }
 
   /** On/off switches a new agent of this provider would offer (for example ACP "auto_accept"). */
-  async providerToggles(provider: string, cwd: string): Promise<Array<{ key: string; label: string; description: string | null }>> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const r: Any = await (this.client as Any).listProviderControls({ provider, cwd });
-    return ((r?.controls ?? []) as Any[])
-      .filter((c) => c?.type === "toggle" && typeof c.key === "string")
-      .map((c) => ({ key: c.key, label: c.label ?? c.key, description: c.description ?? null }));
+  providerToggles(provider: string, cwd: string): Promise<Array<{ key: string; label: string; description: string | null }>> {
+    return ops.providerToggles(this.ref(), provider, cwd);
   }
 
   private usageCache: { at: number; value: unknown } | null = null;
-  /**
-   * Provider plan limits from the daemon's usage reports (one per signed-in account), including the
-   * ones that have no numbers and why. Older daemons only have the legacy list. Cached 2 minutes.
-   */
+  /** Provider plan limits per signed-in account (see hostOps). Cached 2 minutes. */
   async providerUsage(force = false): Promise<unknown> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    const ref = this.ref();
     if (!force && this.usageCache && Date.now() - this.usageCache.at < 120_000) return this.usageCache.value;
-    const c = this.client as Any;
-    let value: unknown;
-    if (typeof c.listUsageReports === "function") {
-      const r: Any = await c.listUsageReports({ forceRefresh: force });
-      value = ((r?.reports ?? []) as Any[]).map((rep) => {
-        const body = rep.report ?? {};
-        const account = rep.account?.label ? ` (${rep.account.label})` : "";
-        return {
-          providerId: rep.sourceId,
-          displayName: `${rep.sourceLabel ?? rep.sourceId}${account}`,
-          status: body.status ?? "unknown",
-          planLabel: body.planLabel ?? null,
-          windows: body.windows ?? rep.lastSuccessful?.report?.windows ?? [],
-          balances: body.balances ?? rep.lastSuccessful?.report?.balances ?? [],
-          details: body.details ?? [],
-          error:
-            body.status === "available"
-              ? null
-              : body.status === "unavailable"
-                ? body.problem?.kind === "expired"
-                  ? "로그인 만료"
-                  : body.problem?.kind === "no_quota"
-                    ? `한도 정보 없음${body.problem.detail ? ` (${body.problem.detail})` : ""}`
-                    : "조회 거부됨"
-                : body.status === "not_fetched"
-                  ? "아직 조회 안 됨"
-                  : (body.error ?? "조회 실패"),
-          fetchedAt: rep.successfulAt ?? rep.fetchedAt ?? null,
-        };
-      });
-    } else {
-      const payload: Any = await c.listProviderUsage();
-      value = payload?.providers ?? [];
-    }
+    const value = await ops.providerUsage(ref, force);
     this.usageCache = { at: Date.now(), value };
     return value;
   }
 
-  /**
-   * Files in the agent's working folder. Paths are relative to it; the daemon refuses anything
-   * outside it, so the hub never chooses the root itself.
-   */
-  async listFiles(agentId: string, path: string): Promise<unknown> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const cwd = this.agents.get(agentId)?.cwd;
-    if (!cwd) throw Object.assign(new Error("Unknown agent"), { statusCode: 404 });
-    const dir: Any = await (this.client as Any).listDirectory(cwd, path || ".");
-    return { root: cwd, path: dir?.path ?? path, entries: dir?.entries ?? [] };
+  /** Files in the agent's working folder; the daemon refuses anything outside it. */
+  listFiles(agentId: string, path: string): Promise<unknown> {
+    return ops.listFiles(this.ref(), agentId, path);
   }
 
-  async readAgentFile(agentId: string, path: string, maxBytes: number): Promise<{ bytes: Uint8Array; mime: string; size: number; kind: string }> {
-    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const cwd = this.agents.get(agentId)?.cwd;
-    if (!cwd) throw Object.assign(new Error("Unknown agent"), { statusCode: 404 });
-    const f: Any = await (this.client as Any).readFile(cwd, path, undefined, maxBytes, 30_000);
-    return { bytes: f.bytes, mime: f.mime ?? "application/octet-stream", size: f.size ?? f.bytes?.length ?? 0, kind: f.kind ?? "binary" };
+  readAgentFile(agentId: string, path: string, maxBytes: number) {
+    return ops.readAgentFile(this.ref(), agentId, path, maxBytes);
   }
 
   /** Counts from the last 500 timeline items. */
-  async agentStats(agentId: string): Promise<{ messages: number; replies: number; tools: number; since: string | null; partial: boolean }> {
-    if (!this.api) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    const page: Any = await this.api.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 500, projection: "projected" } as any);
-    const entries: Any[] = page.entries ?? [];
-    const count = (type: string) => entries.filter((e) => e.item?.type === type).length;
-    return {
-      messages: count("user_message"),
-      replies: count("assistant_message"),
-      tools: count("tool_call"),
-      since: entries[0]?.timestamp ?? null,
-      partial: Boolean(page.hasOlder),
-    };
+  async agentStats(agentId: string) {
+    if (!this.api) throw ops.notConnected();
+    return ops.agentStats(this.api, agentId);
   }
 
   async setWorkspaceTitle(workspaceId: string, title: string | null): Promise<void> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    await (this.client as Any).setWorkspaceTitle(workspaceId, title);
+    await this.client.setWorkspaceTitle(workspaceId, title);
   }
 
   /** Low-level daemon calls the high-level SDK does not expose. */
   /** Brings an archived agent back (Paseo's "reload agent"), with its conversation. */
   async unarchive(agentId: string): Promise<void> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    await (this.client as Any).refreshAgent(agentId);
+    await this.client.refreshAgent(agentId);
   }
 
   async control(
@@ -743,7 +620,7 @@ export class HostConnection {
   /** Renames an agent on its daemon (Paseo calls the display name "name"). */
   async rename(agentId: string, name: string): Promise<void> {
     if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    await (this.client as Any).updateAgent(agentId, { name });
+    await this.client.updateAgent(agentId, { name });
   }
 
   private async observeDirectory(api: PaseoApi): Promise<void> {
@@ -846,171 +723,5 @@ export class HostConnection {
     this.agents.clear();
     this.workspaces.clear();
     if (hadAgents) this.emit("agents", { hostId: this.saved.id, agents: [] });
-  }
-}
-
-interface TimelineWatch {
-  listeners: Set<(event: unknown) => void>;
-  release: () => unknown;
-}
-
-export class HostManager extends EventEmitter {
-  private readonly connections = new Map<string, HostConnection>();
-  readonly held = new HeldStore((items) => this.emit("held", items));
-  readonly turns = new TurnStore((items) => this.emit("turns", items));
-  private readonly timelines = new Map<string, TimelineWatch>();
-
-  constructor(private readonly store: HostStore) {
-    super();
-    this.setMaxListeners(0);
-  }
-
-  async start(): Promise<void> {
-    for (const saved of await this.store.load()) this.spawn(saved);
-  }
-
-  /** Drops every connection and reconnects from storage (used after a restore). */
-  async reload(): Promise<void> {
-    await this.stop();
-    this.connections.clear();
-    await this.start();
-  }
-
-  private spawn(saved: SavedHost): void {
-    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload), this.held, this.turns);
-    this.connections.set(saved.id, connection);
-    connection.start();
-  }
-
-  hosts(): HostView[] {
-    return [...this.connections.values()].map((connection) => connection.view());
-  }
-
-  agents(): AgentView[] {
-    return [...this.connections.values()].flatMap((connection) => [...connection.agents.values()]);
-  }
-
-  workspaces(): WorkspaceView[] {
-    return [...this.connections.values()].flatMap((connection) => [...connection.workspaces.values()]);
-  }
-
-  /** Returns a connected API for a host or throws a 503-style error. */
-  async controlAgent(
-    hostId: string,
-    agentId: string | string[],
-    action: { mode?: string; stop?: boolean; seen?: boolean; model?: string; thinking?: string | null },
-  ): Promise<void> {
-    const connection = this.connections.get(hostId);
-    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
-    await connection.control(agentId, action);
-  }
-
-  connection(hostId: string): HostConnection {
-    const connection = this.connections.get(hostId);
-    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
-    return connection;
-  }
-
-  async renameAgent(hostId: string, agentId: string, name: string): Promise<void> {
-    const connection = this.connections.get(hostId);
-    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
-    await connection.rename(agentId, name);
-  }
-
-  api(hostId: string): PaseoApi {
-    const connection = this.connections.get(hostId);
-    if (!connection) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
-    if (!connection.api) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
-    return connection.api;
-  }
-
-  /** Connects once first, so password problems surface before anything is saved. */
-  private async verify(connection: string, ignoreId?: string): Promise<{ hostname: string | null }> {
-    const result = await probeConnection(connection);
-    if (!result.ok) {
-      throw Object.assign(new Error(result.message), {
-        statusCode: result.code === "invalid_connection" ? 400 : 422,
-        code: result.code,
-        detail: result.detail,
-      });
-    }
-    const duplicate = result.serverId
-      ? [...this.connections.values()].find((c) => c.saved.id !== ignoreId && c.serverId === result.serverId)
-      : undefined;
-    if (duplicate) {
-      throw Object.assign(new Error(`이미 "${duplicate.saved.label}"(으)로 추가된 서버입니다.`), { statusCode: 409, code: "duplicate" });
-    }
-    return { hostname: result.hostname };
-  }
-
-  async add(input: { label: string; connection: string }): Promise<HostView> {
-    const { hostname } = await this.verify(input.connection);
-    const saved = await this.store.add({ connection: input.connection, label: input.label.trim() || hostname || "" });
-    this.spawn(saved);
-    return this.connections.get(saved.id)!.view();
-  }
-
-  async update(
-    id: string,
-    input: { label?: string; connection?: string; password?: string; enabled?: boolean },
-  ): Promise<HostView> {
-    const current = this.store.get(id);
-    if (!current) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
-    const { password, ...patch } = input;
-    if (password !== undefined && patch.connection === undefined) patch.connection = withPassword(current.connection, password);
-    if (patch.connection !== undefined) await this.verify(patch.connection, id);
-    const saved = await this.store.update(id, patch);
-    const existing = this.connections.get(id);
-    const reconnect = patch.connection !== undefined || patch.enabled !== undefined;
-    if (existing && reconnect) {
-      await existing.stop();
-      this.connections.delete(id);
-      this.spawn(saved);
-    } else if (existing) {
-      existing.saved = saved;
-      this.emit("host", existing.view());
-    }
-    return this.connections.get(id)!.view();
-  }
-
-  async remove(id: string): Promise<void> {
-    await this.connections.get(id)?.stop();
-    this.connections.delete(id);
-    await this.store.remove(id);
-    this.emit("host_rm", { hostId: id });
-  }
-
-  /** Shares one daemon timeline subscription per agent across browsers. */
-  watchTimeline(hostId: string, agentId: string, listener: (event: unknown) => void): () => void {
-    const key = `${hostId}:${agentId}`;
-    let watch = this.timelines.get(key);
-    if (!watch) {
-      const listeners = new Set<(event: unknown) => void>();
-      const unsubscribe = this.api(hostId).agents.ref(agentId).timeline.subscribe((update: Any) => {
-        for (const fn of listeners) fn(update);
-      });
-      watch = { listeners, release: unsubscribe };
-      this.timelines.set(key, watch);
-    }
-    watch.listeners.add(listener);
-    return () => {
-      const current = this.timelines.get(key);
-      if (!current) return;
-      current.listeners.delete(listener);
-      if (current.listeners.size === 0) {
-        this.timelines.delete(key);
-        try {
-          current.release();
-        } catch {
-          /* connection already closed */
-        }
-      }
-    };
-  }
-
-  async stop(): Promise<void> {
-    for (const watch of this.timelines.values()) watch.release();
-    this.timelines.clear();
-    await Promise.all([...this.connections.values()].map((connection) => connection.stop()));
   }
 }

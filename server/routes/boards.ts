@@ -16,12 +16,12 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   });
   app.patch("/api/boards/groups/:groupId", async (request) => {
     const body = z.object({ name: z.string().max(60).optional(), color: colorInput.optional(), hidden: z.boolean().optional() }).parse(request.body);
-    await boards.updateGroup((request.params as Any).groupId, body);
+    await boards.updateGroup((request.params as Record<string, string>).groupId, body);
     publishBoards();
     return boards.get();
   });
   app.delete("/api/boards/groups/:groupId", async (request) => {
-    await boards.removeGroup((request.params as Any).groupId);
+    await boards.removeGroup((request.params as Record<string, string>).groupId);
     publishBoards();
     return boards.get();
   });
@@ -114,7 +114,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   });
   app.post("/api/favorites/actions/:id", async (request) => {
     const { run } = z.object({ run: z.boolean() }).parse(request.body);
-    return { result: await controller.decide((request.params as Any).id, run) };
+    return { result: await controller.decide((request.params as Record<string, string>).id, run) };
   });
 
   app.put("/api/boards/favorites", async (request) => {
@@ -134,7 +134,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   });
   /** Takes a controller off the saved list; the agent itself stays. */
   app.delete("/api/boards/controllers/:key", async (request) => {
-    const key = z.string().min(3).max(300).parse((request.params as Any).key);
+    const key = z.string().min(3).max(300).parse((request.params as Record<string, string>).key);
     await boards.removeController(key);
     controller.reset(key);
     // Off the chat tabs: alerts no longer go to it (unless it is a favorite too).
@@ -146,7 +146,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     return { ok: true };
   });
   app.put("/api/hosts/:hostId/agents/:agentId/favorite", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { on } = z.object({ on: z.boolean() }).parse(request.body);
     const key = `${hostId}:${agentId}`;
     // Starring a chat agent moves it to the favorites (the two groups stay apart).
@@ -161,7 +161,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     return { ok: true };
   });
   app.put("/api/hosts/:hostId/agents/:agentId/note", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { text } = z.object({ text: z.string().max(4000) }).parse(request.body);
     await boards.setNote(hostId, agentId, text);
     publishBoards();

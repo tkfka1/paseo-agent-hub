@@ -4,7 +4,7 @@ import { usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
 import { disablePush, enablePush, pushState, type PushState } from "../push";
 import type { ProviderInfo } from "../types";
-import { BackupPanel, RulesPanel } from "./Hosts";
+import { BackupPanel, RulesPanel } from "./hosts/Panels";
 import { AutomationPanel } from "../automation";
 import { recordsApi } from "../records";
 

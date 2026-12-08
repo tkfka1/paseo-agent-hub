@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HostManager } from "./hosts.js";
+import type { HostManager } from "./hostManager.js";
 import type { AgentView } from "./views.js";
 import type { BoardStore } from "./boards.js";
 import type { Storage } from "./storage.js";

@@ -27,7 +27,7 @@ export class TurnStore {
 }
 
 /** Attached images of a held message, handed to Paseo with it (same shape as a send). */
-export type HeldImages = { images: Array<Record<string, unknown>>; messageId: string };
+export type HeldImages = { images: Array<{ data: string; mimeType: string }>; messageId: string };
 type HeldItem = { id: string; text: string; at: string } & Partial<HeldImages>;
 
 export class HeldStore {

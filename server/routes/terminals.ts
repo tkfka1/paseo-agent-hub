@@ -4,17 +4,17 @@ import type { Any, Ctx } from "./ctx.js";
 /** Routes: terminals. */
 export async function terminalsRoutes(app: FastifyInstance, { manager }: Ctx): Promise<void> {
   app.get("/api/hosts/:hostId/workspaces/:workspaceId/terminals", async (request) => {
-    const { hostId, workspaceId } = request.params as Any;
+    const { hostId, workspaceId } = request.params as Record<string, string>;
     const result: Any = await manager.api(hostId).terminals.list({ workspaceId });
     return result.entries;
   });
   app.post("/api/hosts/:hostId/workspaces/:workspaceId/terminals", async (request) => {
-    const { hostId, workspaceId } = request.params as Any;
+    const { hostId, workspaceId } = request.params as Record<string, string>;
     const handle: Any = await manager.api(hostId).terminals.create({ workspaceId, size: { rows: 40, cols: 120 } } as any);
     return handle.current();
   });
   app.delete("/api/hosts/:hostId/terminals/:terminalId", async (request) => {
-    const { hostId, terminalId } = request.params as Any;
+    const { hostId, terminalId } = request.params as Record<string, string>;
     await manager.api(hostId).terminals.ref(terminalId).kill();
     return { ok: true };
   });
@@ -24,8 +24,8 @@ export async function terminalsRoutes(app: FastifyInstance, { manager }: Ctx): P
    * {t:"in", d} keystrokes or {t:"resize", rows, cols}.
    */
   app.get("/api/hosts/:hostId/terminals/:terminalId/stream", { websocket: true }, (socket, request) => {
-    const { hostId, terminalId } = request.params as Any;
-    const q = request.query as Any;
+    const { hostId, terminalId } = request.params as Record<string, string>;
+    const q = request.query as Record<string, string | undefined>;
     const size = { rows: Math.max(5, Math.min(300, Number(q.rows) || 30)), cols: Math.max(10, Math.min(500, Number(q.cols) || 100)) };
     let term: ReturnType<ReturnType<typeof manager.connection>["openTerminal"]> | null = null;
     try {

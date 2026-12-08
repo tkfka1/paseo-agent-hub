@@ -7,7 +7,7 @@
  * Everything is stored under the key "automation".
  */
 import { randomUUID } from "node:crypto";
-import type { HostManager } from "./hosts.js";
+import type { HostManager } from "./hostManager.js";
 import type { Storage } from "./storage.js";
 
 type Any = Record<string, any>;

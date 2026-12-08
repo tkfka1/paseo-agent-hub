@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { Any, Ctx } from "./ctx.js";
+import type { Ctx } from "./ctx.js";
 import { z } from "zod";
 
 /** Routes: auto-approve rules. */
@@ -17,11 +17,11 @@ export async function autoapproveRoutes(app: FastifyInstance, { autoApprover }: 
     return autoApprover.add({ scope: body.scope, tool: body.tool, ...(body.commandPrefix?.trim() ? { commandPrefix: body.commandPrefix } : {}) });
   });
   app.patch("/api/auto-approve/:id", async (request) => {
-    await autoApprover.update((request.params as Any).id, z.object({ enabled: z.boolean().optional() }).parse(request.body));
+    await autoApprover.update((request.params as Record<string, string>).id, z.object({ enabled: z.boolean().optional() }).parse(request.body));
     return { ok: true };
   });
   app.delete("/api/auto-approve/:id", async (request) => {
-    await autoApprover.remove((request.params as Any).id);
+    await autoApprover.remove((request.params as Record<string, string>).id);
     return { ok: true };
   });
 }

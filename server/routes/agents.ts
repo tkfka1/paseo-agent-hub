@@ -10,7 +10,7 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
   app.get("/api/state", async () => ({ hosts: manager.hosts(), agents: manager.agents(), workspaces: manager.workspaces() }));
 
   app.get("/api/hosts/:hostId/archived", async (request) => {
-    const { hostId } = request.params as Any;
+    const { hostId } = request.params as Record<string, string>;
     const result = await manager.api(hostId).agents.list({
       filter: { includeArchived: true },
       sort: [{ key: "updated_at", direction: "desc" }],
@@ -20,13 +20,13 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
   });
 
   app.post("/api/hosts/:hostId/agents/:agentId/mode", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { modeId } = z.object({ modeId: z.string().min(1).max(100) }).parse(request.body);
     await manager.controlAgent(hostId, agentId, { mode: modeId });
     return { ok: true };
   });
   app.post("/api/hosts/:hostId/agents/:agentId/seen", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     await manager.controlAgent(hostId, agentId, { seen: true });
     return { ok: true };
   });
@@ -38,18 +38,18 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     return { ok: true };
   });
   app.post("/api/hosts/:hostId/agents/:agentId/options", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const patch = z.record(z.string().regex(/^[a-z0-9_.-]{1,60}$/i), z.union([z.boolean(), z.string().max(200), z.null()])).parse(request.body);
     await manager.api(hostId).agents.ref(agentId).setOptions(patch);
     return { ok: true };
   });
   app.delete("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
-    const { hostId, agentId, id } = request.params as Any;
+    const { hostId, agentId, id } = request.params as Record<string, string>;
     return { withdrawn: await manager.connection(hostId).withdrawQueued(agentId, id) };
   });
   // Model and thinking level. Paseo applies them to a running agent too; the current turn keeps going and the next one uses them.
   app.post("/api/hosts/:hostId/agents/:agentId/model", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const body = z.object({ modelId: z.string().min(1).max(200).optional(), thinkingOptionId: z.string().max(100).nullable().optional() }).parse(request.body);
     await manager.controlAgent(hostId, agentId, {
       ...(body.modelId ? { model: body.modelId } : {}),
@@ -58,23 +58,23 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     return { ok: true };
   });
   app.post("/api/hosts/:hostId/agents/:agentId/queued/:id/promote", async (request) => {
-    const { hostId, agentId, id } = request.params as Any;
+    const { hostId, agentId, id } = request.params as Record<string, string>;
     const { behavior } = z.object({ behavior: z.enum(["steer", "interrupt"]) }).parse(request.body);
     return { promoted: await manager.connection(hostId).promoteQueued(agentId, id, behavior) };
   });
   app.put("/api/hosts/:hostId/agents/:agentId/queued/:id", async (request) => {
-    const { hostId, agentId, id } = request.params as Any;
+    const { hostId, agentId, id } = request.params as Record<string, string>;
     const { text } = z.object({ text: z.string().trim().min(1).max(200_000) }).parse(request.body);
     await manager.connection(hostId).editQueued(agentId, id, text);
     return { ok: true };
   });
   app.post("/api/hosts/:hostId/agents/:agentId/unarchive", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     await manager.connection(hostId).unarchive(agentId);
     return { ok: true };
   });
   app.post("/api/hosts/:hostId/agents/:agentId/stop", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     await manager.controlAgent(hostId, agentId, { stop: true });
     return { ok: true };
   });
@@ -83,20 +83,20 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
    * A running turn is interrupted. The conversation stays.
    */
   app.post("/api/hosts/:hostId/agents/:agentId/reload", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     await manager.api(hostId).agents.ref(agentId).reload();
     timelineCache.forget(hostId, agentId);
     return { ok: true };
   });
   app.post("/api/hosts/:hostId/agents/:agentId/rename", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const body = z.object({ name: z.string().trim().min(1, "이름을 입력해 주세요.").max(200) }).parse(request.body);
     await manager.renameAgent(hostId, agentId, body.name);
     return { ok: true };
   });
   app.get("/api/hosts/:hostId/agents/:agentId/timeline", async (request) => {
-    const { hostId, agentId } = request.params as Any;
-    const query = request.query as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
+    const query = request.query as Record<string, string | undefined>;
     // The latest page: from the hub's memory when it is certainly current, otherwise from the host (and kept).
     if (!query.cursor && Number(query.limit ?? 150) === 150) {
       const cached = query.fresh ? undefined : timelineCache.get(hostId, agentId);
@@ -117,7 +117,7 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
 
   /** 다시 보내기: the agent's last user message again (after an error). Images are not re-sent. */
   app.post("/api/hosts/:hostId/agents/:agentId/retry", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const page: Any = await manager.api(hostId).agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 200, projection: "projected" } as any);
     const last = [...(page.entries ?? [])].reverse().find((e: Any) => e.item?.type === "user_message" && String(e.item.text ?? "").trim());
     if (!last) throw Object.assign(new Error("다시 보낼 메시지가 없습니다."), { statusCode: 404 });
@@ -128,7 +128,7 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
 
   /** One tool call in full (the list clips long output). */
   app.get("/api/hosts/:hostId/agents/:agentId/tool/:callId", async (request) => {
-    const { hostId, agentId, callId } = request.params as Any;
+    const { hostId, agentId, callId } = request.params as Record<string, string>;
     let item = fullToolCall(hostId, agentId, callId);
     if (!item) {
       // Not seen since the hub started: look for it in the recent timeline.
@@ -144,7 +144,7 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     data: z.string().max(14_000_000).regex(/^[A-Za-z0-9+/=]+$/),
   });
   app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 1024 }, async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { text, images, thumbs: previews, behavior, oneByOne } = z
       .object({
         text: z.string().max(200_000),
@@ -185,7 +185,7 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
   });
 
   app.get("/api/hosts/:hostId/agents/:agentId/image", async (request, reply) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { path } = z.object({ path: z.string().min(1).max(4096) }).parse(request.query);
     const image = await manager.connection(hostId).readImage(agentId, path);
     reply.header("content-type", image.mime);
@@ -195,20 +195,20 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
   });
 
   app.post("/api/hosts/:hostId/workspaces/:workspaceId/title", async (request) => {
-    const { hostId, workspaceId } = request.params as Any;
+    const { hostId, workspaceId } = request.params as Record<string, string>;
     const { title } = z.object({ title: z.string().trim().max(200) }).parse(request.body);
     await manager.connection(hostId).setWorkspaceTitle(workspaceId, title || null);
     return { ok: true };
   });
 
   app.get("/api/hosts/:hostId/agents/:agentId/stats", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     return manager.connection(hostId).agentStats(agentId);
   });
 
-  app.get("/api/hosts/:hostId/info", async (request) => manager.connection((request.params as Any).hostId).daemonInfo());
+  app.get("/api/hosts/:hostId/info", async (request) => manager.connection((request.params as Record<string, string>).hostId).daemonInfo());
   app.post("/api/hosts/:hostId/maintain", async (request) => {
-    const { hostId } = request.params as Any;
+    const { hostId } = request.params as Record<string, string>;
     const body = z
       .object({ action: z.enum(["check", "update-provider", "update-daemon", "restart"]), provider: z.string().max(50).optional() })
       .refine((b) => (b.action === "check" || b.action === "update-provider" ? Boolean(b.provider) : true), "provider required")

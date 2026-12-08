@@ -1,41 +1,41 @@
 import type { FastifyInstance } from "fastify";
-import type { Any, Ctx } from "./ctx.js";
+import type { Ctx } from "./ctx.js";
 import { z } from "zod";
 
 /** Routes: 메모장, 아이디어, 위키. */
 export async function recordsRoutes(app: FastifyInstance, { records }: Ctx): Promise<void> {
   const kind = z.enum(["notes", "ideas", "wiki"]);
-  app.get("/api/records/:kind", async (request) => ({ items: records.list(kind.parse((request.params as Any).kind)) }));
+  app.get("/api/records/:kind", async (request) => ({ items: records.list(kind.parse((request.params as Record<string, string>).kind)) }));
 
   app.post("/api/records/notes", async (request) =>
     records.addNote(z.object({ title: z.string().max(200).optional(), body: z.string().max(200_000).optional(), pinned: z.boolean().optional() }).parse(request.body)),
   );
   app.patch("/api/records/notes/:id", async (request) =>
-    records.updateNote((request.params as Any).id, z.object({ title: z.string().max(200).optional(), body: z.string().max(200_000).optional(), pinned: z.boolean().optional() }).parse(request.body)),
+    records.updateNote((request.params as Record<string, string>).id, z.object({ title: z.string().max(200).optional(), body: z.string().max(200_000).optional(), pinned: z.boolean().optional() }).parse(request.body)),
   );
 
   const idea = z.object({ title: z.string().max(200).optional(), body: z.string().max(100_000).optional(), category: z.string().max(40).optional(), status: z.string().max(20).optional() });
   app.post("/api/records/ideas", async (request) => records.addIdea(idea.parse(request.body)));
-  app.patch("/api/records/ideas/:id", async (request) => records.updateIdea((request.params as Any).id, idea.parse(request.body)));
+  app.patch("/api/records/ideas/:id", async (request) => records.updateIdea((request.params as Record<string, string>).id, idea.parse(request.body)));
   app.post("/api/records/ideas/:id/comments", async (request) =>
-    records.addComment((request.params as Any).id, z.object({ body: z.string().min(1).max(10_000) }).parse(request.body).body),
+    records.addComment((request.params as Record<string, string>).id, z.object({ body: z.string().min(1).max(10_000) }).parse(request.body).body),
   );
   app.delete("/api/records/ideas/:id/comments/:commentId", async (request) => {
-    const { id, commentId } = request.params as Any;
+    const { id, commentId } = request.params as Record<string, string>;
     return records.removeComment(id, commentId);
   });
 
   const wiki = z.object({ title: z.string().max(200).optional(), tag: z.string().max(40).optional(), content: z.string().max(500_000).optional() });
   app.post("/api/records/wiki", async (request) => records.addWiki(wiki.parse(request.body)));
-  app.patch("/api/records/wiki/:id", async (request) => records.updateWiki((request.params as Any).id, wiki.parse(request.body)));
-  app.get("/api/records/wiki/:id/history", async (request) => ({ versions: records.wikiHistory((request.params as Any).id) }));
+  app.patch("/api/records/wiki/:id", async (request) => records.updateWiki((request.params as Record<string, string>).id, wiki.parse(request.body)));
+  app.get("/api/records/wiki/:id/history", async (request) => ({ versions: records.wikiHistory((request.params as Record<string, string>).id) }));
   app.post("/api/records/wiki/:id/restore", async (request) =>
-    records.restoreWiki((request.params as Any).id, z.object({ at: z.string().max(40) }).parse(request.body).at),
+    records.restoreWiki((request.params as Record<string, string>).id, z.object({ at: z.string().max(40) }).parse(request.body).at),
   );
 
   app.delete("/api/records/:kind/:id", async (request) => {
-    const { id } = request.params as Any;
-    await records.remove(kind.parse((request.params as Any).kind), id);
+    const { id } = request.params as Record<string, string>;
+    await records.remove(kind.parse((request.params as Record<string, string>).kind), id);
     return { ok: true };
   });
 

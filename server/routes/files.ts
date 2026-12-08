@@ -10,13 +10,13 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
     .max(4096)
     .refine((p) => !p.split(/[\\/]/).includes("..") && !/^([\\/]|[a-zA-Z]:)/.test(p), "invalid path");
   app.get("/api/hosts/:hostId/agents/:agentId/files", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { path } = z.object({ path: filePath.optional() }).parse(request.query);
     return manager.connection(hostId).listFiles(agentId, path ?? ".");
   });
   const PREVIEW_BYTES = 1_000_000;
   app.get("/api/hosts/:hostId/agents/:agentId/file", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { path } = z.object({ path: filePath.min(1) }).parse(request.query);
     const f = await manager.connection(hostId).readAgentFile(agentId, path, PREVIEW_BYTES + 1);
     const truncated = f.bytes.length > PREVIEW_BYTES || f.size > PREVIEW_BYTES;
@@ -31,7 +31,7 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
     };
   });
   app.get("/api/hosts/:hostId/agents/:agentId/file/raw", async (request, reply) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const { path, download } = z.object({ path: filePath.min(1), download: z.string().optional() }).parse(request.query);
     const f = await manager.connection(hostId).readAgentFile(agentId, path, 50_000_000);
     const name = path.split("/").pop() || "file";
@@ -45,7 +45,7 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
   });
 
   app.get("/api/hosts/:hostId/providers/:provider/modes", async (request) => {
-    const { hostId, provider } = request.params as Any;
+    const { hostId, provider } = request.params as Record<string, string>;
     const { cwd } = z.object({ cwd: z.string().max(4096).optional() }).parse(request.query);
     return { modes: await manager.connection(hostId).providerModes(provider, cwd) };
   });
@@ -62,7 +62,7 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
   });
 
   app.post("/api/hosts/:hostId/agents/:agentId/permission", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     const body = z
       .object({
         requestId: z.string().min(1),
@@ -87,12 +87,12 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
   });
 
   app.post("/api/hosts/:hostId/agents/:agentId/archive", async (request) => {
-    const { hostId, agentId } = request.params as Any;
+    const { hostId, agentId } = request.params as Record<string, string>;
     return manager.api(hostId).agents.ref(agentId).archive();
   });
 
   app.get("/api/hosts/:hostId/providers", async (request) => {
-    const { hostId } = request.params as Any;
+    const { hostId } = request.params as Record<string, string>;
     const snapshot: Any = await manager.api(hostId).providers.snapshot();
     return readyProviders(snapshot.entries);
   });
@@ -102,7 +102,7 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
    * Returns the ready ones (as GET) and the others with their state, so the page can say why one is missing.
    */
   app.post("/api/hosts/:hostId/providers/refresh", async (request) => {
-    const { hostId } = request.params as Any;
+    const { hostId } = request.params as Record<string, string>;
     const providers = manager.api(hostId).providers;
     await providers.refresh();
     const snapshot: Any = await providers.waitForReady({ timeoutMs: 45_000 } as any).catch(() => providers.snapshot());
@@ -133,7 +133,7 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
   }
 
   app.post("/api/hosts/:hostId/agents", async (request) => {
-    const { hostId } = request.params as Any;
+    const { hostId } = request.params as Record<string, string>;
     const body = z
       .object({
         provider: z.string().min(1),

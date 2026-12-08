@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { Any, Ctx } from "./ctx.js";
+import type { Ctx } from "./ctx.js";
 import { z } from "zod";
 import { buildDirectConnection, withPassword } from "../probe.js";
 
@@ -28,7 +28,7 @@ export async function hostsRoutes(app: FastifyInstance, { manager, boards, publi
     return manager.add({ label: body.label, connection });
   });
   app.patch("/api/hosts/:hostId", async (request) => {
-    const { hostId } = request.params as Any;
+    const { hostId } = request.params as Record<string, string>;
     const patch = z
       .object({
         label: z.string().max(80).optional(),
@@ -40,7 +40,7 @@ export async function hostsRoutes(app: FastifyInstance, { manager, boards, publi
     return manager.update(hostId, patch);
   });
   app.delete("/api/hosts/:hostId", async (request) => {
-    const { hostId } = request.params as Any;
+    const { hostId } = request.params as Record<string, string>;
     await manager.remove(hostId);
     await boards.forgetHost(hostId);
     manager.held.forgetHost(hostId);

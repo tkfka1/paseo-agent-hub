@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
 import { config } from "./config.js";
-import { HostManager } from "./hosts.js";
+import { HostManager } from "./hostManager.js";
 import { BoardStore } from "./boards.js";
 import { LocalUsage } from "./localusage.js";
 import { AutoApprover } from "./autoapprove.js";

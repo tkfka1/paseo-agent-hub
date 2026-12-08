@@ -8,7 +8,7 @@
  * restart just starts with an empty cache.
  */
 import type { BoardStore } from "./boards.js";
-import type { HostManager } from "./hosts.js";
+import type { HostManager } from "./hostManager.js";
 import { slimEntries } from "./timeline.js";
 import { toAgentView, type AgentView } from "./views.js";
 
