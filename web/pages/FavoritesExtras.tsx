@@ -152,9 +152,8 @@ export function AlertKinds({ config, save, compact }: { config: FavoritesConfig;
 }
 
 const OP_LABEL: Record<string, string> = { "*": "모든 동작", send: "보내기", stop: "멈추기", permission: "권한 응답" };
-const MODE_LABEL: Record<string, string> = { queue: "끝나면 보내기", steer: "지금 끼어들기", interrupt: "멈추고 보내기" };
 
-/** 알림, 담당·맥락 (current controller), 자동 허용 규칙, 이어 달리기. */
+/** 알림, 담당·맥락 (current controller), 자동 허용 규칙. */
 export function ControllerSettings({
   config,
   favorites,
@@ -177,7 +176,6 @@ export function ControllerSettings({
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   const [rule, setRule] = useState({ op: "send", agent: "*", from: "*" });
-  const [relay, setRelay] = useState({ from: "", to: "", template: "{title}의 결과입니다:\n\n{reply}", mode: "queue" });
 
   return (
     <details className="fav-settings">
@@ -269,67 +267,6 @@ export function ControllerSettings({
         </div>
       </section>
 
-      <section>
-        <h3>이어 달리기</h3>
-        <p className="muted small">보내는 에이전트가 작업을 끝내면 허브가 그 마지막 답을 받는 에이전트에게 보냅니다. 관제 에이전트를 거치지 않습니다. {"{reply}"}는 마지막 답, {"{title}"}은 보내는 에이전트 이름입니다. 같은 규칙은 1분에 한 번까지만 돌아서 서로 되풀이하지 않습니다.</p>
-        {config.relays.length ? (
-          <ul className="fav-rules">
-            {config.relays.map((r) => (
-              <li key={r.id}>
-                <label className="fav-check">
-                  <input type="checkbox" checked={r.enabled} onChange={(e) => save({ relays: config.relays.map((x) => (x.id === r.id ? { ...x, enabled: e.target.checked } : x)) })} />
-                  <span>
-                    <b>{nameOf(r.from)}</b> 끝나면 → <b>{nameOf(r.to)}</b> ({MODE_LABEL[r.mode]})
-                  </span>
-                </label>
-                <button type="button" className="link-btn small" onClick={() => save({ relays: config.relays.filter((x) => x.id !== r.id) })}>
-                  빼기
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <div className="fav-inline">
-          <select value={relay.from} onChange={(e) => setRelay({ ...relay, from: e.target.value })} aria-label="보내는 에이전트">
-            <option value="">보내는 에이전트</option>
-            {favorites.map((a) => (
-              <option key={keyOf(a)} value={keyOf(a)}>
-                {a.title || "(제목 없음)"}
-              </option>
-            ))}
-          </select>
-          <span className="muted">→</span>
-          <select value={relay.to} onChange={(e) => setRelay({ ...relay, to: e.target.value })} aria-label="받는 에이전트">
-            <option value="">받는 에이전트</option>
-            {favorites
-              .filter((a) => keyOf(a) !== relay.from)
-              .map((a) => (
-                <option key={keyOf(a)} value={keyOf(a)}>
-                  {a.title || "(제목 없음)"}
-                </option>
-              ))}
-          </select>
-          <select value={relay.mode} onChange={(e) => setRelay({ ...relay, mode: e.target.value })} aria-label="보내는 방식">
-            {Object.entries(MODE_LABEL).map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </div>
-        <textarea className="fav-template" rows={3} value={relay.template} onChange={(e) => setRelay({ ...relay, template: e.target.value })} aria-label="보낼 내용" />
-        <button
-          type="button"
-          className="button small"
-          disabled={!relay.from || !relay.to}
-          onClick={() => {
-            save({ relays: [...config.relays, { id: newId(), enabled: true, ...(relay as any) }] });
-            setRelay({ ...relay, from: "", to: "" });
-          }}
-        >
-          이어 달리기 추가
-        </button>
-      </section>
     </details>
   );
 }

@@ -20,8 +20,8 @@ test("hub blocks: one JSON op per line, arrays too, bad lines reported", () => {
   assert.deepEqual(parseOps("hub 블록 없음 ```js\nx\n```"), { ops: [], errors: [] });
 });
 
-test("auto-allow rules match by op, agent and controller; templates fill", async () => {
-  const { ruleAllows, fillTemplate } = await import("../server/controller.ts");
+test("auto-allow rules match by op, agent and controller", async () => {
+  const { ruleAllows } = await import("../server/controller.ts");
   const rules = [
     { id: "1", op: "send" as const, agent: "h:a", from: "*" },
     { id: "2", op: "*" as const, agent: "*", from: "h:c2" },
@@ -30,7 +30,6 @@ test("auto-allow rules match by op, agent and controller; templates fill", async
   assert.equal(ruleAllows(rules, "stop", "h:a", "h:c1"), undefined);
   assert.equal(ruleAllows(rules, "permission", "h:b", "h:c2")?.id, "2");
   assert.equal(ruleAllows([], "send", "h:a", "h:c1"), undefined);
-  assert.equal(fillTemplate("{title}의 결과:\n{reply}\n다음 단계 진행", { reply: "완료", title: "빌드" }), "빌드의 결과:\n완료\n다음 단계 진행");
 });
 
 test("controller requests, log and settings survive a restart", async () => {

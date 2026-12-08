@@ -35,7 +35,7 @@ export interface ControllerAction {
 }
 export interface ControllerState {
   pending: ControllerAction[];
-  log: Array<{ at: string; summary: string; result: string; from?: string; by?: "user" | "rule" | "relay" }>;
+  log: Array<{ at: string; summary: string; result: string; from?: string; by?: "user" | "rule" }>;
   config?: import("./api").FavoritesConfig;
 }
 

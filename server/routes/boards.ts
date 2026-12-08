@@ -95,7 +95,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     return { count: await controller.decideAll(run, from) };
   });
 
-  /** Alerts, auto-allow rules, relays and per-controller scope. */
+  /** Alerts, auto-allow rules and per-controller scope. */
   app.get("/api/favorites/config", async () => controller.getConfig());
   const key = z.string().min(3).max(300);
   app.put("/api/favorites/config", async (request) => {
@@ -106,10 +106,6 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
         rules: z
           .array(z.object({ id: z.string().max(40), op: z.enum(["send", "stop", "permission", "*"]), agent: z.union([z.literal("*"), key]), from: z.union([z.literal("*"), key]) }))
           .max(100)
-          .optional(),
-        relays: z
-          .array(z.object({ id: z.string().max(40), enabled: z.boolean(), from: key, to: key, template: z.string().max(4000), mode: z.enum(["queue", "steer", "interrupt"]) }))
-          .max(50)
           .optional(),
         scopes: z.record(key, z.object({ agents: z.array(key).max(200), wiki: z.array(z.string().max(100)).max(20) })).optional(),
       })

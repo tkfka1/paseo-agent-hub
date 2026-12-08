@@ -38,7 +38,7 @@ export function FavoritesPage() {
   };
   // Changes show at once; the hub's copy replaces them when it arrives.
   const [pendingCfg, setPendingCfg] = useState<Partial<FavoritesConfig> | null>(null);
-  const base = requests.config ?? { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], relays: [], scopes: {} };
+  const base = requests.config ?? { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {} };
   const config: FavoritesConfig = pendingCfg ? { ...base, ...pendingCfg, notifyKinds: { ...base.notifyKinds, ...(pendingCfg.notifyKinds ?? {}) } } : base;
   useEffect(() => setPendingCfg(null), [requests.config]);
   const saveCfg = (patch: Partial<FavoritesConfig>) => {
@@ -145,7 +145,7 @@ export function FavoritesPage() {
               .reverse()
               .map((l, k) => (
                 <div key={k} className="muted small">
-                  {formatAgo(l.at, now)} · {l.by === "rule" ? "[규칙] " : l.by === "relay" ? "[이어 달리기] " : ""}
+                  {formatAgo(l.at, now)} · {l.by === "rule" ? "[규칙] " : ""}
                   {l.summary} → {l.result}
                 </div>
               ))}

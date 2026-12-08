@@ -48,15 +48,6 @@ export interface ApprovalRule {
   /** Controller key or "*". */
   from: string;
 }
-/** 이어 달리기: when `from` finishes a turn, the hub sends `template` (with {reply}, {title}) to `to`. */
-export interface Relay {
-  id: string;
-  enabled: boolean;
-  from: string;
-  to: string;
-  template: string;
-  mode: "queue" | "steer" | "interrupt";
-}
 /** Per controller: which favorites it looks after (empty = all) and wiki documents it is given as context. */
 export interface ControllerScope {
   agents: string[];
@@ -68,26 +59,22 @@ export interface FavoritesConfig {
   /** Which of those (all on unless turned off). */
   notifyKinds: { finished: boolean; error: boolean; permission: boolean };
   rules: ApprovalRule[];
-  relays: Relay[];
   scopes: Record<string, ControllerScope>;
 }
-export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], relays: [], scopes: {} };
+export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, notifyKinds: { finished: true, error: true, permission: true }, rules: [], scopes: {} };
 const CONFIG_KEY = "favoritesConfig";
 const STATE_KEY = "controllerState";
 const LOG_MAX = 200;
 /** Alerts collected for this long go out as one message. */
 const ALERT_BATCH_MS = 5000;
-/** Relay safety: one rule fires at most once per this long, and all rules together at most RELAY_HOURLY times an hour. */
-const RELAY_GAP_MS = 60_000;
-const RELAY_HOURLY = 30;
 
 export interface LogEntry {
   at: string;
   summary: string;
   result: string;
   from: string;
-  /** How it ran: the user's 실행, an auto-allow rule, or a relay. */
-  by?: "user" | "rule" | "relay";
+  /** How it ran: the user's 실행 or an auto-allow rule. */
+  by?: "user" | "rule";
 }
 
 /** Does an approval rule allow this op from this controller on this agent? */
@@ -95,10 +82,6 @@ export function ruleAllows(rules: ApprovalRule[], op: string, agentKey: string, 
   return rules.find((r) => (r.op === "*" || r.op === op) && (r.agent === "*" || r.agent === agentKey) && (r.from === "*" || r.from === from));
 }
 
-/** Fills a relay template. */
-export function fillTemplate(template: string, vars: { reply: string; title: string }): string {
-  return template.replace(/\{reply\}/g, vars.reply).replace(/\{title\}/g, vars.title);
-}
 const MAX_AUTO_ROUNDS = 5;
 const WRITE_OPS = new Set(["send", "stop", "permission"]);
 
@@ -133,8 +116,6 @@ export class FavoritesController {
   /** Alerts waiting to be sent, per controller. */
   private alerts = new Map<string, { lines: string[]; timer: NodeJS.Timeout }>();
   private lastPerms = new Map<string, number>();
-  private relayFired = new Map<string, number>();
-  private relayHistory: number[] = [];
   /** Per controller: signature of the last reply already handled, automatic rounds in a row, whether one is being read. */
   private handled = new Map<string, string>();
   private autoRounds = new Map<string, number>();
@@ -158,6 +139,7 @@ export class FavoritesController {
     const cfg = await this.storage.get<Partial<FavoritesConfig>>(CONFIG_KEY);
     this.config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
     this.config.notifyKinds = { ...DEFAULT_CONFIG.notifyKinds, ...(cfg?.notifyKinds ?? {}) };
+    delete (this.config as unknown as Record<string, unknown>).relays;
   }
 
   private saveState(): void {
@@ -194,7 +176,6 @@ export class FavoritesController {
       }
       if (!favorites.includes(key) || before === undefined) return;
       const failed = view.status === "error" || (view.requiresAttention && view.attentionReason === "error");
-      if (finished) void this.runRelays(view, failed);
       if (!this.config.notify) return;
       const kinds = this.config.notifyKinds;
       const name = this.label(view);
@@ -270,40 +251,6 @@ export class FavoritesController {
     return { reply, userText: String(entries[i]?.item?.text ?? ""), sig: `${entries[entries.length - 1]?.timestamp ?? ""}|${reply.length}` };
   }
 
-  /** 이어 달리기: `view` finished a turn; pass its reply on as the matching relays say. */
-  private async runRelays(view: AgentView, failed: boolean): Promise<void> {
-    const key = `${view.hostId}:${view.id}`;
-    const relays = this.config.relays.filter((r) => r.enabled && r.from === key && r.to !== key);
-    if (!relays.length || failed) return;
-    let reply = "";
-    try {
-      reply = (await this.lastExchange(view.hostId, view.id)).reply.trim();
-    } catch {
-      return;
-    }
-    if (!reply) return;
-    const now = Date.now();
-    this.relayHistory = this.relayHistory.filter((t) => now - t < 3_600_000);
-    for (const r of relays) {
-      const target = this.manager.agents().find((a) => `${a.hostId}:${a.id}` === r.to);
-      const summary = `이어 달리기: ${view.title ?? view.id.slice(0, 8)} → ${target?.title ?? r.to}`;
-      let result: string;
-      if (!target) result = "받을 에이전트가 없습니다";
-      else if (now - (this.relayFired.get(r.id) ?? 0) < RELAY_GAP_MS || this.relayHistory.length >= RELAY_HOURLY) result = "너무 자주 실행돼 건너뜀 (되풀이 방지)";
-      else {
-        this.relayFired.set(r.id, now);
-        this.relayHistory.push(now);
-        try {
-          await this.manager.connection(target.hostId).send(target.id, fillTemplate(r.template || "{reply}", { reply: clip(reply, 20_000), title: view.title ?? "" }), { activeTurnBehavior: r.mode });
-          result = "보냄";
-        } catch (e) {
-          result = `실패: ${(e as Error).message}`;
-        }
-      }
-      this.log.push({ at: new Date().toISOString(), summary, result, from: "", by: "relay" });
-    }
-    this.changed();
-  }
 
   private controllerRef(key: string | null = this.boards.get().controller): { hostId: string; agentId: string } | null {
     if (!key) return null;

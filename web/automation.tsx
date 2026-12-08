@@ -116,7 +116,7 @@ export function AutomationPanel() {
       <p className="muted small">5분마다 확인합니다. 같은 한도는 초기화될 때까지 한 번만 알리고, 여러 호스트의 같은 계정은 한 번만 셉니다.{checked ? ` ${checked}` : ""}</p>
 
       <h3>예약 보내기</h3>
-      <p className="muted small">정한 시각에 허브가 에이전트에게 메시지를 보냅니다 ({config.timeZone} 기준). 이어 달리기와 묶으면 매일 도는 흐름을 만들 수 있습니다.</p>
+      <p className="muted small">정한 시각에 허브가 에이전트에게 메시지를 보냅니다 ({config.timeZone} 기준).</p>
       {config.schedules.length ? (
         <ul className="auto-list">
           {config.schedules.map((s) => (
