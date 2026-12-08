@@ -223,12 +223,18 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
     });
     await check(`${label}: each favorite picks who hears about it (알릴 곳)`, async () => {
       await api("PUT", "/api/favorites/config", { notify: true, routes: [] });
+      // agents[1] goes in the chat tabs; it must not be a favorite (the groups stay apart).
       await api("PUT", `/api/hosts/${agents[1].hostId}/agents/${agents[1].agentId}/favorite`, { on: true });
+      await api("PUT", "/api/boards/controller", { hostId: agents[1].hostId, agentId: agents[1].agentId });
+      const boards = await api("GET", "/api/boards");
+      assert(!boards.favorites.includes(`${agents[1].hostId}:${agents[1].agentId}`) && boards.controllers.includes(`${agents[1].hostId}:${agents[1].agentId}`), `groups mixed: ${JSON.stringify(boards)}`);
       await p.goto(B + "/#/favorites");
       await p.waitForSelector(".fav-rows li");
       const first = p.locator(".fav-rows li").first();
       await first.locator(".fav-expand").click();
-      await first.locator(".fav-detail select[aria-label='알릴 에이전트']").selectOption({ index: 1 });
+      const chatName = await first.locator(".fav-detail select[aria-label='알릴 에이전트'] optgroup[label='대화창 에이전트'] option").first().innerText();
+      assert(chatName.length > 0, "the chat agent is not offered as a receiver");
+      await first.locator(".fav-detail select[aria-label='알릴 에이전트']").selectOption({ label: chatName });
       await p.waitForTimeout(600);
       await first.locator(".fav-detail .fav-kinds button:text-is('작업 끝남')").click();
       await p.waitForTimeout(600);
@@ -238,8 +244,10 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await p.locator(".fav-switch input").uncheck();
       await p.waitForTimeout(500);
       assert((await api("GET", "/api/favorites/config")).notify === false, "switch did not turn off");
+      const titles = await p.locator(".fav-rows .fav-title").allInnerTexts();
+      assert(!titles.some((t) => t.trim() === chatName.trim()), `the chat agent shows in the favorites list: ${titles}`);
       await api("PUT", "/api/favorites/config", { notify: true, routes: [] });
-      await api("PUT", `/api/hosts/${agents[1].hostId}/agents/${agents[1].agentId}/favorite`, { on: false });
+      await api("DELETE", `/api/boards/controllers/${encodeURIComponent(`${agents[1].hostId}:${agents[1].agentId}`)}`, {});
       if (process.env.E2E_SHOTS) await p.locator(".fav-list").screenshot({ path: `${process.env.E2E_SHOTS}/favorites-${label.replace(/\s/g, "-")}.png` });
     });
     if (w > 900) await check(`${label}: closing a terminal asks, 화면만 닫기 keeps it, 터미널도 끄기 stops it`, async () => {

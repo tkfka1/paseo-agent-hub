@@ -136,7 +136,7 @@ const KIND_LABEL = { finished: "작업 끝남", error: "오류", permission: "�
 const ALL_KINDS = { finished: true, error: true, permission: true };
 
 /** One favorite's 알릴 곳: the agent that hears about it, and which of 작업 끝남 / 오류 / 권한 요청. */
-export function RouteEditor({ from, config, favorites, save }: { from: string; config: FavoritesConfig; favorites: Agent[]; save: (patch: Partial<FavoritesConfig>) => void }) {
+export function RouteEditor({ from, config, favorites, chats, save }: { from: string; config: FavoritesConfig; favorites: Agent[]; chats: Agent[]; save: (patch: Partial<FavoritesConfig>) => void }) {
   const routes = config.routes ?? [];
   const mine = routes.find((r) => r.from === from);
   const set = (next: FavoritesConfig["routes"][number] | null) => save({ routes: [...routes.filter((r) => r.from !== from), ...(next ? [next] : [])] });
@@ -145,13 +145,24 @@ export function RouteEditor({ from, config, favorites, save }: { from: string; c
       <span className="muted small">끝나면 →</span>
       <select value={mine?.to ?? ""} onChange={(e) => set(e.target.value ? { from, to: e.target.value, kinds: mine?.kinds ?? ALL_KINDS } : null)} aria-label="알릴 에이전트">
         <option value="">알리지 않음</option>
-        {favorites
-          .filter((a) => keyOf(a) !== from)
-          .map((a) => (
-            <option key={keyOf(a)} value={keyOf(a)}>
-              {a.title || "(제목 없음)"}
-            </option>
-          ))}
+        {chats.length ? (
+          <optgroup label="대화창 에이전트">
+            {chats.map((a) => (
+              <option key={keyOf(a)} value={keyOf(a)}>
+                {a.title || "(제목 없음)"}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+        <optgroup label="다른 즐겨찾기">
+          {favorites
+            .filter((a) => keyOf(a) !== from)
+            .map((a) => (
+              <option key={keyOf(a)} value={keyOf(a)}>
+                {a.title || "(제목 없음)"}
+              </option>
+            ))}
+        </optgroup>
       </select>
       {mine ? (
         <span className="fav-kinds compact" role="group" aria-label="알릴 일">
@@ -194,12 +205,14 @@ export function ControllerSettings({
   config,
   favorites,
   controllerKey,
+  chats = [],
   nameOf,
 }: {
   config: FavoritesConfig;
   favorites: Agent[];
   controllerKey: string | null;
   controllers: string[];
+  chats?: Agent[];
   nameOf: (key: string) => string;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -224,7 +237,7 @@ export function ControllerSettings({
           {favorites.map((a) => (
             <li key={keyOf(a)}>
               <span className="fav-route-from">{a.title || "(제목 없음)"}</span>
-              <RouteEditor from={keyOf(a)} config={config} favorites={favorites} save={save} />
+              <RouteEditor from={keyOf(a)} config={config} favorites={favorites} chats={chats} save={save} />
             </li>
           ))}
         </ul>

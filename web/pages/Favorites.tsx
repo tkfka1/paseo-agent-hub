@@ -105,7 +105,7 @@ export function FavoritesPage() {
                   >
                     <PaneIcon name="star" size={14} filled />
                   </button>
-                  {expanded ? <FavDetail agent={a} route={<RouteEditor from={k} config={config} favorites={list} save={saveCfg} />} /> : null}
+                  {expanded ? <FavDetail agent={a} route={<RouteEditor from={k} config={config} favorites={list} chats={saved.map((x) => byKey.get(x)).filter((x): x is Agent => !!x)} save={saveCfg} />} /> : null}
                 </li>
               );
             })}
@@ -174,7 +174,7 @@ export function FavoritesPage() {
             <span className="muted small">{(config.routes ?? []).length ? `알림 ${config.routes.length}개 · 줄을 펼치거나 아래 알림 · 규칙에서 바꿉니다` : "줄을 펼쳐 \"끝나면 →\"에서 받을 에이전트를 고르세요"}</span>
           </div>
         ) : null}
-        <ControllerSettings config={config} favorites={list} controllerKey={controller ? controllerKey : null} controllers={saved} nameOf={nameOf} />
+        <ControllerSettings config={config} favorites={list} controllerKey={controller ? controllerKey : null} controllers={saved} chats={saved.map((x) => byKey.get(x)).filter((x): x is Agent => !!x)} nameOf={nameOf} />
       </section>
       <section className="fav-chat" aria-label="대화">
         {saved.length ? (
@@ -201,7 +201,7 @@ export function FavoritesPage() {
                     <span className="fav-ctrl-name">{a ? nameOf(key) : "(없음)"}</span>
                     {a ? <i className={`dot ${bucketOf(a)}`} aria-label={statusLabel(a)} /> : null}
                   </button>
-                  <button type="button" className="fav-ctrl-x" title="대화창에서 빼기 (즐겨찾기에는 남습니다)" aria-label={`${nameOf(key)} 대화창에서 빼기`} onClick={() => void api.removeController(key)}>
+                  <button type="button" className="fav-ctrl-x" title="대화창에서 빼기 (에이전트는 남습니다)" aria-label={`${nameOf(key)} 대화창에서 빼기`} onClick={() => void api.removeController(key)}>
                     ×
                   </button>
                 </span>
@@ -215,7 +215,7 @@ export function FavoritesPage() {
         {controller && !changing ? (
           <AgentPage key={controllerKey!} hostId={controller.hostId} agentId={controller.id} variant="pane" closeHref={href({ page: "favorites" })} />
         ) : (
-          <ControllerSetup favorites={list} adding={saved.length > 0} exclude={saved} onDone={() => setChanging(false)} onCancel={saved.length ? () => setChanging(false) : undefined} />
+          <ControllerSetup agents={agents} favorites={boards.favorites ?? []} adding={saved.length > 0} exclude={saved} onDone={() => setChanging(false)} onCancel={saved.length ? () => setChanging(false) : undefined} />
         )}
       </section>
     </div>
@@ -224,13 +224,15 @@ export function FavoritesPage() {
 
 /** Make a controller, or pick an existing agent. With some saved already, this adds one more (and shows it). */
 function ControllerSetup({
+  agents,
   favorites,
   adding,
   exclude,
   onDone,
   onCancel,
 }: {
-  favorites: Agent[];
+  agents: Agent[];
+  favorites: string[];
   adding: boolean;
   exclude: string[];
   onDone: () => void;
@@ -264,19 +266,19 @@ function ControllerSetup({
   useEffect(() => {
     if (current) setModel((current.models.find((m) => m.isDefault) ?? current.models[0])?.id ?? "");
   }, [current]);
-  // Only favorites can be opened here; a new agent becomes a favorite.
-  const choices = favorites.filter((a) => !exclude.includes(`${a.hostId}:${a.id}`));
+  // Chat agents are their own group: any agent that is not a favorite (and not open already).
+  const choices = agents.filter((a) => !a.archivedAt && !a.parentAgentId && !favorites.includes(`${a.hostId}:${a.id}`) && !exclude.includes(`${a.hostId}:${a.id}`));
   return (
     <div className="fav-setup">
       <h2>대화창에 열 에이전트</h2>
       {adding ? (
-        <p className="muted small">즐겨찾기 에이전트를 골라 탭으로 엽니다. 탭으로 번갈아 대화합니다.</p>
+        <p className="muted small">즐겨찾기와 따로, 즐겨찾기 에이전트들을 보고 시키는 에이전트를 모아 둡니다. 탭으로 번갈아 대화합니다.</p>
       ) : (
-        <p className="muted small">즐겨찾기 에이전트 하나를 골라 여기서 대화합니다. 그 에이전트는 다른 즐겨찾기의 상태를 보고, 시키면 대신 지시할 수 있습니다.</p>
+        <p className="muted small">즐겨찾기와 따로 둘 에이전트를 골라 여기서 대화합니다. 이 에이전트는 즐겨찾기 에이전트들의 상태를 보고, 시키면 대신 지시하고, "끝나면 →" 알림을 받을 수 있습니다.</p>
       )}
       <div className="fav-form">
         <label>
-          즐겨찾기에서 고르기
+          있는 에이전트에서 고르기 (즐겨찾기 제외)
           <select value={pick} onChange={(e) => setPick(e.target.value)}>
             <option value="">선택</option>
             {choices.map((a) => (
@@ -302,7 +304,7 @@ function ControllerSetup({
         </button>
       </div>
       <div className="fav-form">
-        <span className="muted small fav-form-or">또는 새로 만들기 (즐겨찾기에 함께 들어갑니다)</span>
+        <span className="muted small fav-form-or">또는 새로 만들기</span>
         <label>
           호스트
           <select value={hostId} onChange={(e) => setHostId(e.target.value)}>

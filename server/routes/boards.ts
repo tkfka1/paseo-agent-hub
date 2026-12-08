@@ -73,7 +73,6 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
         prompt,
         title: "즐겨찾기 정리",
       } as any);
-    await boards.setFavorite(body.hostId, handle.id, true);
     await boards.setController(`${body.hostId}:${handle.id}`);
     publishBoards();
     return { hostId: body.hostId, agentId: handle.id };
@@ -128,6 +127,8 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   app.put("/api/boards/controller", async (request) => {
     const { hostId, agentId } = z.object({ hostId: z.string().min(1).max(100).optional(), agentId: z.string().min(1).max(200).optional() }).parse(request.body ?? {});
     // Switching keeps every controller's waiting requests; each still answers its own.
+    // A chat agent is not a favorite: the two groups stay apart.
+    if (hostId && agentId && boards.get().favorites.includes(`${hostId}:${agentId}`)) await boards.setFavorite(hostId, agentId, false);
     await boards.setController(hostId && agentId ? `${hostId}:${agentId}` : null);
     publishBoards();
     return { ok: true };
@@ -137,18 +138,24 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
     const key = z.string().min(3).max(300).parse((request.params as Any).key);
     await boards.removeController(key);
     controller.reset(key);
+    // Off the chat tabs: alerts no longer go to it (unless it is a favorite too).
+    if (!boards.get().favorites.includes(key)) {
+      const routes = controller.getConfig().routes.filter((r) => r.to !== key);
+      if (routes.length !== controller.getConfig().routes.length) await controller.setConfig({ routes });
+    }
     publishBoards();
     return { ok: true };
   });
   app.put("/api/hosts/:hostId/agents/:agentId/favorite", async (request) => {
     const { hostId, agentId } = request.params as Any;
     const { on } = z.object({ on: z.boolean() }).parse(request.body);
+    const key = `${hostId}:${agentId}`;
+    // Starring a chat agent moves it to the favorites (the two groups stay apart).
+    if (on && boards.get().controllers.includes(key)) await boards.removeController(key);
     await boards.setFavorite(hostId, agentId, on);
-    // Off the favorites: off the chat tabs too, and no alerts to or from it.
+    // Off the favorites: no alerts from it (a chat agent may still receive).
     if (!on) {
-      const key = `${hostId}:${agentId}`;
-      if (boards.get().controllers.includes(key)) await boards.removeController(key);
-      const routes = controller.getConfig().routes.filter((r) => r.from !== key && r.to !== key);
+      const routes = controller.getConfig().routes.filter((r) => r.from !== key && (r.to !== key || boards.get().controllers.includes(key)));
       if (routes.length !== controller.getConfig().routes.length) await controller.setConfig({ routes });
     }
     publishBoards();
