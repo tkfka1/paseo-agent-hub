@@ -102,6 +102,16 @@ export function Settings() {
             onChange={(v) => setPrefs({ ...prefs, dock: v === "on" })}
           />
         </Row>
+        <Row label="오른쪽 아래 위젯 배치" hint="메모, 즐겨찾기, 확인, 사용량">
+          <Segmented
+            value={prefs.widgetLayout}
+            options={[
+              ["row", "가로로 나란히"],
+              ["column", "세로로 쌓기"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, widgetLayout: v as "row" | "column" })}
+          />
+        </Row>
         <Row label="에이전트를 누르면" hint="카드, 오른쪽 아래 목록, 찾기(Ctrl K)">
           <Segmented
             value={prefs.openAgentIn}

@@ -308,7 +308,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         </div>
         {/* Only beside the agent list: on other pages it would cover the content. */}
         {route.page !== "dashboard" ? null : (
-          <div className="dock-area">
+          <div className={`dock-area ${prefs.widgetLayout === "column" ? "dock-area--column" : ""}`}>
             <ArrangeButton />
             <UsageWidget />
             <ScratchPad />

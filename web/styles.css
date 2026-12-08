@@ -1328,3 +1328,17 @@ body[data-widget-drag] .dock { transition: none; }
 .hk-main > .dock-area { flex-wrap: wrap; align-items: flex-end; align-content: flex-end; justify-content: flex-end; max-height: calc(100% - 24px); }
 .dock-area > .dock:not(.collapsed):not(.scratch-chip):not(.floating) { min-width: min(100%, 170px); }
 .dock-area > .dock.collapsed, .dock-area > .scratch-chip { flex: none; }
+
+/* 세로로 쌓기: one column at the bottom-right, every widget the same width; 확인 nearest the corner. */
+.hk-main > .dock-area.dock-area--column { left: auto; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-end; width: 270px; max-width: calc(100% - 24px); gap: 6px; }
+.dock-area--column > .dock:not(.floating) { flex: 0 1 auto; min-height: 0; min-width: 0; width: auto; max-height: none; }
+.dock-area--column > .dock:not(.floating):not(.collapsed) > .dock-list { max-height: 30vh; }
+.dock-area--column > .dock.scratch:not(.floating) { height: 200px; flex-shrink: 1; min-height: 110px; }
+.dock-area--column > .scratch-chip:not(.floating) { justify-content: flex-start; }
+.dock-area--column > .arrange-chip { align-self: flex-end; }
+.dock-area--column > .usage-widget { order: 1; }
+.dock-area--column > .favorites { order: 2; }
+.dock-area--column > .scratch, .dock-area--column > .scratch-chip:not(.arrange-chip) { order: 3; }
+.dock-area--column > .dock:not(.usage-widget):not(.favorites):not(.scratch):not(.scratch-chip) { order: 4; }
+.dock-area--column > .arrange-chip { order: 0; }
+@media (max-width: 899.98px) { .hk-main > .dock-area.dock-area--column { left: auto; right: 10px; width: min(270px, calc(100% - 20px)); } }
