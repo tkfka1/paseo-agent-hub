@@ -4,7 +4,8 @@ import path from "node:path";
 
 /**
  * Where the hub keeps its small state (saved hosts, groups, generated token).
- * Each key holds one JSON document. Backends: files (default), MySQL, PostgreSQL.
+ * Each key holds one JSON document. Backends: files (default), SQLite, MySQL/MariaDB,
+ * PostgreSQL (and CockroachDB), SQL Server, Oracle, MongoDB and Redis.
  */
 export interface Storage {
   readonly kind: string;
@@ -63,6 +64,46 @@ class FileStorage implements Storage {
 }
 
 const TABLE = "agent_hub_kv";
+
+/** SQLite through Node's built-in driver (no extra package). One file, good for a single hub. */
+class SqliteStorage implements Storage {
+  readonly kind = "sqlite";
+  private constructor(
+    private readonly db: any,
+    private readonly sealer: Sealer,
+  ) {}
+  static async open(url: string, sealer: Sealer): Promise<SqliteStorage> {
+    const { DatabaseSync } = await import("node:sqlite");
+    const file = sqlitePath(url);
+    if (file !== ":memory:") await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    db.exec(`CREATE TABLE IF NOT EXISTS ${TABLE} (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`);
+    if (file !== ":memory:") await fs.chmod(file, 0o600).catch(() => undefined);
+    return new SqliteStorage(db, sealer);
+  }
+  async get<T>(key: string): Promise<T | undefined> {
+    const row = this.db.prepare(`SELECT v FROM ${TABLE} WHERE k = ?`).get(key);
+    return row ? (JSON.parse(this.sealer.open(String(row.v))) as T) : undefined;
+  }
+  async set(key: string, value: unknown): Promise<void> {
+    this.db
+      .prepare(`INSERT INTO ${TABLE} (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
+      .run(key, this.sealer.seal(JSON.stringify(value)));
+  }
+  async close(): Promise<void> {
+    this.db.close();
+  }
+}
+
+/** `sqlite:///abs/path.db`, `sqlite:relative.db`, `sqlite::memory:` → a file path. */
+export function sqlitePath(url: string): string {
+  const rest = url.replace(/^sqlite3?:/i, "");
+  if (rest === ":memory:" || rest === "//:memory:") return ":memory:";
+  if (rest.startsWith("///")) return decodeURIComponent(rest.slice(2));
+  if (rest.startsWith("//")) return decodeURIComponent(rest.slice(2));
+  return decodeURIComponent(rest);
+}
 
 class MySqlStorage implements Storage {
   readonly kind = "mysql";
@@ -124,6 +165,109 @@ class PostgresStorage implements Storage {
   }
   async close(): Promise<void> {
     await this.pool.end();
+  }
+}
+
+/** SQL Server and Azure SQL: `sqlserver://user:pass@host:1433/db?encrypt=true&trustServerCertificate=false`. */
+class SqlServerStorage implements Storage {
+  readonly kind = "sqlserver";
+  private constructor(
+    private readonly pool: any,
+    private readonly sql: any,
+    private readonly sealer: Sealer,
+  ) {}
+  static async open(url: string, sealer: Sealer): Promise<SqlServerStorage> {
+    const sql = (await import("mssql")).default;
+    const u = new URL(url);
+    const flag = (name: string, fallback: boolean) => {
+      const v = u.searchParams.get(name);
+      return v == null ? fallback : !/^(false|0|no)$/i.test(v);
+    };
+    const pool = await new sql.ConnectionPool({
+      server: u.hostname,
+      port: u.port ? Number(u.port) : 1433,
+      user: decodeURIComponent(u.username),
+      password: decodeURIComponent(u.password),
+      database: decodeURIComponent(u.pathname.replace(/^\//, "")) || undefined,
+      pool: { max: 3, min: 0 },
+      options: { encrypt: flag("encrypt", true), trustServerCertificate: flag("trustServerCertificate", false) },
+    }).connect();
+    await pool
+      .request()
+      .query(`IF OBJECT_ID(N'${TABLE}', N'U') IS NULL CREATE TABLE ${TABLE} (k NVARCHAR(64) NOT NULL PRIMARY KEY, v NVARCHAR(MAX) NOT NULL, updated_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME())`);
+    return new SqlServerStorage(pool, sql, sealer);
+  }
+  async get<T>(key: string): Promise<T | undefined> {
+    const r = await this.pool.request().input("k", this.sql.NVarChar(64), key).query(`SELECT v FROM ${TABLE} WHERE k = @k`);
+    return r.recordset.length ? (JSON.parse(this.sealer.open(r.recordset[0].v)) as T) : undefined;
+  }
+  async set(key: string, value: unknown): Promise<void> {
+    await this.pool
+      .request()
+      .input("k", this.sql.NVarChar(64), key)
+      .input("v", this.sql.NVarChar(this.sql.MAX), this.sealer.seal(JSON.stringify(value)))
+      .query(
+        `MERGE ${TABLE} WITH (HOLDLOCK) AS t USING (SELECT @k AS k) AS s ON t.k = s.k
+         WHEN MATCHED THEN UPDATE SET v = @v, updated_at = SYSUTCDATETIME()
+         WHEN NOT MATCHED THEN INSERT (k, v) VALUES (@k, @v);`,
+      );
+  }
+  async close(): Promise<void> {
+    await this.pool.close();
+  }
+}
+
+/** MongoDB (also DocumentDB / Cosmos DB for MongoDB): one document per key in `agent_hub_kv`. */
+class MongoStorage implements Storage {
+  readonly kind = "mongodb";
+  private constructor(
+    private readonly client: any,
+    private readonly coll: any,
+    private readonly sealer: Sealer,
+  ) {}
+  static async open(url: string, sealer: Sealer): Promise<MongoStorage> {
+    const { MongoClient } = await import("mongodb");
+    const client = new MongoClient(url, { maxPoolSize: 3 });
+    await client.connect();
+    // The database comes from the URL path (`mongodb://host/mydb`); otherwise `agent_hub`.
+    const name = new URL(url.replace(/^mongodb\+srv:/i, "mongodb:")).pathname.replace(/^\//, "") || "agent_hub";
+    return new MongoStorage(client, client.db(decodeURIComponent(name)).collection(TABLE), sealer);
+  }
+  async get<T>(key: string): Promise<T | undefined> {
+    const doc = await this.coll.findOne({ _id: key });
+    return doc ? (JSON.parse(this.sealer.open(doc.v)) as T) : undefined;
+  }
+  async set(key: string, value: unknown): Promise<void> {
+    await this.coll.updateOne({ _id: key }, { $set: { v: this.sealer.seal(JSON.stringify(value)), updatedAt: new Date() } }, { upsert: true });
+  }
+  async close(): Promise<void> {
+    await this.client.close();
+  }
+}
+
+/** Redis, Valkey or KeyDB: keys `agent_hub_kv:<key>`. Use a persistent instance (AOF or RDB on). */
+class RedisStorage implements Storage {
+  readonly kind = "redis";
+  private constructor(
+    private readonly client: any,
+    private readonly sealer: Sealer,
+  ) {}
+  static async open(url: string, sealer: Sealer, log: (msg: string, extra?: object) => void): Promise<RedisStorage> {
+    const { createClient } = await import("redis");
+    const client = createClient({ url });
+    client.on("error", (error: Error) => log("redis error", { error: error.message }));
+    await client.connect();
+    return new RedisStorage(client, sealer);
+  }
+  async get<T>(key: string): Promise<T | undefined> {
+    const v = await this.client.get(`${TABLE}:${key}`);
+    return v == null ? undefined : (JSON.parse(this.sealer.open(v)) as T);
+  }
+  async set(key: string, value: unknown): Promise<void> {
+    await this.client.set(`${TABLE}:${key}`, this.sealer.seal(JSON.stringify(value)));
+  }
+  async close(): Promise<void> {
+    await this.client.quit();
   }
 }
 
@@ -239,18 +383,59 @@ class OracleStorage implements Storage {
   }
 }
 
+/** `oracle://user:pass@host:1521/service` (Easy Connect) or `oracle://user:pass@tns_alias?wallet=/dir&walletPassword=…`. */
+export function oracleFromUrl(url: string): Omit<OracleOptions, "keepAliveMs"> {
+  const u = new URL(url);
+  const service = decodeURIComponent(u.pathname.replace(/^\//, ""));
+  const wallet = u.searchParams.get("wallet") ?? undefined;
+  return {
+    user: decodeURIComponent(u.username),
+    password: decodeURIComponent(u.password),
+    connectString: service ? `${u.hostname}${u.port ? `:${u.port}` : ""}/${service}` : u.hostname,
+    ...(wallet ? { walletDir: wallet } : {}),
+    ...(u.searchParams.get("walletPassword") ? { walletPassword: u.searchParams.get("walletPassword")! } : {}),
+  };
+}
+
 export async function openStorage(options: {
   databaseUrl: string | null;
   oracle: OracleOptions | null;
   dataDir: string;
   encryptionKey: string | null;
   log: (msg: string, extra?: object) => void;
+  oracleKeepAliveMs?: number;
 }): Promise<Storage> {
   const sealer = new Sealer(options.encryptionKey);
   if (options.oracle) return OracleStorage.open(options.oracle, sealer, options.log);
   const url = options.databaseUrl;
   if (!url) return new FileStorage(options.dataDir, sealer);
-  if (/^mysql:\/\//i.test(url)) return MySqlStorage.open(url, sealer);
-  if (/^postgres(ql)?:\/\//i.test(url)) return PostgresStorage.open(url, sealer);
-  throw new Error("HUB_DATABASE_URL must start with mysql:// or postgres://");
+  const scheme = url.slice(0, url.indexOf(":")).toLowerCase();
+  switch (scheme) {
+    case "sqlite":
+    case "sqlite3":
+      return SqliteStorage.open(url, sealer);
+    case "mysql":
+    case "mariadb":
+      return MySqlStorage.open(url.replace(/^mariadb:/i, "mysql:"), sealer);
+    case "postgres":
+    case "postgresql":
+    case "cockroachdb":
+      return PostgresStorage.open(url.replace(/^cockroachdb:/i, "postgresql:"), sealer);
+    case "sqlserver":
+    case "mssql":
+      return SqlServerStorage.open(url, sealer);
+    case "oracle":
+      return OracleStorage.open({ ...oracleFromUrl(url), keepAliveMs: options.oracleKeepAliveMs ?? 6 * 3_600_000 }, sealer, options.log);
+    case "mongodb":
+    case "mongodb+srv":
+      return MongoStorage.open(url, sealer);
+    case "redis":
+    case "rediss":
+    case "valkey":
+    case "valkeys":
+      return RedisStorage.open(url.replace(/^valkey(s?):/i, "redis$1:"), sealer, options.log);
+  }
+  throw new Error(
+    "HUB_DATABASE_URL must start with sqlite:, mysql://, mariadb://, postgres://, cockroachdb://, sqlserver://, oracle://, mongodb://, mongodb+srv:// or redis://",
+  );
 }

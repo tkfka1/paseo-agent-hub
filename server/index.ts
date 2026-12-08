@@ -36,6 +36,7 @@ const storage = await openStorage({
   oracle: config.oracle,
   dataDir: config.dataDir,
   encryptionKey: config.encryptionKey,
+  oracleKeepAliveMs: Number(process.env.HUB_ORACLE_KEEPALIVE_HOURS ?? 6) * 3_600_000,
   log: (msg, extra) => app.log.warn(extra ?? {}, msg),
 });
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");

@@ -25,13 +25,17 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "fastify": "^5.12.8",
+    "mongodb": "^7.10.0",
+    "mssql": "^12.8.4",
     "mysql2": "^3.26.1",
     "oracledb": "^26.1.0",
     "pg": "^8.23.1",
+    "redis": "^6.4.0",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/mssql": "^12.3.2",
     "@types/node": "^26.6.11",
     "@types/oracledb": "^26.0.1",
     "@types/pg": "^8.23.1",

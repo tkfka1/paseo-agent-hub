@@ -78,8 +78,8 @@ All settings are environment variables.
 | `HUB_HOST` | `0.0.0.0` | Listen address |
 | `HUB_PORT` | `8787` | Listen port |
 | `HUB_DATA_DIR` | `./data` | Saved hosts, groups, and the generated token (file storage) |
-| `HUB_DATABASE_URL` | unset | Store state in MySQL (`mysql://user:pass@host:3306/db?ssl=true`) or PostgreSQL (`postgres://…`) instead of files. One table, `agent_hub_kv`, is created automatically. |
-| `HUB_ORACLE_CONNECT_STRING` | unset | Store state in Oracle (for example an Autonomous Database TNS alias such as `mydb_low`). Also set `HUB_ORACLE_USER`, `HUB_ORACLE_PASSWORD`, and for mTLS `HUB_ORACLE_WALLET_DIR` (directory with `ewallet.pem` and `tnsnames.ora`) and `HUB_ORACLE_WALLET_PASSWORD`. |
+| `HUB_DATABASE_URL` | unset | Store state in a database instead of files; see [Storage](#storage). One table (or collection, or key prefix) named `agent_hub_kv` is created automatically. |
+| `HUB_ORACLE_CONNECT_STRING` | unset | Store state in Oracle, as an alternative to an `oracle://` URL (for example an Autonomous Database TNS alias such as `mydb_low`). Also set `HUB_ORACLE_USER`, `HUB_ORACLE_PASSWORD`, and for mTLS `HUB_ORACLE_WALLET_DIR` (directory with `ewallet.pem` and `tnsnames.ora`) and `HUB_ORACLE_WALLET_PASSWORD`. |
 | `HUB_ORACLE_KEEPALIVE_HOURS` | `6` | The hub writes a small keepalive row this often, so an Always Free Autonomous Database never reaches its 7-day idle stop. |
 | `HUB_ENCRYPTION_KEY` | unset | Encrypts stored state (AES-256-GCM), including daemon passwords. Recommended with a database. Changing it makes existing data unreadable. |
 | `HUB_WEB_DIR` | `./dist-web` | Built frontend |
@@ -90,6 +90,34 @@ All settings are environment variables.
 | `HUB_BACKUP_S3_BUCKET` | unset | Also upload the daily backup to an S3-compatible bucket (AWS S3, OCI Object Storage, MinIO, R2). Set `HUB_BACKUP_S3_ACCESS_KEY` and `HUB_BACKUP_S3_SECRET_KEY`, and for non-AWS stores `HUB_BACKUP_S3_ENDPOINT` and `HUB_BACKUP_S3_REGION`. Objects go under `HUB_BACKUP_S3_PREFIX` (default `agent-hub/`). |
 | `HUB_BACKUP_KEEP` | `14` | Number of daily backups to keep in each target |
 
+
+### Storage
+
+The hub keeps a few JSON documents (hosts, groups, settings, records, …). Files in `HUB_DATA_DIR` are the default; set `HUB_DATABASE_URL` to use a database. Values are sealed with `HUB_ENCRYPTION_KEY` when it is set.
+
+| Database | `HUB_DATABASE_URL` |
+| --- | --- |
+| SQLite (built into Node, no server) | `sqlite:///var/lib/agent-hub/hub.db` or `sqlite:data/hub.db` |
+| MySQL, TiDB, Aurora MySQL | `mysql://user:pass@host:3306/db?ssl=true` (`ssl=insecure` skips certificate checks) |
+| MariaDB | `mariadb://user:pass@host:3306/db` |
+| PostgreSQL, Aurora PostgreSQL, Supabase, Neon | `postgres://user:pass@host:5432/db?sslmode=require` |
+| CockroachDB, YugabyteDB | `cockroachdb://user:pass@host:26257/db?sslmode=verify-full` (or `postgres://`) |
+| SQL Server, Azure SQL | `sqlserver://user:pass@host:1433/db` (`?trustServerCertificate=true` for self-signed) |
+| Oracle, Autonomous Database | `oracle://user:pass@host:1521/service`, or `oracle://user:pass@tns_alias?wallet=/wallet/dir&walletPassword=…` |
+| MongoDB, Atlas, DocumentDB, Cosmos DB (Mongo API) | `mongodb://user:pass@host:27017/db` or `mongodb+srv://…/db` |
+| Redis, Valkey, KeyDB | `redis://:pass@host:6379/0` or `rediss://…` (turn on AOF or RDB persistence) |
+
+Percent-encode special characters in passwords (`!` → `%21`, `@` → `%40`).
+
+To move to another storage, stop the hub and copy its state:
+
+```sh
+HUB_ENCRYPTION_KEY=… node dist-server/server/copy-storage.js --from ./data --to postgres://user:pass@host/db
+```
+
+`--from` and `--to` take a URL from the table above or a data directory. The copy reads everything before writing and refuses a target that already has saved hosts unless you pass `--force`.
+
+Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`.
 ## Security
 
 - **Headers.** Every response sets a strict Content-Security-Policy (only this origin; no inline scripts; no framing), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`. Files from an agent's folder that could run in a browser (HTML, SVG, …) are only offered as downloads.
