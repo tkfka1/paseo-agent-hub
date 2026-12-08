@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useStored } from "../hooks";
+import { useFloating } from "../floating";
 
 /** A small shared notepad next to the dock. Kept on the hub, so it is the same on every device. Saves as you type. */
 export function ScratchPad() {
@@ -11,6 +12,7 @@ export function ScratchPad() {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef(text);
   latest.current = text;
+  const float = useFloating("scratch");
 
   // Load when opened, and again when the window comes back (another device may have changed it).
   const load = useCallback(() => {
@@ -42,7 +44,13 @@ export function ScratchPad() {
 
   if (!ui.open)
     return (
-      <button type="button" className="dock scratch-chip" onClick={() => setUi({ open: true })} title={text ? text.slice(0, 200) : "메모"}>
+      <button
+        type="button"
+        ref={float.ref}
+        className={`dock scratch-chip ${float.floating ? "floating" : ""}`}
+        style={{ ...float.style, width: undefined, height: undefined, flexBasis: undefined }}
+        {...float.headProps}
+        onClick={() => setUi({ open: true })} title={text ? text.slice(0, 200) : "메모"}>
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 13h3" />
         </svg>
@@ -50,8 +58,8 @@ export function ScratchPad() {
       </button>
     );
   return (
-    <aside className="dock scratch" aria-label="메모">
-      <div className="dock-head scratch-head">
+    <aside ref={float.ref} className={`dock scratch ${float.floating ? "floating" : ""}`} style={float.style} aria-label="메모">
+      <div className="dock-head scratch-head" {...float.headProps}>
         <span>메모</span>
         <span className={`small ${state === "error" ? "error" : "muted"}`}>{state === "saving" ? "저장 중…" : state === "error" ? "저장 안 됨" : ""}</span>
         <button type="button" className="dock-caret scratch-close" onClick={() => (save(text), setUi({ open: false }))} aria-label="메모 접기" title="접기">
@@ -80,6 +88,7 @@ export function ScratchPad() {
           }
         }}
       />
+      {float.grip}
     </aside>
   );
 }

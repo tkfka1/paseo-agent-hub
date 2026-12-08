@@ -1292,3 +1292,39 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .msg-save-done { margin-inline-start: 6px; }
 .msg.assistant > .msg-copy[aria-expanded="true"] { opacity: 1; }
 .msg-save-menu .hk-btn { block-size: 26px; padding-inline: 8px; font-size: 12px; }
+
+/* ---- bottom-right widgets: drag by the header, resize from the corner, 정렬 puts them back ---- */
+.dock-area > .dock { position: relative; }
+.dock.floating { position: fixed !important; z-index: 70; }
+.dock [data-drag-handle] { cursor: grab; touch-action: none; user-select: none; }
+.dock.scratch-chip[data-drag-handle] { cursor: pointer; }
+body[data-widget-drag] { cursor: grabbing; user-select: none; }
+body[data-widget-drag] .dock { transition: none; }
+.dock:not(.collapsed) > .dock-list { flex: 1; min-height: 0; }
+.dock.scratch textarea { min-height: 40px; }
+.widget-grip { position: absolute; width: 14px; height: 14px; z-index: 2; touch-action: none; opacity: 0; transition: opacity .12s; }
+.dock:hover > .widget-grip, .widget-grip:active { opacity: 1; }
+@media (pointer: coarse) { .widget-grip { opacity: .7; width: 20px; height: 20px; } }
+/* In the row the widgets sit on the bottom edge, so they grow up and left; floating, down and right. */
+.dock:not(.floating) > .widget-grip { left: 0; top: 0; cursor: nwse-resize; background: linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px, var(--muted) 4px 5px, transparent 5px); border-top-left-radius: 12px; }
+.dock.floating > .widget-grip { right: 0; bottom: 0; cursor: nwse-resize; background: linear-gradient(315deg, var(--muted) 0 2px, transparent 2px 4px, var(--muted) 4px 5px, transparent 5px); border-bottom-right-radius: 12px; }
+.dock-area > .arrange-chip { color: var(--accent); }
+/* 사용량 widget */
+.dock-area > .dock.usage-widget { flex-basis: 290px; }
+.uwd-top { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.uwd-top.ok { color: var(--hk-color-success-text, #16a34a); }
+.uwd-top.warn, .uwd-cell.warn b { color: color-mix(in srgb, var(--warn) 85%, var(--text)); }
+.uwd-top.bad, .uwd-cell.bad b { color: var(--danger); }
+.uwd-cols { display: flex; justify-content: flex-end; gap: 4px; }
+.uwd-cols > span:first-child { flex: 1; }
+.uwd-cols > span { width: 42px; text-align: center; }
+.uwd-row { gap: 4px; }
+.uwd-cell { flex: none; position: relative; width: 42px; height: 16px; border-radius: 4px; overflow: hidden; background: var(--soft); font-size: 10.5px; display: grid; place-items: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.uwd-cell > i { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.uwd-cell.warn > i { background: color-mix(in srgb, var(--warn) 28%, transparent); }
+.uwd-cell.bad > i { background: color-mix(in srgb, var(--danger) 28%, transparent); }
+.uwd-cell > b { position: relative; font-weight: 600; color: var(--text); }
+/* When the row runs out of room the widgets wrap upward instead of squeezing into slivers. */
+.hk-main > .dock-area { flex-wrap: wrap-reverse; align-content: flex-start; max-height: calc(100% - 24px); }
+.dock-area > .dock:not(.collapsed):not(.scratch-chip):not(.floating) { min-width: min(100%, 210px); }
+.dock-area > .dock.collapsed, .dock-area > .scratch-chip { flex: none; }

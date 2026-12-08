@@ -5,6 +5,8 @@ import { Icon } from "./components/Icon";
 import { Panes } from "./components/Panes";
 import { Shortcuts } from "./components/Shortcuts";
 import { Dock } from "./components/Dock";
+import { UsageWidget } from "./components/UsageWidget";
+import { resetWidgets, useArranged } from "./floating";
 import { ScratchPad } from "./components/ScratchPad";
 import { Favorites } from "./components/Favorites";
 import { useAutoReload } from "./version";
@@ -307,6 +309,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         {/* Only beside the agent list: on other pages it would cover the content. */}
         {route.page !== "dashboard" ? null : (
           <div className="dock-area">
+            <ArrangeButton />
+            <UsageWidget />
             <ScratchPad />
             <Favorites />
             <Dock />
@@ -360,3 +364,18 @@ function PushToggle() {
 }
 
 /** Sidebar link with the fullest limit next to it, so it shows without opening the page. */
+
+/** Shown once a widget is moved or resized: puts them all back in the row. */
+function ArrangeButton() {
+  if (!useArranged()) return null;
+  return (
+    <button type="button" className="dock scratch-chip arrange-chip" onClick={resetWidgets} title="옮긴 위젯을 모두 제자리로, 원래 크기로">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        <path d="M6 10V4h12v6M15 7l3 3 3-3" />
+      </svg>
+      정렬
+    </button>
+  );
+}

@@ -4,6 +4,7 @@ import { useLive } from "../live";
 import { isOpen, openAgent, opensInTab, useRoute, toggleHref } from "../router";
 import { bucketOf, lastActivity, turnTiming, type Agent } from "../types";
 import { ProviderLogo } from "./ProviderLogo";
+import { useFloating } from "../floating";
 
 /** Bottom-right: agents that need attention, then the ones running. Click to open. */
 export function Dock() {
@@ -12,6 +13,7 @@ export function Dock() {
   const [state, setState] = useStored("dock", { collapsed: false });
   const route = useRoute();
   const now = useNow(30_000);
+  const float = useFloating("dock");
   const label = useMemo(() => new Map(hosts.map((h) => [h.id, h.label])), [hosts]);
   const top = agents.filter((a) => !a.parentAgentId && !a.archivedAt);
   const byRecent = (x: Agent, y: Agent) => lastActivity(y).localeCompare(lastActivity(x));
@@ -54,10 +56,16 @@ export function Dock() {
     );
   };
   return (
-    <aside className={`dock ${state.collapsed ? "collapsed" : ""}`} aria-label="확인 필요·실행 중">
+    <aside
+      ref={float.ref}
+      className={`dock ${state.collapsed ? "collapsed" : ""} ${float.floating ? "floating" : ""}`}
+      style={state.collapsed ? { ...float.style, height: undefined } : float.style}
+      aria-label="확인 필요·실행 중"
+    >
       <button
         type="button"
         className="dock-head"
+        {...float.headProps}
         onClick={() => setState({ collapsed: !state.collapsed })}
         aria-expanded={!state.collapsed}
       >
@@ -82,6 +90,7 @@ export function Dock() {
           {running.length ? <div className="dock-section running">{running.map(row)}</div> : null}
         </div>
       )}
+      {state.collapsed ? null : float.grip}
     </aside>
   );
 }

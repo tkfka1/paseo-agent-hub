@@ -5,11 +5,11 @@ import { useNow } from "../hooks";
 import { isEmptyPlan, usedOf, useUsage } from "../usage";
 
 type LocalHost = UsageHost & { at: string | null; pending?: boolean };
-type Col = "five" | "week" | "month";
+export type Col = "five" | "week" | "month";
 
-const COL_LABEL: Record<Col, string> = { five: "5시간", week: "주간", month: "월간" };
+export const COL_LABEL: Record<Col, string> = { five: "5시간", week: "주간", month: "월간" };
 
-const toneOf = (used: number | null) => (used == null ? "" : used >= 90 ? "bad" : used >= 70 ? "warn" : "ok");
+export const toneOf = (used: number | null) => (used == null ? "" : used >= 90 ? "bad" : used >= 70 ? "warn" : "ok");
 
 /** "3시간 뒤" / "2일 뒤", and the exact time for the tooltip. */
 function resetIn(iso: string | null | undefined, now: number): { short: string; full: string } {
@@ -30,7 +30,7 @@ const ago = (at: number | null, now: number) => {
 };
 
 /** Which column a limit goes in, from its label ("Session", "Gemini · 5h", "Weekly", "월간 크레딧", …). */
-function colOf(w: UsageWindow): Col {
+export function colOf(w: UsageWindow): Col {
   const s = `${w.id} ${w.label}`.toLowerCase();
   if (/5\s*h|session|hour|시간/.test(s)) return "five";
   if (/week|7\s*d|주간/.test(s)) return "week";
@@ -41,7 +41,7 @@ function colOf(w: UsageWindow): Col {
 const familyOf = (w: UsageWindow) => (w.label.includes(" · ") ? w.label.split(" · ")[0].trim() : "");
 
 /** "Claude (someone@example.com)" -> ["Claude", "someone@example.com"] */
-function splitName(name: string): [string, string] {
+export function splitName(name: string): [string, string] {
   const m = name.match(/^(.*?)\s*\((.*)\)\s*$/);
   return m ? [m[1], m[2]] : [name, ""];
 }

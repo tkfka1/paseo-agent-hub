@@ -16,6 +16,7 @@ The UI is in Korean.
 - **Favorites**: ★ in an agent's header stars it; starred agents are listed bottom-right, between the memo and the status list (kept on the hub); drag rows there or on the favorites page to reorder.
 - **Favorite agents** page: starred agents one per line, and beside them the chat with a controller agent (any Paseo agent, created from the page or picked). It works across every host without linking them and without an LLM API: the controller ends a reply with a ```hub block (status, read, send, stop, permission), the hub runs it through its own connections and sends the result back. Reads run right away; send, stop and permission wait for 실행 on the page.
 - Filters for host, workspace, and provider; tiny status counters; a bottom-right list of agents that need attention or are running. Next to it, a small shared memo (kept on the hub, same on every device) that saves as you type.
+- The bottom-right widgets (memo, favorites, attention/running list, and **usage**: each tool's 5시간 / 주간 / 월간 use, fullest first) can be dragged anywhere by their header and resized from the corner (double-click the corner for the original size). **정렬** puts them all back in the row. Positions are kept per device.
 - **Memos** on any agent, **multi-select** for moving, archiving, or answering many at once, and **restore** for archived agents ("다시 시작").
 
 **Agent**
