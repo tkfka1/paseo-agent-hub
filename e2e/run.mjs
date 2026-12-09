@@ -226,6 +226,22 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.getByRole("button", { name: "보내기", exact: true }).click();
       for (let i = 0; i < 40 && !sent; i++) await v.waitForTimeout(100);
       assert(sent?.images?.[0]?.data === small, "small picture is sent as it is");
+      assert((await v.locator(".image-original").count()) === 0, "no 원본 toggle when nothing was made smaller");
+      // The original can be chosen for a message.
+      sent = null;
+      await attach(big, "big2.jpg");
+      const toggle = v.locator(".image-original");
+      await toggle.waitFor();
+      assert(/원본으로\?/.test(await toggle.innerText()), "offers the original");
+      await toggle.click();
+      assert(/원본으로 보내기 · \d+\.\dMB/.test(await toggle.innerText()), `shows the size: ${await toggle.innerText()}`);
+      await v.locator(".composer textarea").fill("원본");
+      await v.getByRole("button", { name: "보내기", exact: true }).click();
+      for (let i = 0; i < 60 && !sent; i++) await v.waitForTimeout(100);
+      assert(sent?.images?.[0]?.data === big, "the original is sent byte for byte");
+      sent = null;
+      await attach(big, "big3.jpg");
+      assert(/원본으로\?/.test(await v.locator(".image-original").innerText()), "the choice does not carry over to the next message");
       await v.close();
     });
     if (!dark) await check(`${label}: subagents show beside 자동 허용 and open their conversation`, async () => {

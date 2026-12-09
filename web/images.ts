@@ -11,6 +11,20 @@ export interface Prepared {
   url: string;
   /** a small JPEG preview the hub keeps (Paseo does not record inline images), or "" */
   thumb: string;
+  /** True when what is sent is a smaller version of `file`. */
+  shrunk: boolean;
+  /** The picture as it was picked, for sending the original instead. */
+  file: File;
+}
+
+/** The largest original the hub accepts per picture (see the send route). */
+export const ORIGINAL_MAX_BYTES = 10 * 1024 * 1024;
+
+/** The picture as picked, or null when it is too large to send as it is. */
+export async function originalOf(p: Prepared): Promise<{ mimeType: string; data: string } | null> {
+  if (!p.shrunk) return { mimeType: p.mimeType, data: p.data };
+  if (p.file.size > ORIGINAL_MAX_BYTES) return null;
+  return split(await readAsDataUrl(p.file));
 }
 
 export const MAX_SIDE = 2048;
@@ -53,7 +67,7 @@ export async function prepareImage(file: File): Promise<Prepared> {
   const original = async (): Promise<Prepared> => {
     if (file.size > 10 * 1024 * 1024) throw new Error("이미지는 10MB까지");
     const url = await readAsDataUrl(file);
-    return { ...split(url), url, thumb: await thumbFromUrl(url) };
+    return { ...split(url), url, thumb: await thumbFromUrl(url), shrunk: false, file };
   };
   // Animated pictures stay as they are.
   if (file.type === "image/gif") return original();
@@ -68,7 +82,7 @@ export async function prepareImage(file: File): Promise<Prepared> {
     const { width, height, scale } = fitSize(bitmap.width, bitmap.height);
     if (scale === 1 && file.size <= KEEP_BYTES) {
       const url = await readAsDataUrl(file);
-      return { ...split(url), url, thumb: previewOf(bitmap, bitmap.width, bitmap.height) };
+      return { ...split(url), url, thumb: previewOf(bitmap, bitmap.width, bitmap.height), shrunk: false, file };
     }
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -86,7 +100,7 @@ export async function prepareImage(file: File): Promise<Prepared> {
     }
     // Already small and nothing was resized: the original is the better one.
     if (scale === 1 && url.length > file.size * 1.37 && file.size <= 10 * 1024 * 1024) return await original();
-    return { ...split(url), url, thumb: previewOf(canvas, width, height) };
+    return { ...split(url), url, thumb: previewOf(canvas, width, height), shrunk: true, file };
   } finally {
     bitmap.close();
   }

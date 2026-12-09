@@ -5,7 +5,7 @@ import { usePrefs } from "../../hooks";
 import type { SendBehavior } from "../../api";
 import { SnippetPicker } from "../../automation";
 import { useDictation } from "../../speech";
-import { prepareImage } from "../../images";
+import { originalOf, prepareImage, type Prepared } from "../../images";
 
 export const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string }> = [
   { id: "queue", label: "끝나면 보내기", detail: "지금 작업이 끝난 뒤 이어서 전달" },
@@ -57,7 +57,12 @@ export function SendModeLine({ value, onChange }: { value: SendBehavior; onChang
 
 export function Composer({ hostId, agentId, running, agentQueued }: { hostId: string; agentId: string; running: boolean; agentQueued?: number }) {
   const [text, setText] = useState("");
-  const [images, setImages] = useState<Array<{ mimeType: string; data: string; url: string; thumb: string }>>([]);
+  const [images, setImages] = useState<Prepared[]>([]);
+  // Send the pictures as picked instead of the smaller versions (only offered when some were made smaller).
+  const [original, setOriginal] = useState(false);
+  useEffect(() => {
+    if (original && !images.some((i) => i.shrunk)) setOriginal(false);
+  }, [original, images]);
   const [prefs] = usePrefs();
   const [behavior, setBehavior] = useState<SendBehavior>(prefs.sendWhileRunning);
   useEffect(() => setBehavior(prefs.sendWhileRunning), [prefs.sendWhileRunning, running]);
@@ -98,17 +103,20 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
     setBusy(true);
     setError(null);
     try {
+      const wanted = original && images.some((i) => i.shrunk);
+      const files = await Promise.all(images.map(async (i) => ((wanted && (await originalOf(i))) || { mimeType: i.mimeType, data: i.data })));
       await api.send(
         hostId,
         agentId,
         value,
-        images.map(({ mimeType, data }) => ({ mimeType, data })),
+        files.map(({ mimeType, data }) => ({ mimeType, data })),
         images.map((i) => i.thumb).filter(Boolean),
         running || (agentQueued ?? 0) > 0 ? behavior : undefined,
         prefs.queueOneByOne,
       );
       setText("");
       setImages([]);
+      setOriginal(false);
       sessionStorage.removeItem(draftKey);
     } catch (e) {
       setError((e as Error).message);
@@ -140,6 +148,18 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
               </button>
             </span>
           ))}
+          {images.some((i) => i.shrunk) ? (
+            <button
+              type="button"
+              className={`mode-chip image-original ${original ? "on" : ""}`}
+              aria-pressed={original}
+              title={original ? "줄이지 않은 원본으로 보냅니다 (느릴 수 있음)" : "빠르게 보내려고 크기를 줄였습니다. 눌러서 원본으로 보내기"}
+              onClick={() => setOriginal(!original)}
+            >
+              {original ? `원본으로 보내기 · ${(images.filter((i) => i.shrunk).reduce((n, i) => n + i.file.size, 0) / 1e6).toFixed(1)}MB` : "크기 줄임 · 원본으로?"}
+            </button>
+          ) : null}
+          {original && images.some((i) => i.shrunk && i.file.size > 10 * 1024 * 1024) ? <span className="muted small">10MB 넘는 사진은 줄여서 보냅니다</span> : null}
         </div>
       ) : null}
       <textarea
