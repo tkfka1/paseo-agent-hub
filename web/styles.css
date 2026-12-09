@@ -13,6 +13,11 @@
   --soft: var(--hk-color-bg-control);
   --code: var(--hk-color-bg-sunken);
   --field: var(--hk-color-bg-field);
+  /* The app's full height. iOS 26 reports 100dvh, 100svh and 100% short by the status bar's height in a
+     home-screen app, which left an empty band under the message box; there 100lvh is the full screen
+     (no toolbar to collapse, and the keyboard is handled by useKeyboardViewport). */
+  --app-h: 100dvh;
+  --hk-viewport-height: var(--app-h);
   /* Notes, stars and favorites: a warm yellow from the palette's amber family. */
   --note: oklch(76% 0.13 85);
   /* Quiet grey for idle and canceled dots. */
@@ -20,6 +25,12 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+@media (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    :root { --app-h: 100lvh; }
+    html, body, #root { height: var(--app-h); }
+  }
+}
 body { background: var(--bg); color: var(--text); font: var(--hk-text-ui); word-break: keep-all; }
 a { color: var(--accent); text-decoration: none; }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
@@ -236,7 +247,7 @@ label.checkbox input { width: auto; }
   .board-actions { opacity: 1; }
 }
 /* ---- phone ---- */
-.app { height: 100dvh; }
+.app { height: var(--app-h); }
 .composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 @media (pointer: coarse) {
   input, select, textarea { font-size: 16px; }
@@ -279,7 +290,7 @@ label.checkbox input { width: auto; }
   .composer-actions .button { min-height: 44px; }
 }
 /* login */
-.login { min-height: 100dvh; display: grid; place-items: center; padding: 20px; padding-top: max(20px, env(safe-area-inset-top)); }
+.login { min-height: var(--app-h); display: grid; place-items: center; padding: 20px; padding-top: max(20px, env(safe-area-inset-top)); }
 .login-card { width: 100%; max-width: 380px; gap: 14px; }
 .login-brand { display: flex; align-items: center; gap: 12px; }
 .login-brand h1 { margin: 0; font-size: 20px; }

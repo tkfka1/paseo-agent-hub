@@ -1,6 +1,6 @@
 /* 즐겨찾기 page: rows, details, requests, 알림 · 규칙. */
 
-.fav-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 46%); gap: 12px; block-size: calc(100dvh - var(--hk-shell-header-height, 3.25rem) - 2 * var(--hk-shell-gap, .625rem)); padding: 4px 12px 12px; box-sizing: border-box; }
+.fav-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 46%); gap: 12px; block-size: calc(var(--app-h) - var(--hk-shell-header-height, 3.25rem) - 2 * var(--hk-shell-gap, .625rem)); padding: 4px 12px 12px; box-sizing: border-box; }
 .fav-list { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 8px 4px; }
 .fav-head { display: flex; align-items: baseline; gap: 10px; }
 .fav-head h1 { margin: 0; }
@@ -28,7 +28,7 @@
   .fav-preview, .fav-host { display: none; }
 }
 @media (max-width: 899.98px) {
-  .fav-page { grid-template-columns: 1fr; grid-template-rows: auto minmax(60dvh, 1fr); block-size: auto; min-block-size: calc(100dvh - 4rem); }
+  .fav-page { grid-template-columns: 1fr; grid-template-rows: auto minmax(60dvh, 1fr); block-size: auto; min-block-size: calc(var(--app-h) - 4rem); }
   .fav-list { overflow: visible; }
 }
 .fav-requests { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, var(--panel)); box-shadow: var(--lift); }

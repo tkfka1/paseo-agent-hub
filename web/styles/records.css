@@ -1,6 +1,6 @@
 /* 메모장 · 아이디어 · 위키 (list | detail). */
 
-.rec-page { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 12px; block-size: calc(100dvh - var(--hk-shell-header-height, 3.25rem) - 2 * var(--hk-shell-gap, .625rem)); padding: 4px 12px 12px; box-sizing: border-box; }
+.rec-page { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 12px; block-size: calc(var(--app-h) - var(--hk-shell-header-height, 3.25rem) - 2 * var(--hk-shell-gap, .625rem)); padding: 4px 12px 12px; box-sizing: border-box; }
 .rec-page > .hk-panel { margin: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; background: var(--panel); border-radius: var(--hk-radius-xl); box-shadow: var(--lift); border: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
 .rec-list-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 8px; }
 .rec-list-head h1 { margin: 0; font-size: 17px; }
@@ -62,7 +62,7 @@
 .rec-backlinks { border-top: 1px solid color-mix(in srgb, var(--border) 40%, transparent); }
 .rec-new { display: flex; gap: 6px; }
 @media (max-width: 899.98px) {
-  .rec-page { grid-template-columns: 1fr; block-size: calc(100dvh - var(--hk-shell-header-height, 3.25rem) - 1rem); padding: 4px 8px 8px; }
+  .rec-page { grid-template-columns: 1fr; block-size: calc(var(--app-h) - var(--hk-shell-header-height, 3.25rem) - 1rem); padding: 4px 8px 8px; }
   .rec-page.has-detail > .rec-list, .rec-page:not(.has-detail) > .rec-detail { display: none; }
   .rec-back { display: inline-block; }
   .rec-split { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
