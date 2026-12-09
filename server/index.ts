@@ -25,7 +25,6 @@ import { settingsRoutes } from "./routes/settings.js";
 import { filesRoutes } from "./routes/files.js";
 import { terminalsRoutes } from "./routes/terminals.js";
 import { patchnotesRoutes } from "./routes/patchnotes.js";
-import { debugRoutes } from "./routes/debug.js";
 import { paseoNotes } from "./patchnotes.js";
 import { VersionWatcher } from "./versions.js";
 import { liveRoutes } from "./routes/live.js";
@@ -191,7 +190,6 @@ await recordsRoutes(app, ctx);
 await automationRoutes(app, ctx);
 await liveRoutes(app, ctx);
 await patchnotesRoutes(app);
-await debugRoutes(app);
 
 // ---- web app -----------------------------------------------------------------
 if (existsSync(config.webDir)) {

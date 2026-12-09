@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { request } from "./api";
 import { LATEST_NOTE } from "./patchnotes";
 import { useFocusTrap } from "./a11y";
 import { api } from "./api";
@@ -155,7 +154,6 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     document.documentElement.style.setProperty("--ui-scale", String(prefs.scale || 1));
   }, [prefs.scale]);
   useKeyboardViewport();
-  useLayoutReport(route.page);
 
   const attention = agents.filter((a) => bucketOf(a) === "attention").length;
   const offline = hosts.filter((h) => h.enabled && h.status !== "online").length;
@@ -383,56 +381,6 @@ function PushToggle() {
  * iOS keeps the page height when the on-screen keyboard opens (and ignores interactive-widget), so
  * the message box floats above an empty band. Follow the visible area instead while it is smaller.
  */
-/** Temporary: on a phone, report screen and layout sizes once per screen (see server/routes/debug.ts). */
-function useLayoutReport(page: string): void {
-  useEffect(() => {
-    if (!matchMedia("(pointer: coarse)").matches) return;
-    const t = setTimeout(() => {
-      const probe = (h: string) => {
-        const d = document.createElement("div");
-        d.style.cssText = `position:fixed;top:0;left:0;width:0;height:${h};visibility:hidden`;
-        document.body.appendChild(d);
-        const v = d.offsetHeight;
-        d.remove();
-        return v;
-      };
-      const inset = (side: string) => {
-        const d = document.createElement("div");
-        d.style.cssText = `position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-${side},0px)`;
-        document.body.appendChild(d);
-        const v = d.offsetHeight;
-        d.remove();
-        return v;
-      };
-      const box = (sel: string) => {
-        const e = document.querySelector(sel);
-        if (!e) return null;
-        const r = e.getBoundingClientRect();
-        const s = getComputedStyle(e);
-        return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height), pb: s.paddingBottom, mb: s.marginBottom };
-      };
-      const vv = window.visualViewport;
-      const report = {
-        page,
-        ua: navigator.userAgent,
-        standalone: matchMedia("(display-mode: standalone)").matches,
-        dpr: devicePixelRatio,
-        screen: [screen.width, screen.height],
-        inner: [innerWidth, innerHeight],
-        outer: [outerWidth, outerHeight],
-        vv: vv ? { h: Math.round(vv.height), top: Math.round(vv.offsetTop), scale: vv.scale } : null,
-        units: { dvh: probe("100dvh"), svh: probe("100svh"), lvh: probe("100lvh"), pct: probe("100%"), full: probe("var(--hk-viewport-full,100dvh)"), appH: probe("var(--app-h)") },
-        safe: { top: inset("top"), bottom: inset("bottom") },
-        scrollY,
-        keyboard: document.documentElement.dataset.keyboard ?? null,
-        boxes: { html: box("html"), body: box("body"), root: box("#root"), shell: box(".app-shell"), main: box(".hk-main"), mainBody: box(".hk-main__body"), page: box(".agent-page"), composer: box(".composer"), textarea: box(".composer textarea") },
-      };
-      void request("POST", "/api/debug/layout", report).catch(() => {});
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [page]);
-}
-
 function useKeyboardViewport(): void {
   // If iOS zoomed in anyway (an input, a double tap), snap back to normal size when the input is
   // left or the page changes: rewriting the viewport tag makes Safari re-apply scale 1.
