@@ -13,8 +13,7 @@
   --soft: var(--hk-color-bg-control);
   --code: var(--hk-color-bg-sunken);
   --field: var(--hk-color-bg-field);
-  /* The app's height, from hkaiservice: the full screen (--hk-viewport-full, 100lvh in an iOS home-screen
-     app), or the area above the keyboard while it is open (--hk-viewport-height, set by useKeyboardViewport).
+  /* The app's height, from hkaiservice: the full screen (--hk-viewport-full), or the area above the keyboard while it is open (--hk-viewport-height, set by useKeyboardViewport).
      글자 크기 zooms the whole page, viewport units included, so divide by it: at 작게 the app ended 10%
      above the bottom of the screen, at 크게 the message box was below it. */
   --app-h: calc(var(--hk-viewport-height, var(--hk-viewport-full, 100dvh)) / var(--ui-scale, 1));

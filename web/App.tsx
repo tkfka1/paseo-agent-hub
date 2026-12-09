@@ -461,7 +461,7 @@ function useKeyboardViewport(): void {
     const vv = window.visualViewport;
     if (!vv || !matchMedia("(pointer: coarse)").matches) return;
     const root = document.documentElement;
-    // The full height the app fills (hkaiservice's --hk-viewport-full: 100lvh in an iOS home-screen app).
+    // The full height the app fills (hkaiservice's --hk-viewport-full).
     // It does not shrink for the keyboard, so the keyboard is measured against it rather than innerHeight.
     const probe = document.createElement("div");
     probe.style.cssText = "position:fixed;top:0;left:0;width:0;height:var(--hk-viewport-full,100dvh);visibility:hidden;pointer-events:none";
