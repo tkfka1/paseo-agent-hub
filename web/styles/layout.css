@@ -202,7 +202,9 @@ html[data-keyboard] .app-shell[data-route="agent"] .agent-page .composer { paddi
    (CSS zoom scales the font; iOS zooms the page into any input under 16px and keeps that zoom).
    !important: every input style (composer, records, settings) sets its own size. */
 @media (pointer: coarse) {
-  html { touch-action: manipulation; }
+  /* hkaiservice 0.5 stops the page rubber-banding (overscroll-behavior: none). On iPhone that left the
+     page stuck pushed up after the keyboard closed, with an empty band under the message box. */
+  html { touch-action: manipulation; overscroll-behavior: auto; }
   input, select, textarea { font-size: max(16px, calc(16px / var(--ui-scale, 1))) !important; }
 }
 

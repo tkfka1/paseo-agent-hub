@@ -419,6 +419,8 @@ function useKeyboardViewport(): void {
       } else {
         root.style.removeProperty("--app-height");
         delete root.dataset.keyboard;
+        // iOS can leave the page pushed up after the keyboard closes, with an empty band below.
+        if (window.scrollY) window.scrollTo(0, 0);
       }
     };
     vv.addEventListener("resize", fit);
