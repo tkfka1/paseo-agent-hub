@@ -150,7 +150,7 @@ dialog.overlay::backdrop { background: transparent; }
 dialog.overlay:not([open]) { display: none; }
 .hk-sidebar:focus { outline: none; }
 dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
-.pane-icon.star.on { color: #eab308; }
+.pane-icon.star.on { color: var(--note); }
 /* favorite agents: one-line list in the middle, the controller's chat on the right */
 .app-shell[data-route="favorites"] .hk-main__body { padding: 0; overflow: hidden; }
 .page-header .page-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; align-self: center; }
@@ -183,7 +183,7 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 }
 
 .host-health { margin-top: 2px; }
-.host-latency.ok { color: var(--hk-color-success-text, #16a34a); }
+.host-latency.ok { color: var(--ok); }
 .host-latency.warn { color: color-mix(in srgb, var(--warn) 85%, var(--text)); }
 .host-latency.bad { color: var(--danger); }
 

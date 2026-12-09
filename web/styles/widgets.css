@@ -42,7 +42,7 @@ body[data-widget-drag] .dock { transition: none; }
 .dock-count.attention { color: color-mix(in srgb, var(--warn) 80%, var(--text)); }
 .dock-count.error { color: var(--danger); }
 .dock-count.running { color: var(--accent); }
-.dock-count.fav { color: color-mix(in srgb, #eab308 75%, var(--text)); }
+.dock-count.fav { color: color-mix(in srgb, var(--note) 75%, var(--text)); }
 
 .dock-list { overflow-y: auto; padding: 0 4px 4px; }
 .dock:not(.collapsed) > .dock-list { flex: 1; min-height: 0; }
@@ -59,7 +59,7 @@ body[data-widget-drag] .dock { transition: none; }
 .dock.favorites .dot { flex: none; width: 7px; height: 7px; }
 .dock-retry { all: unset; cursor: pointer; flex: none; width: 20px; height: 18px; display: grid; place-items: center; border-radius: 5px; font-size: 12px; color: var(--danger); }
 .dock-retry:hover { background: color-mix(in srgb, var(--danger) 14%, transparent); }
-.dock-retry.done { color: var(--hk-color-success-text, #16a34a); }
+.dock-retry.done { color: var(--ok); }
 .dock-retry.fail { color: var(--muted); }
 
 /* ---- chips: folded memo, 정렬 ---- */
@@ -85,7 +85,7 @@ body[data-widget-drag] .dock { transition: none; }
 .dock.scratch textarea {
   flex: 1; min-height: 40px; resize: none; margin: 0 6px 6px; width: auto; border: 0; border-radius: 8px;
   padding: 7px 9px; font-size: 12.5px; line-height: 1.5; color: var(--text);
-  background: color-mix(in srgb, #eab308 9%, var(--panel)); outline: none;
+  background: color-mix(in srgb, var(--note) 9%, var(--panel)); outline: none;
 }
 
 /* ---- resize corner: top-left in the row (widgets grow up and left), bottom-right when floating ---- */
@@ -102,7 +102,7 @@ body[data-widget-drag] .dock { transition: none; }
 
 /* ---- 사용량 widget ---- */
 .uwd-top { margin-left: 6px; word-spacing: 2px; font-size: 11px; font-variant-numeric: tabular-nums; }
-.uwd-top.ok { color: var(--hk-color-success-text, #16a34a); }
+.uwd-top.ok { color: var(--ok); }
 .uwd-top.warn, .uwd-cell.warn b { color: color-mix(in srgb, var(--warn) 85%, var(--text)); }
 .uwd-top.bad, .uwd-cell.bad b { color: var(--danger); }
 .uwd-cols { display: flex; justify-content: flex-end; gap: 4px; }

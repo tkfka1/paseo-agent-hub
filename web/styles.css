@@ -13,6 +13,10 @@
   --soft: var(--hk-color-bg-control);
   --code: var(--hk-color-bg-sunken);
   --field: var(--hk-color-bg-field);
+  /* Notes, stars and favorites: a warm yellow from the palette's amber family. */
+  --note: oklch(76% 0.13 85);
+  /* Quiet grey for idle and canceled dots. */
+  --idle: var(--hk-color-fg-disabled);
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -60,11 +64,11 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .dot.attention { background: var(--warn); }
 .dot.running { background: var(--accent); animation: pulse 1.4s infinite; }
 .dot.error { background: var(--danger); }
-.dot.idle { background: #9ca3af; }
+.dot.idle { background: var(--idle); }
 .dot.host-online { background: var(--ok); }
 .dot.host-connecting { background: var(--warn); }
 .dot.host-offline, .dot.host-error { background: var(--danger); }
-.dot.host-disabled { background: #9ca3af; }
+.dot.host-disabled { background: var(--idle); }
 @keyframes pulse { 50% { opacity: .35; } }
 .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .card { text-align: left; border: 1px solid var(--border); background: var(--panel); border-radius: 12px; padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; font: inherit; color: var(--text); }
@@ -123,7 +127,7 @@ main { flex: 1; min-height: 0; overflow: auto; }
 .tool-status { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--ok); }
 .tool-status.running { background: var(--accent); animation: pulse 1.4s infinite; }
 .tool-status.failed { background: var(--danger); }
-.tool-status.canceled { background: #9ca3af; }
+.tool-status.canceled { background: var(--idle); }
 .todo { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: var(--panel); font-size: 13px; }
 .todo .done { color: var(--muted); text-decoration: line-through; }
 .tl-error { color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border)); border-radius: 8px; padding: 8px 12px; white-space: pre-wrap; }
@@ -164,13 +168,15 @@ label.checkbox input { width: auto; }
 .failure strong { color: var(--danger); }
 /* ---- card dashboard ---- */
 .page.wide { max-width: none; }
-.c-blue { --g: #3b82f6; }
-.c-green { --g: #16a34a; }
-.c-orange { --g: #ea580c; }
-.c-purple { --g: #8b5cf6; }
-.c-pink { --g: #db2777; }
-.c-teal { --g: #0d9488; }
-.c-gray { --g: #6b7280; }
+.c-blue { --g: var(--hk-swatch-classic); }
+.c-green { --g: var(--hk-swatch-sage); }
+.c-orange { --g: var(--hk-swatch-mocha); }
+.c-purple { --g: var(--hk-swatch-peri); }
+.c-pink { --g: var(--hk-swatch-magenta); }
+.c-teal { --g: oklch(50% 0.07 200); }
+.c-gray { --g: var(--hk-color-fg-subtle); }
+:root[data-theme="dark"] .c-teal { --g: oklch(62% 0.07 200); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .c-teal { --g: oklch(62% 0.07 200); } }
 .segmented.big button { padding: 8px 16px; font-size: 14px; }
 .check.right { align-self: flex-end; }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
@@ -231,7 +237,6 @@ label.checkbox input { width: auto; }
 }
 /* ---- phone ---- */
 .app { height: 100dvh; }
-* { -webkit-tap-highlight-color: transparent; }
 .composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 @media (pointer: coarse) {
   input, select, textarea { font-size: 16px; }

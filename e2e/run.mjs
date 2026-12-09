@@ -141,6 +141,15 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await p.goto(B + "/" + route);
       await p.waitForTimeout(700);
       assert(!(await p.locator(".error-boundary, .crash").count()), `${route} crashed`);
+      if (process.env.E2E_SHOTS) await p.screenshot({ path: `${process.env.E2E_SHOTS}/page-${route.replace(/[#/]/g, "") || "list"}-${label.replace(/\s/g, "-")}.png` });
+    }
+    if (process.env.E2E_SHOTS && agents.length) {
+      await p.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: `${process.env.E2E_SHOTS}/page-agent-${label.replace(/\s/g, "-")}.png` });
+      await p.goto(B + `/#/?open=${encodeURIComponent(agents[0].hostId)}/${encodeURIComponent(agents[0].agentId)}`);
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: `${process.env.E2E_SHOTS}/page-pane-${label.replace(/\s/g, "-")}.png` });
     }
     assert(!p.errors.length, `page errors: ${p.errors.join(" | ")}`);
   });

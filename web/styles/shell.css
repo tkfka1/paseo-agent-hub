@@ -191,7 +191,7 @@ h1 { font-weight: 800; letter-spacing: -0.02em; }
 .agent-page.pane .agent-head { align-items: center; column-gap: 10px; }
 .agent-page.pane .agent-head-main { flex: 1 1 0; min-width: 0; }
 .agent-avatar { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--soft); position: relative; }
-.agent-avatar::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: #9ca3af; box-shadow: 0 0 0 2px var(--panel); }
+.agent-avatar::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--idle); box-shadow: 0 0 0 2px var(--panel); }
 .agent-avatar.b-running::after { background: var(--accent); animation: pulse 1.4s infinite; }
 .agent-avatar.b-attention::after { background: var(--warn); }
 .agent-avatar.b-error::after { background: var(--danger); }
