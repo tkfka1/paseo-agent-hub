@@ -409,21 +409,22 @@ function useKeyboardViewport(): void {
     const vv = window.visualViewport;
     if (!vv || !matchMedia("(pointer: coarse)").matches) return;
     const root = document.documentElement;
-    // The full screen height (100lvh). In an iOS home-screen app the app is sized with it, and it does
-    // not shrink for the keyboard, so the keyboard is measured against it rather than innerHeight.
+    // The full height the app fills (hkaiservice's --hk-viewport-full: 100lvh in an iOS home-screen app).
+    // It does not shrink for the keyboard, so the keyboard is measured against it rather than innerHeight.
     const probe = document.createElement("div");
-    probe.style.cssText = "position:fixed;top:0;left:0;width:0;height:100lvh;visibility:hidden;pointer-events:none";
+    probe.style.cssText = "position:fixed;top:0;left:0;width:0;height:var(--hk-viewport-full,100dvh);visibility:hidden;pointer-events:none";
     document.body.appendChild(probe);
     const fit = () => {
       const full = Math.max(window.innerHeight, probe.offsetHeight);
       const keyboard = full - vv.height > 150;
       if (keyboard) {
-        root.style.setProperty("--app-height", `${Math.round(vv.height)}px`);
+        // hkaiservice's keyboard height: the shell and everything sized with --app-h follow it.
+        root.style.setProperty("--hk-viewport-height", `${Math.round(vv.height)}px`);
         root.dataset.keyboard = "1";
         // iOS scrolls the whole page to show the input; keep the page itself at the top.
         if (window.scrollY) window.scrollTo(0, 0);
       } else {
-        root.style.removeProperty("--app-height");
+        root.style.removeProperty("--hk-viewport-height");
         delete root.dataset.keyboard;
         // iOS can leave the page pushed up after the keyboard closes, with an empty band below.
         if (window.scrollY) window.scrollTo(0, 0);

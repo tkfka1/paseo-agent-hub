@@ -13,24 +13,16 @@
   --soft: var(--hk-color-bg-control);
   --code: var(--hk-color-bg-sunken);
   --field: var(--hk-color-bg-field);
-  /* The app's full height. iOS 26 reports 100dvh, 100svh and 100% short by the status bar's height in a
-     home-screen app, which left an empty band under the message box; there 100lvh is the full screen
-     (no toolbar to collapse, and the keyboard is handled by useKeyboardViewport). */
-  --app-h: 100dvh;
-  --hk-viewport-height: var(--app-h);
+  /* The app's height, from hkaiservice: the full screen (--hk-viewport-full, 100lvh in an iOS home-screen
+     app), or the area above the keyboard while it is open (--hk-viewport-height, set by useKeyboardViewport). */
+  --app-h: var(--hk-viewport-height, var(--hk-viewport-full, 100dvh));
   /* Notes, stars and favorites: a warm yellow from the palette's amber family. */
   --note: oklch(76% 0.13 85);
   /* Quiet grey for idle and canceled dots. */
   --idle: var(--hk-color-fg-disabled);
 }
 * { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; }
-@media (display-mode: standalone) {
-  @supports (-webkit-touch-callout: none) {
-    :root { --app-h: 100lvh; }
-    html, body, #root { height: var(--app-h); }
-  }
-}
+html, body, #root { height: var(--app-h); margin: 0; }
 body { background: var(--bg); color: var(--text); font: var(--hk-text-ui); word-break: keep-all; }
 a { color: var(--accent); text-decoration: none; }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
