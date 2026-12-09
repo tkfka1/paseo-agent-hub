@@ -195,6 +195,7 @@ dialog.overlay:not(.image-zoom) { padding: 12vh 0 0; }
 .label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* While the iOS keyboard is open the app is as tall as the visible area (see useKeyboardViewport). */
+html[data-keyboard] { --app-h: var(--app-height, 100dvh); }
 html[data-keyboard] .app, html[data-keyboard] .app-shell[data-route="agent"] .hk-main__body > .agent-page { height: var(--app-height, var(--app-h)); }
 html[data-keyboard] .app-shell[data-route="agent"] .agent-page .composer { padding-bottom: 8px; }
 

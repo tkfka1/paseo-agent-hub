@@ -409,8 +409,14 @@ function useKeyboardViewport(): void {
     const vv = window.visualViewport;
     if (!vv || !matchMedia("(pointer: coarse)").matches) return;
     const root = document.documentElement;
+    // The full screen height (100lvh). In an iOS home-screen app the app is sized with it, and it does
+    // not shrink for the keyboard, so the keyboard is measured against it rather than innerHeight.
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;top:0;left:0;width:0;height:100lvh;visibility:hidden;pointer-events:none";
+    document.body.appendChild(probe);
     const fit = () => {
-      const keyboard = window.innerHeight - vv.height > 120;
+      const full = Math.max(window.innerHeight, probe.offsetHeight);
+      const keyboard = full - vv.height > 150;
       if (keyboard) {
         root.style.setProperty("--app-height", `${Math.round(vv.height)}px`);
         root.dataset.keyboard = "1";
@@ -425,7 +431,9 @@ function useKeyboardViewport(): void {
     };
     vv.addEventListener("resize", fit);
     vv.addEventListener("scroll", fit);
+    fit();
     return () => {
+      probe.remove();
       vv.removeEventListener("resize", fit);
       vv.removeEventListener("scroll", fit);
     };

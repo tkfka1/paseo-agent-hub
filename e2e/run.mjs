@@ -199,6 +199,27 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert((await v.locator(".note-release summary").first().innerText()).includes("v9.9.9"), "paseo release title");
       await v.close();
     });
+    if (w <= 900) await check(`${label}: with the keyboard open the message box sits right above it, and the app fills the screen again after`, async () => {
+      const { defaultBrowserType, ...phone } = (await import("playwright-core")).devices["iPhone 15 Pro"];
+      const ctx = await browser.newContext({ ...phone, viewport: { width: w, height: h } });
+      const v = await ctx.newPage();
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      await v.waitForSelector(".composer textarea");
+      const at = (kb) => v.evaluate(async (kb) => {
+        // A keyboard of kb px: the visual viewport shrinks, the layout viewport does not (as on iOS).
+        Object.defineProperty(window.visualViewport, "height", { configurable: true, get: () => innerHeight - kb });
+        visualViewport.dispatchEvent(new Event("resize"));
+        await new Promise((r) => setTimeout(r, 80));
+        const c = document.querySelector(".composer").getBoundingClientRect();
+        return { kb: document.documentElement.dataset.keyboard ?? null, composerBottom: Math.round(c.bottom), shell: Math.round(document.querySelector(".app-shell").getBoundingClientRect().height), visible: Math.round(visualViewport.height) };
+      }, kb);
+      const open = await at(340);
+      assert(open.kb === "1" && open.composerBottom <= open.visible + 1 && open.shell <= open.visible + 1, `keyboard open: ${JSON.stringify(open)}`);
+      const closed = await at(0);
+      assert(closed.kb === null && closed.composerBottom >= h - 1 && closed.shell >= h - 1, `keyboard closed: ${JSON.stringify(closed)}`);
+      await ctx.close();
+    });
     if (w > 900 && !dark) await check(`${label}: focusing the message box loads the agent on its host once`, async () => {
       const v = await browser.newPage({ viewport: { width: w, height: h } });
       let calls = 0;

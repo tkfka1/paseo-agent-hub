@@ -158,7 +158,8 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
   .app-shell[data-route="agent"] .hk-main__body { padding: 0 !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
   .app-shell[data-route="agent"] .hk-main__body > .agent-page { height: var(--app-h); min-height: 0; border-radius: 0; }
   .app-shell[data-route="agent"] .agent-page .agent-head { padding-top: max(10px, env(safe-area-inset-top)); }
-  .app-shell[data-route="agent"] .agent-page .composer { padding: 8px 10px max(8px, env(safe-area-inset-bottom)); flex-direction: row; align-items: flex-end; gap: 6px; }
+  /* Close to the home indicator, not a full indicator-height band below the box. */
+  .app-shell[data-route="agent"] .agent-page .composer { padding: 8px 10px max(8px, calc(env(safe-area-inset-bottom) - 18px)); flex-direction: row; align-items: flex-end; gap: 6px; }
   .app-shell[data-route="agent"] .agent-page .composer textarea { flex: 1; min-height: 42px; max-height: 160px; padding: 9px 12px; resize: none; }
   .app-shell[data-route="agent"] .agent-page .composer-actions { flex: none; gap: 4px; }
   .app-shell[data-route="agent"] .agent-page .composer-actions .button.primary { min-height: 42px; padding: 0 14px; }
