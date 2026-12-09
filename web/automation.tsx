@@ -22,7 +22,7 @@ export interface Snippet {
   text: string;
 }
 export interface AutomationConfig {
-  usageAlert: { enabled: boolean; threshold: number; toController: boolean };
+  usageAlert: { enabled: boolean; threshold: number };
   schedules: Schedule[];
   snippets: Snippet[];
   timeZone: string;
@@ -101,10 +101,6 @@ export function AutomationPanel() {
           aria-label="경고 기준 %"
         />
         <span>% 넘게 쓰면 이 기기들에 알림</span>
-        <label className="checkbox">
-          <input type="checkbox" checked={a.toController} onChange={(e) => void save({ usageAlert: { ...a, toController: e.target.checked } })} />
-          대화창 에이전트에게도
-        </label>
         <button
           type="button"
           className="button small"

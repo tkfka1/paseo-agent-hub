@@ -34,14 +34,14 @@ export interface Snippet {
   text: string;
 }
 export interface AutomationConfig {
-  usageAlert: { enabled: boolean; threshold: number; toController: boolean };
+  usageAlert: { enabled: boolean; threshold: number };
   schedules: Schedule[];
   snippets: Snippet[];
   /** IANA zone for schedules. */
   timeZone: string;
 }
 export const DEFAULT_AUTOMATION: AutomationConfig = {
-  usageAlert: { enabled: true, threshold: 90, toController: true },
+  usageAlert: { enabled: true, threshold: 90 },
   schedules: [],
   snippets: [],
   timeZone: "Asia/Seoul",
@@ -108,8 +108,6 @@ export class Automation {
       /** Every host's usage, Paseo and local, as the usage page shows it. */
       usage: () => Promise<Array<{ label: string; providers: Any[] }>>;
       push: (payload: { title: string; body: string; url: string; tag: string }) => Promise<unknown>;
-      /** Tell the favorites' controllers something. */
-      toControllers: (text: string) => Promise<unknown>;
       onChange: () => void;
       log: (msg: string, extra?: object) => void;
     },
@@ -118,7 +116,8 @@ export class Automation {
   async load(): Promise<void> {
     const saved = await this.storage.get<Partial<AutomationConfig>>(KEY);
     this.config = { ...structuredClone(DEFAULT_AUTOMATION), ...(saved ?? {}) };
-    this.config.usageAlert = { ...DEFAULT_AUTOMATION.usageAlert, ...(saved?.usageAlert ?? {}) };
+    const { enabled, threshold } = { ...DEFAULT_AUTOMATION.usageAlert, ...(saved?.usageAlert ?? {}) };
+    this.config.usageAlert = { enabled, threshold };
     this.sent = (await this.storage.get<Record<string, string>>(SENT_KEY)) ?? {};
   }
 
@@ -191,7 +190,6 @@ export class Automation {
     await this.storage.set(SENT_KEY, this.sent);
     const lines = fresh.map((h) => `${h.label} ${h.used}%`);
     await this.hooks.push({ title: `사용량 ${a.threshold}% 넘음`, body: lines.join(" · ").slice(0, 180), url: "./#/usage", tag: "usage-alert" }).catch(() => {});
-    if (a.toController) await this.hooks.toControllers(`사용량 경고: ${lines.join(", ")}. 이 계정을 쓰는 에이전트가 있으면 사용자에게 알려라.`).catch(() => {});
     return fresh;
   }
 }

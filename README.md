@@ -143,7 +143,7 @@ The hub also refreshes each host's providers on its own: shortly after it connec
 
 ### Automation (Settings → 자동화)
 
-- **사용량 경고**: when an account passes a threshold (90% by default), a push notification to every subscribed device and, optionally, a note to the agents open in the favorites' chat tabs. Checked every 5 minutes; each limit warns once until it resets; the same account on several hosts counts once.
+- **사용량 경고**: when an account passes a threshold (90% by default), a push notification to every subscribed device. Checked every 5 minutes; each limit warns once until it resets; the same account on several hosts counts once.
 - **예약 보내기**: a message to an agent at a time of day, on chosen weekdays or once on a date (hub time zone, Asia/Seoul by default).
 - **지시 모음**: saved prompts; ☰ next to the message box (and in the favorites' bulk send) puts one into the box.
 - **한도 소진**: an agent whose last reply only says its usage limit ran out ("quota reached", "usage limit", …) shows 한도 소진 with when it resets on its card, its favorites row and in the bottom-right list (with errors); alerts to other favorites and push notifications say so too.

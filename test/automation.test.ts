@@ -28,8 +28,7 @@ test("usage warnings: over the threshold, the same account once, again only afte
   const storage: any = { get: async (k: string) => mem.get(k), set: async (k: string, v: unknown) => void mem.set(k, v) };
   let data = hosts(95, "r1");
   const pushes: string[] = [];
-  const told: string[] = [];
-  const a = new Automation(storage, {} as any, { usage: async () => data, push: async (p) => pushes.push(p.body), toControllers: async (t) => told.push(t), onChange: () => {}, log: () => {} });
+  const a = new Automation(storage, {} as any, { usage: async () => data, push: async (p) => pushes.push(p.body), onChange: () => {}, log: () => {} });
   await a.load();
   assert.equal((await a.checkUsage()).length, 1);
   assert.equal((await a.checkUsage()).length, 0, "not again for the same window");
@@ -40,8 +39,8 @@ test("usage warnings: over the threshold, the same account once, again only afte
   data = hosts(97, "r2");
   assert.equal((await a.checkUsage()).length, 1, "again after the limit reset");
   assert.equal(pushes.length, 3, "r1, the 11:50 window once, r2");
-  assert.match(told[0], /Claude \(me@x\.com\) · Session 95%/);
-  await a.set({ usageAlert: { enabled: false, threshold: 90, toController: true } });
+  assert.match(pushes[0], /Claude \(me@x\.com\) · Session 95%/);
+  await a.set({ usageAlert: { enabled: false, threshold: 90 } });
   data = hosts(99, "r3");
   assert.equal((await a.checkUsage()).length, 0, "off");
 });
@@ -51,7 +50,7 @@ test("schedules run through the host and a one-off turns itself off", async () =
   const mem = new Map<string, unknown>();
   const storage: any = { get: async (k: string) => mem.get(k), set: async (k: string, v: unknown) => void mem.set(k, v) };
   const manager: any = { connection: (h: string) => ({ send: async (id: string, text: string) => void sent.push(`${h}/${id}: ${text}`) }) };
-  const a = new Automation(storage, manager, { usage: async () => [], push: async () => {}, toControllers: async () => {}, onChange: () => {}, log: () => {} });
+  const a = new Automation(storage, manager, { usage: async () => [], push: async () => {}, onChange: () => {}, log: () => {} });
   await a.load();
   await a.set({ schedules: [s({ id: "", once: "2026-12-08" }) as any, s({ id: "x", time: "10:00" }) as any] });
   const at = new Date("2026-12-08T00:00:20Z");

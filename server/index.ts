@@ -171,7 +171,6 @@ const automation = new Automation(storage, manager, {
     return [...paseo, ...local] as any;
   },
   push: (p) => notifier.send(p),
-  toControllers: (text) => controller.tellControllers(text),
   onChange: () => manager.emit("automation", automation.get()),
   log: (msg, extra) => app.log.warn(extra ?? {}, msg),
 });

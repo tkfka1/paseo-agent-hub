@@ -9,7 +9,7 @@ export async function automationRoutes(app: FastifyInstance, { automation }: Ctx
   app.put("/api/automation", async (request) => {
     const body = z
       .object({
-        usageAlert: z.object({ enabled: z.boolean(), threshold: z.number().int().min(50).max(100), toController: z.boolean() }).optional(),
+        usageAlert: z.object({ enabled: z.boolean(), threshold: z.number().int().min(50).max(100) }).optional(),
         schedules: z
           .array(
             z.object({
