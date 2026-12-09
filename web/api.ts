@@ -135,6 +135,7 @@ export const api = {
     ).then((r) => (providersRefreshed.forEach((fn) => fn(hostId, r.providers)), r)),
   removeHost: (id: string) => request<void>("DELETE", `/api/hosts/${encodeURIComponent(id)}`),
   archived: (hostId: string) => request<Agent[]>("GET", `/api/hosts/${encodeURIComponent(hostId)}/archived`),
+  warm: (hostId: string, agentId: string) => request<{ started: boolean }>("POST", `${agentPath(hostId, agentId)}/warm`, {}),
   subagents: (hostId: string, agentId: string) => request<{ subagents: Subagent[] }>("GET", `${agentPath(hostId, agentId)}/subagents`),
   subagentTimeline: (hostId: string, agentId: string, subId: string) =>
     request<{ entries: Array<{ item: TimelineItem; timestamp: string; seq: number }>; hasOlder: boolean; error: string | null }>(

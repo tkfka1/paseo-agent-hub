@@ -190,6 +190,20 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert((await v.locator(".note-release summary").first().innerText()).includes("v9.9.9"), "paseo release title");
       await v.close();
     });
+    if (w > 900 && !dark) await check(`${label}: focusing the message box loads the agent on its host once`, async () => {
+      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      let calls = 0;
+      await v.route("**/agents/*/warm", (r) => { calls += 1; return r.fulfill({ json: { started: true } }); });
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      const box = v.locator(".composer textarea");
+      await box.waitFor();
+      await box.focus(); await v.waitForTimeout(300);
+      assert(calls === 1, `warm on focus: ${calls}`);
+      await box.blur(); await box.focus(); await v.waitForTimeout(300);
+      assert(calls === 1, `not again right away: ${calls}`);
+      await v.close();
+    });
     if (w > 900 && !dark) await check(`${label}: a large photo is made smaller before it is sent, a small one is not`, async () => {
       const v = await browser.newPage({ viewport: { width: w, height: h } });
       const make = (W, H, q) => v.evaluate(async ([W, H, q]) => {

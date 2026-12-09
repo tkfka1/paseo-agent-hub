@@ -234,6 +234,23 @@ export class HostConnection {
     return { queued };
   }
 
+  private readonly warmedAt = new Map<string, number>();
+  /**
+   * Gets an agent's provider session going before the first message. A daemon that unloaded an idle
+   * agent (Paseo's idle cleanup, or after a restart) otherwise reloads it only when a message arrives,
+   * which can take many seconds. Listing the agent's slash commands loads it, as the Paseo app does
+   * while typing. At most once per agent in 10 minutes; running agents are loaded already.
+   */
+  warm(agentId: string): boolean {
+    const view = this.agents.get(agentId);
+    if (!this.client || !view || view.archivedAt || view.status === "running" || view.status === "initializing") return false;
+    const last = this.warmedAt.get(agentId) ?? 0;
+    if (Date.now() - last < 600_000) return false;
+    this.warmedAt.set(agentId, Date.now());
+    void this.client.listCommands(agentId).catch(() => this.warmedAt.delete(agentId));
+    return true;
+  }
+
   private watchQueue(agentId: string): void {
     if (!this.client || this.queueSubs.has(agentId)) return;
     let store: Any;

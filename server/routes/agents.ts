@@ -115,6 +115,12 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     };
   });
 
+  /** The message box got focus: load the agent on its host now, so the first message does not wait for it. */
+  app.post("/api/hosts/:hostId/agents/:agentId/warm", async (request) => {
+    const { hostId, agentId } = request.params as Record<string, string>;
+    return { started: manager.connection(hostId).warm(agentId) };
+  });
+
   app.get("/api/hosts/:hostId/agents/:agentId/subagents", async (request) => {
     const { hostId, agentId } = request.params as Record<string, string>;
     return { subagents: await manager.connection(hostId).subagents(agentId) };

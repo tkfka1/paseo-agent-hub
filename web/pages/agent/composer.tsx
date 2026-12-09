@@ -55,6 +55,15 @@ export function SendModeLine({ value, onChange }: { value: SendBehavior; onChang
   );
 }
 
+const warmed = new Map<string, number>();
+/** Asks the hub to load the agent on its host while the user types (at most every 5 minutes per agent). */
+function warmAgent(hostId: string, agentId: string): void {
+  const key = `${hostId}:${agentId}`;
+  if (Date.now() - (warmed.get(key) ?? 0) < 300_000) return;
+  warmed.set(key, Date.now());
+  void api.warm(hostId, agentId).catch(() => warmed.delete(key));
+}
+
 export function Composer({ hostId, agentId, running, agentQueued }: { hostId: string; agentId: string; running: boolean; agentQueued?: number }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Prepared[]>([]);
@@ -68,6 +77,13 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
   useEffect(() => setBehavior(prefs.sendWhileRunning), [prefs.sendWhileRunning, running]);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
+  // A send that takes long is almost always the host loading an agent that had been idle.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return setSlow(false);
+    const t = setTimeout(() => setSlow(true), 2000);
+    return () => clearTimeout(t);
+  }, [busy]);
   const [error, setError] = useState<string | null>(null);
   const addFiles = (files: Iterable<File>) => {
     for (const file of files) {
@@ -163,6 +179,7 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
         </div>
       ) : null}
       <textarea
+        onFocus={() => warmAgent(hostId, agentId)}
         onPaste={(e) => {
           const files = [...e.clipboardData.items].filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter((f): f is File => !!f);
           if (files.length) {
@@ -196,6 +213,7 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
       />
       <div className="composer-actions">
         {error ? <span className="error small">{error}</span> : null}
+        {slow ? <span className="muted small composer-slow">오래 쉰 에이전트를 호스트가 다시 불러오는 중…</span> : null}
         {dictation.supported ? (
           <button
             type="button"
