@@ -220,6 +220,21 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(closed.kb === null && closed.composerBottom >= h - 1 && closed.shell >= h - 1, `keyboard closed: ${JSON.stringify(closed)}`);
       await ctx.close();
     });
+    if (w <= 900) await check(`${label}: at every 글자 크기 the chat reaches the bottom of the screen`, async () => {
+      const { defaultBrowserType, ...phone } = (await import("playwright-core")).devices["iPhone 15 Pro"];
+      for (const scale of [0.9, 1.1]) {
+        const ctx = await browser.newContext({ ...phone, viewport: { width: w, height: h } });
+        const v = await ctx.newPage();
+        await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+        await v.evaluate((s) => { const k = "agent-hub:prefs"; const p = JSON.parse(localStorage.getItem(k) || "{}"); p.scale = s; localStorage.setItem(k, JSON.stringify(p)); }, scale);
+        await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await v.reload();
+        await v.waitForSelector(".composer textarea"); await v.waitForTimeout(500);
+        // Chromium reports rects on screen, zoom included: the app must end at the screen's bottom edge.
+        const r = await v.evaluate(() => { const z = parseFloat(document.documentElement.style.zoom) || 1; const shell = document.querySelector(".app-shell").getBoundingClientRect(); return { z, bottom: Math.round(shell.bottom), vh: innerHeight }; });
+        assert(r.z === scale && Math.abs(r.bottom - r.vh) <= 2, `scale ${scale}: app ends at ${r.bottom}px of ${r.vh}px`);
+        await ctx.close();
+      }
+    });
     if (w > 900 && !dark) await check(`${label}: focusing the message box loads the agent on its host once`, async () => {
       const v = await browser.newPage({ viewport: { width: w, height: h } });
       let calls = 0;

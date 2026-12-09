@@ -14,8 +14,10 @@
   --code: var(--hk-color-bg-sunken);
   --field: var(--hk-color-bg-field);
   /* The app's height, from hkaiservice: the full screen (--hk-viewport-full, 100lvh in an iOS home-screen
-     app), or the area above the keyboard while it is open (--hk-viewport-height, set by useKeyboardViewport). */
-  --app-h: var(--hk-viewport-height, var(--hk-viewport-full, 100dvh));
+     app), or the area above the keyboard while it is open (--hk-viewport-height, set by useKeyboardViewport).
+     글자 크기 zooms the whole page, viewport units included, so divide by it: at 작게 the app ended 10%
+     above the bottom of the screen, at 크게 the message box was below it. */
+  --app-h: calc(var(--hk-viewport-height, var(--hk-viewport-full, 100dvh)) / var(--ui-scale, 1));
   /* Notes, stars and favorites: a warm yellow from the palette's amber family. */
   --note: oklch(76% 0.13 85);
   /* Quiet grey for idle and canceled dots. */
@@ -23,6 +25,7 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: var(--app-h); margin: 0; }
+.app-shell.hk-shell { block-size: var(--app-h); }
 body { background: var(--bg); color: var(--text); font: var(--hk-text-ui); word-break: keep-all; }
 a { color: var(--accent); text-decoration: none; }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
