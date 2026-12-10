@@ -206,7 +206,7 @@ Layout:
 - `web/a11y.ts` has the menu and focus-trap hooks; `web/components/` the shared pieces.
 
 
-Screen tests: `npm run build && npm run test:e2e`; `scripts/build-image.sh` runs them (and the unit tests) before it builds, and stops on a failure (`SKIP_E2E=1` skips them). They start a throwaway Paseo daemon and hub on free ports, add two quick Kiro agents when Kiro is installed, and check every page plus the widgets, chats, favorites and 자동화 at desktop, dark and phone sizes in headless Chromium (`npx playwright-core install chromium-headless-shell` once). Everything they create is removed afterwards.
+Screen tests: `npm run build && npm run test:e2e`; `scripts/build-image.sh` runs them (and the unit tests) before it builds, and stops on a failure (`SKIP_E2E=1` skips them). They start a throwaway Paseo daemon and hub on free ports, add two quick Kiro agents when Kiro is installed, and check every page plus the widgets, chats, favorites and 자동화 at desktop, dark and phone sizes in headless Chromium, and on iPhone 15 Pro and iPhone SE in WebKit (Safari's engine) at every 글자 크기: one screen tall, no sideways scroll, fields at 16px or more, the message box above the keyboard. WebKit needs its system libraries (`npx playwright install-deps webkit`) and is skipped without them (`npx playwright-core install chromium-headless-shell` once). Everything they create is removed afterwards.
 ## License
 
 MIT

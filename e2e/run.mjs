@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync, readdirSync, existsSync, writeFileSync, readFileSy
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
-import { chromium } from "playwright-core";
+import { chromium, webkit, devices } from "playwright-core";
 
 const root = new URL("..", import.meta.url).pathname;
 const work = mkdtempSync(join(tmpdir(), "hub-e2e-"));
@@ -616,6 +616,64 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
 }
 
 await browser.close();
+
+// iPhone in WebKit, the engine Safari uses. Skipped where WebKit cannot start (missing system libraries:
+// `npx playwright install-deps webkit`). Chromium's iPhone emulation missed the zoom and height bugs.
+let wk = null;
+try { wk = await webkit.launch(); } catch (e) { console.log(`  (WebKit not available: iPhone checks skipped: ${String(e.message).split("\n")[0]})`); }
+if (wk) {
+  console.log("iPhone (WebKit)");
+  for (const [name, dev] of [["iPhone 15 Pro", devices["iPhone 15 Pro"]], ["iPhone SE", devices["iPhone SE"]]]) {
+    const { defaultBrowserType, ...d } = dev;
+    for (const scale of [1, 0.9, 1.1]) {
+      const ctx = await wk.newContext({ ...d, locale: "ko-KR" });
+      const v = await ctx.newPage();
+      const errs = [];
+      v.on("pageerror", (e) => errs.push(e.message));
+      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.evaluate((s) => { const k = "agent-hub:prefs"; const p = JSON.parse(localStorage.getItem(k) || "{}"); p.scale = s; localStorage.setItem(k, JSON.stringify(p)); }, scale);
+      await v.reload(); await v.waitForSelector(".app-shell");
+      const routes = ["#/", "#/favorites", "#/notes", "#/usage", "#/settings", ...(agents.length ? [`#/agent/${agents[0].hostId}/${agents[0].agentId}`] : [])];
+      await check(`${name} 글자 ${scale}: every page is one screen tall, no sideways scroll, fields ≥16px`, async () => {
+        for (const r of routes) {
+          await v.goto(B + "/" + r); await v.waitForTimeout(900);
+          const m = await v.evaluate(() => {
+            const z = parseFloat(document.documentElement.style.zoom) || 1;
+            const shell = document.querySelector(".app-shell")?.getBoundingClientRect();
+            const small = [...document.querySelectorAll("input:not([type=radio]):not([type=checkbox]):not([type=range]),textarea,select")]
+              .filter((e) => e.offsetParent && parseFloat(getComputedStyle(e).fontSize) * z < 15.5).length;
+            return { z, vh: innerHeight, shellBottom: shell ? Math.round(shell.bottom) : null, pageScroll: document.scrollingElement.scrollHeight > innerHeight + 2 && getComputedStyle(document.documentElement).overflow !== "hidden" ? document.scrollingElement.scrollHeight : 0, hscroll: document.documentElement.scrollWidth > innerWidth + 1, small };
+          });
+          // Rects are on screen (zoom applied), as on a real iPhone: the app must end at the screen's bottom edge.
+          assert(m.shellBottom !== null && Math.abs(m.shellBottom - m.vh) <= 2, `${r}: app ends at ${m.shellBottom}px of ${m.vh}px (zoom ${m.z})`);
+          assert(!m.hscroll, `${r}: scrolls sideways`);
+          assert(m.small === 0, `${r}: ${m.small} fields under 16px (iOS zooms into them)`);
+        }
+        assert(!errs.length, `page errors: ${errs.join(" | ")}`);
+      });
+      if (agents.length && scale === 1) await check(`${name}: the message box is on screen and above an open keyboard`, async () => {
+        await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await v.waitForSelector(".composer textarea"); await v.waitForTimeout(500);
+        const vh = await v.evaluate(() => innerHeight);
+        const before = await v.locator(".composer").boundingBox();
+        assert(before && before.y + before.height <= vh + 1 && before.y > vh * 0.5, `composer at ${JSON.stringify(before)} of ${vh}`);
+        const kb = await v.evaluate(async () => {
+          Object.defineProperty(window.visualViewport, "height", { configurable: true, get: () => innerHeight - 300 });
+          visualViewport.dispatchEvent(new Event("resize")); await new Promise((r) => setTimeout(r, 120));
+          const c = document.querySelector(".composer").getBoundingClientRect();
+          return { on: document.documentElement.dataset.keyboard ?? null, bottom: Math.round(c.bottom), visible: Math.round(visualViewport.height) };
+        });
+        assert(kb.on === "1" && Math.abs(kb.bottom - kb.visible) <= 2, `keyboard: ${JSON.stringify(kb)}`);
+        if (process.env.E2E_SHOTS) await v.screenshot({ path: `${process.env.E2E_SHOTS}/webkit-${name.replace(/\s/g, "-")}-keyboard.png` });
+      });
+      if (process.env.E2E_SHOTS && agents.length) {
+        await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await v.waitForTimeout(1200);
+        await v.screenshot({ path: `${process.env.E2E_SHOTS}/webkit-${name.replace(/\s/g, "-")}-${scale}.png` });
+      }
+      await ctx.close();
+    }
+  }
+  await wk.close();
+}
 console.log(`\n${passed} passed, ${failures.length} failed`);
 for (const c of children) try { process.kill(-c.pid, "SIGTERM"); } catch {}
 await sleep(1500);
