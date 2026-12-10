@@ -17,7 +17,7 @@ export function RecordsLayout({ list, detail, hasSelection }: { list: ReactNode;
 export function ListHeader({ title, count, action }: { title: string; count?: number; action?: ReactNode }) {
   return (
     <div className="rec-list-head">
-      <h1>{title}</h1>
+      <h1 className="hk-visually-hidden">{title}</h1>
       {count !== undefined ? <span className="muted small">{count}</span> : null}
       <span className="spacer" />
       {action}

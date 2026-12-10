@@ -139,11 +139,6 @@ body.box-resizing .board.resizable { transition: none; }
 .turn-time.running { color: var(--accent); }
 /* hkaiservice v0.4 adjustments that keep the hub's look */
 .app-shell .hk-sidebar__footer { border-block-start: 0; }
-/* v0.4 raised the dark "current" fill to bg-raised (L 44%); the hub keeps the quieter v0.2 step. */
-:root[data-theme="dark"] .app-shell .hk-nav__item[aria-current="page"] { background: var(--hk-color-bg-emphasis); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .app-shell .hk-nav__item[aria-current="page"] { background: var(--hk-color-bg-emphasis); }
-}
 /* overlays are native <dialog> modals; the dialog itself is the dimmed full-screen layer */
 dialog.overlay { box-sizing: border-box; margin: 0; border: 0; inline-size: 100vw; block-size: var(--app-h); max-inline-size: none; max-block-size: none; color: inherit; }
 dialog.overlay::backdrop { background: transparent; }

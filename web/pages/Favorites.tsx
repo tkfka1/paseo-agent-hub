@@ -59,7 +59,7 @@ export function FavoritesPage() {
     <div className="fav-page">
       <section className="fav-list" aria-label="즐겨찾기 에이전트">
         <div className="fav-head">
-          <h1>즐겨찾기 에이전트</h1>
+          <h1 className="hk-visually-hidden">즐겨찾기 에이전트</h1>
           <span className="muted small">{list.length}개</span>
         </div>
         {!list.length ? (

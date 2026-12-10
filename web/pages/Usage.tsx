@@ -345,7 +345,7 @@ export function Usage() {
   return (
     <div className="page usage-page">
       <div className="page-header">
-        <h1>사용량</h1>
+        <h1 className="hk-visually-hidden">사용량</h1>
         <span className="spacer" />
         <button
           className="button"

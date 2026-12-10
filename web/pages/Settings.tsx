@@ -40,7 +40,7 @@ export function Settings() {
   return (
     <div className="page narrow settings">
       <div className="page-header">
-        <h1>설정</h1>
+        <h1 className="hk-visually-hidden">설정</h1>
       </div>
 
       <section className="panel">

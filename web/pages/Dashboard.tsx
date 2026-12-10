@@ -75,7 +75,7 @@ export function Dashboard({ view }: { view: View }) {
     <div className={`page wide ${sel.active ? "bulk-on" : ""}`}>
       <div className="page-header">
         <div>
-          <h1>{view === "groups" ? "그룹" : "워크스페이스"}</h1>
+          <h1 className="hk-visually-hidden">{view === "groups" ? "그룹" : "워크스페이스"}</h1>
           <p className="muted">
             호스트 {hosts.length}개 · 에이전트 {scoped.length}개
           </p>

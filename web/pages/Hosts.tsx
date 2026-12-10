@@ -23,7 +23,7 @@ export function Hosts() {
     <div className="page narrow">
       <div className="page-header">
         <div>
-          <h1>호스트</h1>
+          <h1 className="hk-visually-hidden">호스트</h1>
         </div>
         {adding === null ? (
           <button className="button primary" onClick={() => setAdding("menu")}>

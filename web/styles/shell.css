@@ -312,3 +312,24 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 6
 @container hk-main (max-width: 640px) {
   .board-flow { grid-template-columns: 1fr; }
 }
+
+/* Where you are: the menu shows it (accent color on the current item), so pages carry no visible
+   title and the header names the page only when the menu is out of sight (folded, or on a phone). */
+.app-shell:not([data-sidebar="collapsed"]) .hk-main__title { display: none; }
+.app-shell .hk-nav__item[aria-current="page"] { background: var(--hk-color-accent-subtle); color: var(--hk-color-accent-subtle-fg); box-shadow: none; }
+.app-shell .hk-nav__item[aria-current="page"] .hk-icon { color: var(--hk-color-accent-subtle-fg); }
+.app-shell .hk-nav__item[aria-current="page"] .hk-nav__count { background: color-mix(in srgb, var(--hk-color-accent-subtle-fg) 14%, transparent); }
+.page-header:has(> div > h1.hk-visually-hidden:only-child),
+.page-header:has(> h1.hk-visually-hidden:only-child) { display: none; }
+
+/* Filter bar: search, selects and buttons share one height, size and corner. */
+.toolbar input, .toolbar select, .toolbar .button { block-size: 36px; min-block-size: 36px; font-size: 13.5px; line-height: 1.2; border-radius: 10px; padding-block: 0; }
+.toolbar input, .toolbar select { padding-inline: 12px; font-weight: 400; }
+.toolbar select { padding-inline-end: 30px; }
+.app-shell .hk-main__actions { margin-inline-start: auto; }
+.toolbar select {
+  appearance: none; -webkit-appearance: none;
+  font-family: inherit; letter-spacing: normal;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center; background-size: 12px;
+}

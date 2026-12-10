@@ -108,7 +108,7 @@ export function NewAgent() {
       <div className="page-header">
         <div>
           <a href={href({ page: "dashboard" })}>← 목록</a>
-          <h1>새 에이전트</h1>
+          <h1 className="hk-visually-hidden">새 에이전트</h1>
         </div>
       </div>
       {online.length === 0 ? <p className="muted">호스트 없음</p> : null}

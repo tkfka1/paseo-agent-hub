@@ -41,7 +41,7 @@ export function PatchNotes() {
   return (
     <div className="page narrow">
       <div className="page-header">
-        <h1>패치노트</h1>
+        <h1 className="hk-visually-hidden">패치노트</h1>
         <div className="segmented" role="tablist">
           {(["hub", "paseo"] as const).map((t) => (
             <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
