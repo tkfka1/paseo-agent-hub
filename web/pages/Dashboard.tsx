@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { CARD_SORTS, type CardSort } from "../order";
+import { usePrefs } from "../hooks";
 import { selection, useSelection } from "../selection";
 import { nest, workspaceLabel } from "../boards";
 import { useNow, useStored } from "../hooks";
@@ -22,6 +24,7 @@ interface Filters {
 const DEFAULT_FILTERS: Filters = { status: "all", host: null, provider: null, workspace: null };
 
 export function Dashboard({ view }: { view: View }) {
+  const [prefs, setPrefs] = usePrefs();
   const { hosts, agents, workspaces, boards, connected } = useLive();
   const sel = useSelection();
   const now = useNow();
@@ -139,13 +142,20 @@ export function Dashboard({ view }: { view: View }) {
             </option>
           ))}
         </select>
+        <select value={prefs.cardSort ?? "manual"} onChange={(e) => setPrefs({ ...prefs, cardSort: e.target.value as CardSort })} aria-label="정렬" title="상자 안 카드 순서">
+          {CARD_SORTS.filter(([v]) => view === "groups" || v !== "manual").map(([v, label]) => (
+            <option key={v} value={v}>
+              정렬: {label}
+            </option>
+          ))}
+        </select>
       </div>
 
       {sel.active ? <BulkBar boards={boards} /> : null}
       {!connected ? <p className="muted">서버에 연결하는 중…</p> : null}
 
       {view === "groups" ? (
-        <GroupsView showHidden={showHidden.on} nodes={nodes} boards={boards} byKey={byKey} wsById={wsById} hostById={hostById} cardProps={cardProps} />
+        <GroupsView sort={prefs.cardSort ?? "manual"} showHidden={showHidden.on} nodes={nodes} boards={boards} byKey={byKey} wsById={wsById} hostById={hostById} cardProps={cardProps} />
       ) : (
         <WorkspacesView nodes={nodes} boards={boards} workspaces={workspaces} hosts={hosts} hostFilter={filters.host} cardProps={cardProps} />
       )}

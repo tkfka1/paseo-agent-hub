@@ -58,3 +58,19 @@ test("usage reset text: relative time and the clock time", async () => {
   assert.equal(resetText(null, now), "초기화 시각 모름");
   assert.equal(resetText(new Date(now - 1000).toISOString(), now), "곧 초기화");
 });
+
+test("정렬: name, status, created and recent orders for the cards in a box", async () => {
+  const { compareAgents } = await import("../web/order.ts");
+  const a = (id: string, o: Record<string, unknown>) => ({ id, hostId: "h", title: id, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", status: "idle", pendingPermissions: [], requiresAttention: false, attentionReason: null, ...o }) as never;
+  const list = [
+    a("다", { createdAt: "2026-12-03T00:00:00Z", updatedAt: "2026-12-05T00:00:00Z" }),
+    a("가", { createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-09T00:00:00Z", status: "running" }),
+    a("나", { createdAt: "2026-12-02T00:00:00Z", updatedAt: "2026-12-02T00:00:00Z", status: "error" }),
+    a("라", { createdAt: "2026-12-04T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", pendingPermissions: [{ id: "p" }] }),
+  ];
+  const ids = (s: Parameters<typeof compareAgents>[0]) => [...list].sort(compareAgents(s)).map((x: { id: string }) => x.id).join("");
+  assert.equal(ids("name"), "가나다라");
+  assert.equal(ids("status"), "라나가다", "확인 필요, 오류, 실행 중, 대기");
+  assert.equal(ids("created"), "라다나가", "newest first");
+  assert.equal(ids("recent"), "가다나라");
+});

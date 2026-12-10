@@ -4,7 +4,8 @@ import { groupName, placementOf, workspaceLabel, type AgentNode } from "../../bo
 import { AgentCard } from "../../components/AgentCard";
 import { BoxGrid } from "../../boxes";
 import { GROUP_COLORS, agentKey, lastActivity, type Agent, type BoardGroup, type Boards, type Host, type Workspace } from "../../types";
-import { CardProps, DropZone, ResetOrder, CardSlot, BoxCards } from "./shared";
+import { CardProps, DropZone, CardSlot, BoxCards } from "./shared";
+import { compareAgents, type CardSort } from "../../order";
 
 // ---- 내 그룹 ----------------------------------------------------------------
 
@@ -16,7 +17,9 @@ export function GroupsView({
   wsById,
   hostById,
   cardProps,
+  sort,
 }: {
+  sort: CardSort;
   showHidden: boolean;
   nodes: AgentNode[];
   boards: Boards;
@@ -33,8 +36,14 @@ export function GroupsView({
     list.push({ node, inherited: placement && placement.via !== "agent" ? groupName(boards.groups, placement.groupId) : null });
     buckets.set(key, list);
   }
-  // Inside a box: cards the user placed keep their order; others (new ones) go on top, newest first.
+  // Inside a box: 정렬 picks the order. "직접 정한 순서": cards the user placed keep their order;
+  // others (new ones) go on top, newest first.
   for (const [groupId, list] of buckets) {
+    if (sort !== "manual") {
+      const cmp = compareAgents(sort);
+      list.sort((a, b) => cmp(a.node.agent, b.node.agent));
+      continue;
+    }
     const order = boards.order?.[groupId ?? "unmapped"] ?? [];
     const rank = new Map(order.map((k, i) => [k, i]));
     list.sort((a, b) => {
@@ -77,7 +86,6 @@ export function GroupsView({
           group={group}
           groups={boards.groups}
           count={(buckets.get(group.id) ?? []).length}
-          orderSet={Boolean(boards.order?.[group.id]?.length)}
         >
           {renderCards(buckets.get(group.id) ?? [], group.id)}
         </GroupBoard>
@@ -88,7 +96,6 @@ export function GroupsView({
           <strong>미분류</strong>
           <span className="muted">{unmapped.length}</span>
           <span className="spacer" />
-          {boards.order?.unmapped?.length ? <ResetOrder box="unmapped" /> : null}
         </div>
         <BoxCards boxId="g:unmapped">{renderCards(unmapped, null)}</BoxCards>
       </DropZone>
@@ -102,10 +109,8 @@ export function GroupBoard({
   group,
   groups,
   count,
-  orderSet,
   children,
 }: {
-  orderSet?: boolean;
   group: BoardGroup;
   groups: BoardGroup[];
   count: number;
@@ -166,7 +171,6 @@ export function GroupBoard({
         )}
         <span className="muted">{count}</span>
         <span className="spacer" />
-        {orderSet ? <ResetOrder box={group.id} /> : null}
         <div className="board-actions">
           <a className="icon" href={`#/new?group=${encodeURIComponent(group.id)}`} title="이 그룹에 새 에이전트" draggable={false}>
             +

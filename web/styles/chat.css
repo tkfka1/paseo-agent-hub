@@ -228,8 +228,6 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 .card-slot.drop-before::before, .card-slot.drop-after::after { content: ""; position: absolute; left: 4px; right: 4px; height: 3px; border-radius: 2px; background: var(--accent); z-index: 2; }
 .card-slot.drop-before::before { top: -5px; }
 .card-slot.drop-after::after { bottom: -5px; }
-.order-reset { opacity: 0.7; }
-.order-reset:hover { opacity: 1; }
 /* "while working" send mode line above the input */
 .send-mode { flex: none; order: -2; align-self: flex-start; }
 @media (max-width: 899.98px) {

@@ -9,7 +9,7 @@ The UI is in Korean.
 ## Features
 
 **List**
-- **Groups**: your own groups, filled by drag and drop or a picker. Mapping a workspace sends all of its agents (including future ones) to a group. Drag cards to order them inside a group; drag a group header to reorder groups. Hide a group (with its agents) from its header and bring it back with "숨긴 그룹 보기"; "+ 그룹" is top right, and "+" on a group starts a new agent in it.
+- **Groups**: your own groups, filled by drag and drop or a picker. Mapping a workspace sends all of its agents (including future ones) to a group. 정렬 in the filter bar orders the cards inside each box: 직접 정한 순서 (drag cards to order them; new ones on top), 최근 활동순, 이름순, 상태순 (확인 필요, 오류, 실행 중, 대기) or 만든 순; dragging a card switches back to 직접 정한 순서. Drag a group header to reorder groups. Hide a group (with its agents) from its header and bring it back with "숨긴 그룹 보기"; "+ 그룹" is top right, and "+" on a group starts a new agent in it.
 - **Workspaces**: one box per workspace (worktrees marked), newest first. Rename a workspace with ✎ or a double-click.
 - Boxes snap to a grid: drag any edge or corner to resize (whole columns, whole cards), double-click to reset. Each box shows a few cards and scrolls for the rest.
 - Running agents show when the turn started and for how long; finished ones how long the last turn took (cards, the bottom-right list, the pane header).

@@ -15,6 +15,19 @@ export function readDrop(e: React.DragEvent): { hostId: string; id: string } | n
   }
 }
 
+/** A card was dragged into place: show the order it was dragged into (정렬 → 직접 정한 순서). */
+function toManual(): void {
+  const key = "agent-hub:prefs";
+  try {
+    const prefs = JSON.parse(localStorage.getItem(key) ?? "{}");
+    if (!prefs.cardSort || prefs.cardSort === "manual") return;
+    localStorage.setItem(key, JSON.stringify({ ...prefs, cardSort: "manual" }));
+    window.dispatchEvent(new CustomEvent("agent-hub:stored", { detail: key }));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export type CardProps = { now: number; boards: Boards; showHost: boolean };
 
 export function DropZone({
@@ -70,6 +83,7 @@ export function DropZone({
           if (!inside) await api.assign({ kind: "agent", ...target }, groupId);
           keys.splice(at, 0, moved);
           await api.setItemOrder(groupId ?? "unmapped", keys);
+          toManual();
         })();
       }}
     >
@@ -116,13 +130,6 @@ export function CardList({ children, visible: override, fill }: { children: Reac
   );
 }
 
-export function ResetOrder({ box }: { box: string }) {
-  return (
-    <button type="button" className="button small order-reset" title="직접 정한 순서를 지우고 최근순으로" onClick={() => void api.setItemOrder(box, [])}>
-      최근순
-    </button>
-  );
-}
 
 /**
  * Drop target around one card: dropping another card above or below it places it there,
@@ -174,6 +181,7 @@ export function CardSlot({
           const current = agent ? (placementOf(agent, boards, byKey)?.groupId ?? null) : null;
           if (current !== groupId) await api.assign({ kind: "agent", hostId: dropped.hostId, id: dropped.id }, groupId);
           await api.setItemOrder(groupId ?? "unmapped", rest);
+          toManual();
         })();
       }}
     >

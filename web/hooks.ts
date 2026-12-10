@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { CardSort } from "./order";
 
 export function useNow(intervalMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
@@ -65,6 +66,8 @@ export interface Prefs {
   /** Clicking an agent (card, list, search): the pane on the right, or a new browser tab. */
   openAgentIn: "pane" | "tab";
   newAgent: { hostId: string; provider: string; model: string; modeId: string };
+  /** 정렬 of the cards inside group and workspace boxes. */
+  cardSort?: CardSort;
 }
 const DEFAULT_PREFS: Prefs = { cardsVisible: 3, showPreview: true, scale: 1, sendWhileRunning: "queue", queueOneByOne: true, widgetLayout: "row", widgets: { show: true, side: "list" }, voice: { lang: "ko-KR", rate: 1.05, autoRead: false }, linksNewTab: true, openAgentIn: "pane", newAgent: { hostId: "", provider: "", model: "", modeId: "" } };
 export const usePrefs = () => useStored<Prefs>("prefs", DEFAULT_PREFS);

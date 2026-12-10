@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from "react";
+import { compareAgents } from "../../order";
+import { usePrefs } from "../../hooks";
 import { api } from "../../api";
 import { workspaceLabel, type AgentNode } from "../../boards";
 import { AgentCard, WorkspaceGroupPicker } from "../../components/AgentCard";
@@ -108,6 +110,9 @@ export function WorkspacesView({
 }
 
 export function WorkspaceCard({ box, project, boards, cardProps }: { box: WorkspaceBox; project: string; boards: Boards; cardProps: CardProps }) {
+  // 정렬 (workspaces have no dragged order: 직접 정한 순서 is the most recent first).
+  const [{ cardSort }] = usePrefs();
+  const cmp = compareAgents(!cardSort || cardSort === "manual" ? "recent" : cardSort);
   const running = box.nodes.filter((n) => bucketOf(n.agent) === "running").length;
   const attention = box.nodes.filter((n) => bucketOf(n.agent) === "attention").length;
   const boxRef = useRef<HTMLDivElement>(null);
@@ -141,7 +146,7 @@ export function WorkspaceCard({ box, project, boards, cardProps }: { box: Worksp
       {box.nodes.length || sized ? (
         <CardList visible={size.h} fill={sized}>
           {[...box.nodes]
-            .sort((x, y) => lastActivity(y.agent).localeCompare(lastActivity(x.agent)))
+            .sort((x, y) => cmp(x.agent, y.agent))
             .map((node) => (
               <AgentCard key={agentKey(node.agent)} agent={node.agent} children={node.children} {...cardProps} showHost={false} />
             ))}
