@@ -253,6 +253,16 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         await ctx.close();
       }
     });
+    if (w > 900 && agents.length > 1) await check(`${label}: a pane's ✕ is at the top right of its title row, also in narrow side-by-side panes`, async () => {
+      const open = agents.slice(0, 2).map((a) => `${encodeURIComponent(a.hostId)}/${encodeURIComponent(a.agentId)}`).join(",");
+      await p.goto(B + `/#/?open=${open}`); await p.waitForTimeout(1500);
+      const heads = await p.evaluate(() => [...document.querySelectorAll(".agent-page.pane .agent-head")].map((h) => {
+        const hb = h.getBoundingClientRect(), c = h.querySelector(".pane-close")?.getBoundingClientRect(), t = h.querySelector(".agent-head-main").getBoundingClientRect();
+        const others = [...h.querySelectorAll(".pane-actions > *")].map((e) => e.getBoundingClientRect().right);
+        return c ? { right: Math.round(hb.right - c.right), dy: Math.round(c.top - t.top), rightmost: others.every((r) => r <= c.right + 1) } : null;
+      }));
+      assert(heads.length === 2 && heads.every((x) => x && x.right <= 16 && Math.abs(x.dy) <= 8 && x.rightmost), `✕ placement: ${JSON.stringify(heads)}`);
+    });
     if (w > 900 && !dark) await check(`${label}: focusing the message box loads the agent on its host once`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       let calls = 0;

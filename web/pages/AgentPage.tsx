@@ -285,12 +285,15 @@ export function AgentPage({
               <a className="pane-icon" href={href({ page: "agent", hostId, agentId })} title="한 페이지에서 보기" aria-label="한 페이지에서 보기">
                 <PaneIcon name="popout" />
               </a>
-              <a className="pane-icon" href={closeHref ?? href({ page: "dashboard" })} title="닫기" aria-label="닫기">
-                <PaneIcon name="close" />
-              </a>
             </>
           ) : null}
         </div>
+        {/* Its own corner: top right of the title row, also when the buttons wrap to a second row. */}
+        {variant === "pane" ? (
+          <a className="pane-icon pane-close" href={closeHref ?? href({ page: "dashboard" })} title="닫기" aria-label="닫기">
+            <PaneIcon name="close" />
+          </a>
+        ) : null}
       </header>
 
       <NoteBar
