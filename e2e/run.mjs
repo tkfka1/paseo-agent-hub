@@ -210,7 +210,8 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.route("**/api/patchnotes/paseo", (r) => r.fulfill({ json: { latest: "9.9.9", releases: [{ tag: "v9.9.9", version: "9.9.9", date: "2026-12-08T00:00:00Z", body: "### Fixed\n- Something got fixed", url: "https://example.com/r" }], fetchedAt: null, stale: false, error: null } }));
       await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + "/#/patchnotes"); await v.waitForSelector(".note-release");
-      assert((await v.locator(".note-release").first().innerText()).includes("12/09"), "hub notes first");
+      const newest = (await import(`${root}web/patchnotes.ts`).catch(() => null))?.HUB_NOTES?.[0]?.date ?? readFileSync(join(root, "web/patchnotes.ts"), "utf8").match(/date: "([^"]+)"/)[1];
+      assert((await v.locator(".note-release").first().innerText()).includes(newest), `hub notes first (newest ${newest})`);
       await v.getByRole("tab", { name: "Paseo" }).click();
       await v.waitForSelector("text=Something got fixed");
       assert((await v.locator(".note-release summary").first().innerText()).includes("v9.9.9"), "paseo release title");
