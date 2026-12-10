@@ -272,6 +272,27 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         await ctx.close();
       }
     });
+    if (agents.length && !dark && w > 900) await check(`${label}: an image in a reply shows, from the agent's folder only`, async () => {
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+      // 1×1 PNG for any file the page asks for; a reply with a picture in the folder, one outside it, one on another site.
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+      const asked = [];
+      await v.route("**/file/raw?*", (r) => { asked.push(new URL(r.request().url()).searchParams.get("path")); return r.fulfill({ body: png, contentType: "image/png" }); });
+      await v.route("**/timeline*", async (r) => {
+        const res = await r.fetch(); const j = await res.json();
+        j.entries = [...(j.entries ?? []), { timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "결과입니다.\n\n![차트](out/chart.png)\n\n밖: ![x](/etc/x.png) 웹: ![y](https://example.com/y.png)\n\n저장: `out/chart.png`" } }];
+        return r.fulfill({ json: j });
+      });
+      await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      await v.waitForSelector(".md-image img", { timeout: 15_000 }); await v.waitForTimeout(400);
+      assert((await v.locator(".md-image img").count()) === 1, "one picture shown");
+      assert(asked.length >= 1 && asked.every((p) => p === "out/chart.png"), `files asked for: ${asked.join(", ")}`);
+      assert(/작업 폴더 밖/.test(await v.locator(".md-image-missing").first().innerText()), "outside the folder says why");
+      assert((await v.locator("a.md-image-link").getAttribute("href")) === "https://example.com/y.png", "another site stays a link");
+      await v.locator(".md-image-peek").first().click();
+      assert(await v.locator("dialog.image-zoom img").isVisible(), "보기 opens it large");
+      await v.close();
+    });
     if (agents.length > 1 && !dark) await check(`${label}: 정렬 orders the cards in a box, and dragging a card switches to 직접 정한 순서`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       await v.goto(B + "/"); await v.waitForSelector(".board .agent-card");

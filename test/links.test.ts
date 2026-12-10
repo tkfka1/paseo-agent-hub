@@ -85,3 +85,24 @@ test("a question's one-line summary is what it asks, not the word Question", asy
   assert.equal(requestSummary(q(3) as never), "질문: 질문 1? 외 2개");
   assert.equal(requestSummary({ id: "2", kind: "tool", name: "Bash", title: "Bash", input: { command: "ls -la" } } as never), "Bash: ls -la");
 });
+
+test("images in replies load only from the agent's working folder", async () => {
+  const { imageUrl } = await import("../web/components/AgentImage.tsx");
+  const ctx = { hostId: "h1", agentId: "a1", cwd: "/work/proj" };
+  const raw = (p: string) => `./api/hosts/h1/agents/a1/file/raw?path=${encodeURIComponent(p)}`;
+  assert.equal(imageUrl("out/chart.png", ctx), raw("out/chart.png"));
+  assert.equal(imageUrl("./out/chart.png", ctx), raw("out/chart.png"));
+  assert.equal(imageUrl("/work/proj/out/a b.png", ctx), raw("out/a b.png"));
+  assert.equal(imageUrl("file:///work/proj/x.png", ctx), raw("x.png"));
+  assert.equal(imageUrl("<out/chart.png>", ctx), raw("out/chart.png"));
+  assert.equal(imageUrl("/work/project-other/x.png", ctx), null, "a folder that only starts the same");
+  assert.equal(imageUrl("/etc/x.png", ctx), null);
+  assert.equal(imageUrl("../x.png", ctx), null);
+  assert.equal(imageUrl("out/../../x.png", ctx), null);
+  assert.equal(imageUrl("https://example.com/x.png", ctx), null, "no other sites");
+  assert.equal(imageUrl("javascript:alert(1)", ctx), null);
+  assert.ok(imageUrl("data:image/png;base64,iVBORw0KGgo=", null)?.startsWith("data:image/png"));
+  assert.equal(imageUrl("data:text/html;base64,PGI+", ctx), null);
+  assert.equal(imageUrl("out/chart.png", null), null, "outside a chat");
+  assert.equal(imageUrl("C:\\work\\proj\\out\\c.png", { ...ctx, cwd: "C:\\work\\proj" }), raw("out/c.png"), "Windows host");
+});

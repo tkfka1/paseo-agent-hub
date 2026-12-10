@@ -298,3 +298,11 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
   background: color-mix(in srgb, var(--warn) 8%, var(--panel));
   border-top: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
 }
+
+/* Pictures in agent replies (![설명](경로)), loaded from the agent's working folder. */
+.md-image { display: block; margin: 8px 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--code); cursor: zoom-in; max-inline-size: 100%; overflow: hidden; }
+.md-image img { display: block; max-inline-size: 100%; max-block-size: 420px; inline-size: auto; block-size: auto; object-fit: contain; }
+.md-image-missing { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 12.5px; }
+.md-image-link { font-size: 13px; }
+.md-image-peek { margin-inline-start: 4px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--accent); font-size: 11.5px; cursor: pointer; vertical-align: 1px; }
+.md-image-peek:hover { background: var(--soft); }

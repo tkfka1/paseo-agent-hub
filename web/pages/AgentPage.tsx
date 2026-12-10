@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ImageSource } from "../components/AgentImage";
 import { api } from "../api";
 import { PermissionPrompt } from "../components/Permission";
 import { FilesPanel } from "../components/FilesPanel";
@@ -191,8 +192,11 @@ export function AgentPage({
 
   const bucket = agent ? bucketOf(agent) : "idle";
 
+  // Images in replies load from this agent's working folder.
+  const imageSource = useMemo(() => (agent?.cwd ? { hostId, agentId, cwd: agent.cwd } : null), [hostId, agentId, agent?.cwd]);
   return (
     <AgentCtx.Provider value={ctxValue}>
+    <ImageSource.Provider value={imageSource}>
     <div className={`agent-page ${variant}`}>
       <header className="agent-head">
         {variant === "page" ? (
@@ -356,6 +360,7 @@ export function AgentPage({
       {agent?.archivedAt ? <Unarchive hostId={hostId} agentId={agentId} onDone={() => setFetched((f) => (f ? { ...f, archivedAt: null } : f))} /> : null}
     </div>
       {closeTerm.dialog}
+    </ImageSource.Provider>
     </AgentCtx.Provider>
   );
 }

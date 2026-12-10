@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ImageSource } from "./AgentImage";
 import { api, type Subagent } from "../api";
 import { Modal } from "./Modal";
 import { useNow } from "../hooks";
@@ -64,6 +65,7 @@ function SubagentChat({ agent, sub }: { agent: Agent; sub: Subagent }) {
   }, [agent.hostId, agent.id, sub.id, current.status]);
   return (
     <AgentCtx.Provider value={{ hostId: agent.hostId, agentId: agent.id }}>
+    <ImageSource.Provider value={agent.cwd ? { hostId: agent.hostId, agentId: agent.id, cwd: agent.cwd } : null}>
       <div className="subagent-chat">
         {error ? <p className="error small">{error}</p> : null}
         {rows === null && !error ? <p className="muted small">불러오는 중…</p> : null}
@@ -74,6 +76,7 @@ function SubagentChat({ agent, sub }: { agent: Agent; sub: Subagent }) {
             )
           : null}
       </div>
+    </ImageSource.Provider>
     </AgentCtx.Provider>
   );
 }
