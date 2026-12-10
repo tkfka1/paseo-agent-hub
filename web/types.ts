@@ -12,6 +12,8 @@ export interface Host {
   hostname: string | null;
   version: string | null;
   agentCount: number;
+  /** Providers that can take a message into a running turn (지금 끼어들기); null or missing: unknown. */
+  steerProviders?: string[] | null;
   health?: {
     latencyMs: number | null;
     latencyMedianMs: number | null;

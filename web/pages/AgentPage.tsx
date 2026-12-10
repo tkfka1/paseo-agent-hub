@@ -346,7 +346,13 @@ export function AgentPage({
       {agent?.pendingPermissions.map((request) => (
         <PermissionPrompt key={request.id} agent={agent} request={request} />
       ))}
-      {agent && !agent.archivedAt ? <Composer hostId={hostId} agentId={agentId} running={agent.status === "running"} agentQueued={agent.queued?.length ?? 0} /> : null}
+      {agent && !agent.archivedAt ? <Composer
+          hostId={hostId}
+          agentId={agentId}
+          running={agent.status === "running"}
+          agentQueued={agent.queued?.length ?? 0}
+          canSteer={!host?.steerProviders || host.steerProviders.includes(agent.provider)}
+        /> : null}
       {agent?.archivedAt ? <Unarchive hostId={hostId} agentId={agentId} onDone={() => setFetched((f) => (f ? { ...f, archivedAt: null } : f))} /> : null}
     </div>
       {closeTerm.dialog}

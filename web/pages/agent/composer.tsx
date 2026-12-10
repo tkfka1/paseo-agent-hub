@@ -13,8 +13,12 @@ export const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string
   { id: "interrupt", label: "멈추고 보내기", detail: "지금 작업을 멈추고 이 메시지로 새로 시작" },
 ];
 
-/** Shown above the input only while the agent works: how the next message is delivered. */
-export function SendModeLine({ value, onChange }: { value: SendBehavior; onChange: (v: SendBehavior) => void }) {
+/**
+ * Shown above the input only while the agent works: how the next message is delivered. An agent
+ * that cannot take a message into a running turn (Kiro and other ACP providers) would stop the
+ * turn on 지금 끼어들기, so that choice is offered as unavailable.
+ */
+export function SendModeLine({ value, onChange, canSteer = true }: { value: SendBehavior; onChange: (v: SendBehavior) => void; canSteer?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const current = SEND_MODES.find((m) => m.id === value) ?? SEND_MODES[0];
@@ -37,6 +41,7 @@ export function SendModeLine({ value, onChange }: { value: SendBehavior; onChang
               role="menuitemradio"
               aria-checked={m.id === value}
               className={m.id === value ? "active" : ""}
+              disabled={m.id === "steer" && !canSteer}
               onClick={() => {
                 onChange(m.id);
                 setOpen(false);
@@ -45,7 +50,7 @@ export function SendModeLine({ value, onChange }: { value: SendBehavior; onChang
               <span className="check">{m.id === value ? "✓" : ""}</span>
               <span className="send-mode-text">
                 <strong>{m.label}</strong>
-                <span className="muted small">{m.detail}</span>
+                <span className="muted small">{m.id === "steer" && !canSteer ? "이 에이전트는 작업 중에 끼어들 수 없습니다 (작업이 멈춥니다)" : m.detail}</span>
               </span>
             </button>
           ))}
@@ -64,7 +69,7 @@ function warmAgent(hostId: string, agentId: string): void {
   void api.warm(hostId, agentId).catch(() => warmed.delete(key));
 }
 
-export function Composer({ hostId, agentId, running, agentQueued }: { hostId: string; agentId: string; running: boolean; agentQueued?: number }) {
+export function Composer({ hostId, agentId, running, agentQueued, canSteer = true }: { hostId: string; agentId: string; running: boolean; agentQueued?: number; canSteer?: boolean }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<Prepared[]>([]);
   // Send the pictures as picked instead of the smaller versions (only offered when some were made smaller).
@@ -73,8 +78,10 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
     if (original && !images.some((i) => i.shrunk)) setOriginal(false);
   }, [original, images]);
   const [prefs] = usePrefs();
-  const [behavior, setBehavior] = useState<SendBehavior>(prefs.sendWhileRunning);
-  useEffect(() => setBehavior(prefs.sendWhileRunning), [prefs.sendWhileRunning, running]);
+  // The default from 설정; 지금 끼어들기 falls back to 끝나면 보내기 where it would stop the turn instead.
+  const preferred = (): SendBehavior => (prefs.sendWhileRunning === "steer" && !canSteer ? "queue" : prefs.sendWhileRunning);
+  const [behavior, setBehavior] = useState<SendBehavior>(preferred);
+  useEffect(() => setBehavior(preferred()), [prefs.sendWhileRunning, running, canSteer]);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   // A send that takes long is almost always the host loading an agent that had been idle.
@@ -153,7 +160,7 @@ export function Composer({ hostId, agentId, running, agentQueued }: { hostId: st
         addFiles(e.dataTransfer.files);
       }}
     >
-      {running ? <SendModeLine value={behavior} onChange={setBehavior} /> : null}
+      {running ? <SendModeLine value={behavior} onChange={setBehavior} canSteer={canSteer} /> : null}
       {images.length ? (
         <div className="composer-images">
           {images.map((img, i) => (

@@ -85,11 +85,11 @@ export function Settings() {
             onChange={(cardsVisible) => setPrefs({ ...prefs, cardsVisible })}
           />
         </Row>
-        <Row label="작업 중에 보낼 때" hint="대화 화면에서 그때그때 바꿀 수도 있습니다">
+        <Row label="작업 중에 보낼 때" hint="이 기기의 기본값. 대화 화면에서 그때그때 바꿀 수 있고, Kiro처럼 끼어들기를 못 하는 에이전트에는 끝나면 보내기로 보냅니다">
           <Segmented
             value={prefs.sendWhileRunning}
             options={[
-              ["queue", "기다렸다 보내기"],
+              ["queue", "끝나면 보내기"],
               ["steer", "지금 끼어들기"],
               ["interrupt", "멈추고 보내기"],
             ]}

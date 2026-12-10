@@ -9,6 +9,17 @@ import type { HostRef, RawClient } from "./paseoShapes.js";
 
 type Any = Record<string, any>;
 
+/** Built-in Paseo providers whose sessions take a prompt into a running turn (steerActiveTurn). */
+const STEER_BASES = new Set(["claude", "codex", "opencode", "pi", "omp"]);
+/** Providers (configured and seen) that resolve, through `extends`, to one that can steer. */
+export function steerProvidersOf(configured: Record<string, { extends?: string }>, seen: string[]): string[] {
+  const base = (p: string, depth = 0): string => {
+    const parent = configured[p]?.extends;
+    return parent && parent !== p && depth < 8 ? base(parent, depth + 1) : p;
+  };
+  return [...new Set([...Object.keys(configured), ...seen, ...STEER_BASES])].filter((p) => STEER_BASES.has(base(p))).sort();
+}
+
 const ALL_STATUSES = ["initializing", "idle", "running", "error", "closed"];
 
 export class HostConnection {
@@ -31,6 +42,7 @@ export class HostConnection {
   /** When providers were last refreshed by the hub, and what was still not ready. */
   providerRefresh: { at: string | null; notReady: string[] } = { at: null, notReady: [] };
   private pings: number[] = [];
+  private steerProviders: string[] | null = null;
   readonly health: HostHealth = { latencyMs: null, latencyMedianMs: null, latencyAt: null, onlineSince: null, lastDropAt: null, lastDropReason: null, drops: 0 };
 
   constructor(
@@ -56,6 +68,7 @@ export class HostConnection {
       version: this.version,
       agentCount: this.agents.size,
       health: { ...this.health },
+      steerProviders: this.steerProviders,
     };
   }
 
@@ -203,6 +216,7 @@ export class HostConnection {
     );
     try {
       await this.observeDirectory(this.api);
+      void this.loadProviderFamilies();
       this.setStatus("online");
     } catch (error) {
       this.setStatus("error", error instanceof Error ? error.message : String(error));
@@ -527,6 +541,17 @@ export class HostConnection {
   private ref(): HostRef {
     if (!this.client) throw ops.notConnected();
     return { raw: this.client as unknown as RawClient, agents: this.agents, workspaces: this.workspaces, isWindows: this.isWindows };
+  }
+
+  /** Which providers can steer: built-in ones that can, and configured ones that extend them. */
+  private async loadProviderFamilies(): Promise<void> {
+    try {
+      const r = (await this.client?.getDaemonConfig()) as { config?: { providers?: Record<string, { extends?: string }> } } | undefined;
+      this.steerProviders = steerProvidersOf(r?.config?.providers ?? {}, [...new Set([...this.agents.values()].map((a) => a.provider))]);
+      this.emit("host", this.view());
+    } catch {
+      this.steerProviders = null;
+    }
   }
 
   /** True when the host's folders look like Windows paths. */

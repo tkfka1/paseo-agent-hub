@@ -20,6 +20,11 @@ export interface HostView {
   version: string | null;
   agentCount: number;
   health: HostHealth;
+  /**
+   * Providers whose agents can take a message into a running turn (지금 끼어들기). Others (ACP ones such
+   * as Kiro) replace the turn instead, so the hub offers them 끝나면 보내기 / 멈추고 보내기 only. null: unknown.
+   */
+  steerProviders?: string[] | null;
 }
 
 /** How the hub's link to a host has been (since the hub started). */

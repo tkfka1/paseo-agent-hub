@@ -195,3 +195,12 @@ test("a disabled host never connects", async (t) => {
   assert.equal(d.made, 0);
   await c.stop();
 });
+
+test("providers that can steer: built-in ones and configured ones that extend them", async () => {
+  const { steerProvidersOf } = await import("../server/hosts.ts");
+  const configured = { kiro: { extends: "acp" }, "qwen-code": { extends: "acp" }, mcodex: { extends: "codex" }, deep: { extends: "mcodex" }, opencode: {}, grok: { extends: "acp" } };
+  const list = steerProvidersOf(configured, ["antigravity", "claude"]);
+  for (const p of ["claude", "codex", "mcodex", "deep", "opencode"]) assert.ok(list.includes(p), p);
+  for (const p of ["kiro", "qwen-code", "grok", "antigravity", "acp"]) assert.ok(!list.includes(p), p);
+  assert.deepEqual(steerProvidersOf({ loop: { extends: "loop" } }, []).includes("loop"), false, "a loop does not hang");
+});
