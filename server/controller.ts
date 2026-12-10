@@ -14,109 +14,25 @@
  */
 import { randomUUID } from "node:crypto";
 import type { BoardStore } from "./boards.js";
+import { tailOf } from "./hostOps.js";
 import type { HostManager } from "./hostManager.js";
 import { quotaOf, type AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
 
-type Any = Record<string, any>;
-export type Op =
-  | { op: "status" }
-  | { op: "read"; agent: string | number; limit?: number }
-  | { op: "send"; agent: string | number; text: string; mode?: "queue" | "steer" | "interrupt" }
-  | { op: "stop"; agent: string | number }
-  | { op: "permission"; agent: string | number; allow: boolean };
-export interface PendingAction {
-  id: string;
-  op: Op;
-  /** In words, for the confirm button. */
-  summary: string;
-  at: string;
-  /** The controller that asked, `${hostId}:${agentId}`; its result goes back there. */
-  from: string;
-}
+/** The fields of a pending permission the controller reads. */
+type PermissionLike = { id: string; kind?: string; name?: string; title?: string };
 
-export const RESULT_PREFIX = "[허브 결과]";
-export const ALERT_PREFIX = "[허브 알림]";
-/** Said with every alert, so any agent can act on it (it may never have been told the protocol). */
-export const HUB_HINT = [
-  "필요하면 짧게 정리하고 다음에 할 일을 제안해라. 다른 즐겨찾기 에이전트를 보거나 시키려면 답 끝에 ```hub 블록을 쓴다 (한 줄에 JSON 하나):",
-  '{"op":"status"} 전체 현황 · {"op":"read","agent":1} #1 대화 · {"op":"send","agent":1,"text":"…"} #1에게 보내기',
-  "보내기는 사용자가 화면에서 실행을 눌러야 간다. 사용자가 시키지 않은 send/stop/permission은 요청하지 마라.",
-].join("\n");
-
-/** Auto-allow: a write op that matches runs without the user's 실행. "*" matches anything. */
-export interface ApprovalRule {
-  id: string;
-  op: "send" | "stop" | "permission" | "*";
-  /** Target agent key `${hostId}:${agentId}` or "*". */
-  agent: string;
-  /** Controller key or "*". */
-  from: string;
-}
-/** Per chat agent: wiki documents it is given as context. */
-export interface ControllerScope {
-  wiki: string[];
-}
-export interface FavoritesConfig {
-  /** Tell controllers when one of their favorites finishes, fails or asks for a permission. */
-  notify: boolean;
-  rules: ApprovalRule[];
-  scopes: Record<string, ControllerScope>;
-  /** Per favorite: which favorite hears about it, and about what. */
-  routes: Route[];
-}
-/** 알릴 곳: when `from` finishes / fails / asks for a permission, `to` gets a [허브 알림]. */
-export interface Route {
-  from: string;
-  to: string;
-  kinds: { finished: boolean; error: boolean; permission: boolean };
-}
-export const DEFAULT_CONFIG: FavoritesConfig = { notify: true, rules: [], scopes: {}, routes: [] };
+import { DEFAULT_CONFIG, HUB_HINT, ALERT_PREFIX, RESULT_PREFIX, parseOps, ruleAllows, type FavoritesConfig, type LogEntry, type Op, type PendingAction, type Route } from "./controllerOps.js";
+export { ALERT_PREFIX, RESULT_PREFIX, HUB_HINT, DEFAULT_CONFIG, parseOps, ruleAllows } from "./controllerOps.js";
+export type { ApprovalRule, ControllerScope, FavoritesConfig, LogEntry, Op, PendingAction, Route } from "./controllerOps.js";
 const CONFIG_KEY = "favoritesConfig";
 const STATE_KEY = "controllerState";
 const LOG_MAX = 200;
 /** Alerts collected for this long go out as one message. */
 const ALERT_BATCH_MS = 5000;
-
-export interface LogEntry {
-  at: string;
-  summary: string;
-  result: string;
-  from: string;
-  /** How it ran: the user's 실행 or an auto-allow rule. */
-  by?: "user" | "rule";
-}
-
-/** Does an approval rule allow this op from this controller on this agent? */
-export function ruleAllows(rules: ApprovalRule[], op: string, agentKey: string, from: string): ApprovalRule | undefined {
-  return rules.find((r) => (r.op === "*" || r.op === op) && (r.agent === "*" || r.agent === agentKey) && (r.from === "*" || r.from === from));
-}
-
 const MAX_AUTO_ROUNDS = 5;
 const WRITE_OPS = new Set(["send", "stop", "permission"]);
-
-/** Pulls the ops out of ```hub blocks (one JSON object per line; a JSON array also works). */
-export function parseOps(text: string): { ops: Op[]; errors: string[] } {
-  const ops: Op[] = [];
-  const errors: string[] = [];
-  for (const block of text.matchAll(/```hub[^\n]*\n([\s\S]*?)```/g)) {
-    const body = block[1].trim();
-    const lines = body.startsWith("[") ? [body] : body.split("\n").map((l) => l.trim()).filter(Boolean);
-    for (const line of lines) {
-      try {
-        const parsed = JSON.parse(line);
-        for (const o of Array.isArray(parsed) ? parsed : [parsed]) {
-          if (o && typeof o.op === "string" && ["status", "read", "send", "stop", "permission"].includes(o.op)) ops.push(o as Op);
-          else errors.push(`알 수 없는 요청: ${line.slice(0, 80)}`);
-        }
-      } catch {
-        errors.push(`JSON이 아님: ${line.slice(0, 80)}`);
-      }
-    }
-  }
-  return { ops: ops.slice(0, 20), errors };
-}
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -213,7 +129,7 @@ export class FavoritesController {
     return `#${i >= 0 ? i + 1 : "?"} ${a.title ?? a.id.slice(0, 8)}`;
   }
   private permNames(a: AgentView): string {
-    return (a.pendingPermissions as Any[]).map((p) => p.name ?? p.title ?? p.kind).filter(Boolean).join(", ") || "요청";
+    return (a.pendingPermissions as PermissionLike[]).map((p) => p.name ?? p.title ?? p.kind).filter(Boolean).join(", ") || "요청";
   }
 
   private routesFrom(agentKey: string): Route[] {
@@ -243,12 +159,11 @@ export class FavoritesController {
 
   /** The agent's reply since its last user message (streamed chunks joined), and that message. */
   private async lastExchange(hostId: string, agentId: string): Promise<{ reply: string; userText: string; sig: string }> {
-    const page: Any = await this.manager.connection(hostId).api!.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 80, projection: "projected" } as any);
-    const entries: Any[] = page.entries ?? [];
+    const entries = (await tailOf(this.manager.connection(hostId).api!, agentId, 80)).entries ?? [];
     let i = entries.length - 1;
     const parts: string[] = [];
     while (i >= 0 && entries[i].item?.type !== "user_message") {
-      if (entries[i].item?.type === "assistant_message") parts.unshift(String(entries[i].item.text ?? ""));
+      if (entries[i].item?.type === "assistant_message") parts.unshift(String(entries[i].item?.text ?? ""));
       i--;
     }
     const reply = parts.join("");
@@ -292,7 +207,7 @@ export class FavoritesController {
       .map((a) => {
         const i = all.indexOf(a);
         const memo = notes[`${a.hostId}:${a.id}`];
-        const perms = (a.pendingPermissions as Any[]).map((p) => p.name ?? p.title ?? p.kind).filter(Boolean);
+        const perms = (a.pendingPermissions as PermissionLike[]).map((p) => p.name ?? p.title ?? p.kind).filter(Boolean);
         const state = a.status === "running" ? "실행 중" : a.backgroundRunning > 0 ? `백그라운드 ${a.backgroundRunning}` : a.requiresAttention ? `확인 필요(${a.attentionReason ?? "?"})` : a.status;
         const extra = [perms.length ? `권한 요청: ${perms.join(", ")}` : "", a.preview ? `마지막: ${clip(a.preview.text, 140)}` : "", memo ? `메모: ${clip(memo, 200)}` : ""].filter(Boolean).join(" | ");
         return `#${i + 1} ${a.title ?? "(제목 없음)"} — ${hosts.get(a.hostId) ?? a.hostId} · ${a.provider}${a.model ? `/${a.model}` : ""} · ${state} · id ${a.id}${extra ? `\n   ${extra}` : ""}`;
@@ -326,10 +241,10 @@ export class FavoritesController {
     const conn = this.manager.connection(a.hostId);
     if (op.op === "read") {
       const limit = Math.max(1, Math.min(30, Number(op.limit) || 10));
-      const page: Any = await conn.api!.agents.ref(a.id).timeline.refetch({ direction: "tail", limit: limit * 6, projection: "projected" } as any);
+      const page = await tailOf(conn.api!, a.id, limit * 6);
       const lines: string[] = [];
-      for (const e of (page.entries ?? []) as Any[]) {
-        const it = e.item ?? {};
+      for (const e of page.entries ?? []) {
+        const it: { type?: string; text?: string; name?: string } = e.item ?? {};
         if (it.type === "user_message" && it.text) lines.push(`사용자: ${clip(String(it.text), 500)}`);
         else if (it.type === "assistant_message" && it.text) lines.push(`에이전트: ${clip(String(it.text), 800)}`);
         else if (it.type === "tool_call") lines.push(`(도구 ${it.name ?? ""})`);
@@ -346,7 +261,7 @@ export class FavoritesController {
       await this.manager.controlAgent(a.hostId, a.id, { stop: true });
       return "멈춤";
     }
-    const req = (a.pendingPermissions as Any[])[0];
+    const req = (a.pendingPermissions as PermissionLike[])[0];
     if (!req) return "대기 중인 권한 요청이 없습니다";
     if (req.kind === "question") return "질문은 허용·거절할 수 없습니다. 사용자가 그 에이전트 화면에서 답해야 합니다";
     await conn.api!.agents.ref(a.id).respondToPermission({ requestId: req.id, response: { behavior: op.allow ? "allow" : "deny" } } as any);

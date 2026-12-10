@@ -55,7 +55,7 @@ export interface TerminalCreated {
 }
 export interface TimelineEntry {
   timestamp?: string;
-  item?: { type?: string; text?: string; images?: Array<{ path?: string }> };
+  item?: { type?: string; text?: string; name?: string; images?: Array<{ path?: string }> };
 }
 export interface TimelinePage {
   entries?: TimelineEntry[];
