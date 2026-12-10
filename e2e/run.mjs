@@ -116,19 +116,36 @@ if (hasPaseo) {
 } else console.log("  (paseo not on PATH: agent screens skipped)");
 
 const browser = await chromium.launch({ executablePath: exe });
+// One login for the whole run: the hub allows 10 logins a minute per address, and every page below
+// would otherwise log in again. Pages start signed in with this session cookie.
+const loginRes = await fetch(B + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) });
+const sessionValue = (loginRes.headers.get("set-cookie") ?? "").match(/^([^=]+)=([^;]*)/);
+if (!sessionValue) throw new Error(`login for the screen tests failed: ${loginRes.status}`);
+const storageState = { cookies: [{ name: sessionValue[1], value: decodeURIComponent(sessionValue[2]), domain: "127.0.0.1", path: "/", httpOnly: true, secure: false, sameSite: "Lax", expires: -1 }], origins: [] };
 async function page(width, height, dark = false) {
-  const p = await browser.newPage({ viewport: { width, height }, colorScheme: dark ? "dark" : "light" });
+  const p = await browser.newPage({ storageState, viewport: { width, height }, colorScheme: dark ? "dark" : "light" });
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   await p.goto(B + "/");
-  await p.fill("input", token);
-  await p.keyboard.press("Enter");
   await p.waitForSelector(".hk-sidebar, .app-shell", { timeout: 10_000 });
   p.errors = errors;
   return p;
 }
 const box = (p, sel) => p.locator(sel).first().boundingBox();
 
+await check("the login form signs in with the token and refuses a wrong one", async () => {
+  const b0 = await chromium.launch({ executablePath: exe });
+  const v = await b0.newPage();
+  await v.goto(B + "/");
+  await v.fill("input", "wrong-token-000000000000");
+  await v.keyboard.press("Enter");
+  await v.waitForTimeout(600);
+  assert(/토큰이 맞지 않습니다/.test(await v.locator("body").innerText()), "wrong token is refused");
+  await v.fill("input", token);
+  await v.keyboard.press("Enter");
+  await v.waitForSelector(".app-shell", { timeout: 10_000 });
+  await b0.close();
+});
 await check("microphone is allowed for this site (말로 입력), camera and location are not", async () => {
   const pp = (await fetch(B + "/")).headers.get("permissions-policy") ?? "";
   assert(/microphone=\(self\)/.test(pp) && /camera=\(\)/.test(pp), pp);
@@ -173,11 +190,11 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
   if (agents.length) {
     if (w > 900 && !dark) await check(`${label}: usage widget rows tell when each limit resets`, async () => {
       // Fake limits for the widget: one account, a 5h and a weekly window.
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       const soon = new Date(Date.now() + 3 * 3_600_000 + 5 * 60_000).toISOString();
       const later = new Date(Date.now() + 5 * 86_400_000).toISOString();
       await v.route("**/api/usage", (r) => r.fulfill({ json: { hosts: [{ hostId: "x", label: "집", providers: [{ providerId: "claude", displayName: "Claude (me@example.com)", status: "ok", planLabel: "Pro", windows: [{ id: "s", label: "Session", usedPct: 94, resetsAt: soon }, { id: "w", label: "Weekly", usedPct: 40, resetsAt: later }], balances: [], details: [] }] }] } }));
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.evaluate(() => localStorage.setItem("agent-hub:usage-widget", JSON.stringify({ collapsed: false })));
       await v.reload();
       await v.waitForFunction(() => [...document.querySelectorAll(".uwd-row")].some((r) => /Session/.test(r.getAttribute("title") || "")), null, { timeout: 15_000 });
@@ -189,9 +206,9 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.close();
     });
     if (!dark) await check(`${label}: patch notes show the hub and Paseo tabs`, async () => {
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       await v.route("**/api/patchnotes/paseo", (r) => r.fulfill({ json: { latest: "9.9.9", releases: [{ tag: "v9.9.9", version: "9.9.9", date: "2026-12-08T00:00:00Z", body: "### Fixed\n- Something got fixed", url: "https://example.com/r" }], fetchedAt: null, stale: false, error: null } }));
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + "/#/patchnotes"); await v.waitForSelector(".note-release");
       assert((await v.locator(".note-release").first().innerText()).includes("12/09"), "hub notes first");
       await v.getByRole("tab", { name: "Paseo" }).click();
@@ -201,9 +218,9 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
     });
     if (w <= 900) await check(`${label}: with the keyboard open the message box sits right above it, and the app fills the screen again after`, async () => {
       const { defaultBrowserType, ...phone } = (await import("playwright-core")).devices["iPhone 15 Pro"];
-      const ctx = await browser.newContext({ ...phone, viewport: { width: w, height: h } });
+      const ctx = await browser.newContext({ storageState,  ...phone, viewport: { width: w, height: h } });
       const v = await ctx.newPage();
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await v.waitForSelector(".composer textarea");
       const at = (kb) => v.evaluate(async (kb) => {
@@ -223,9 +240,9 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
     if (w <= 900) await check(`${label}: at every 글자 크기 the chat reaches the bottom of the screen`, async () => {
       const { defaultBrowserType, ...phone } = (await import("playwright-core")).devices["iPhone 15 Pro"];
       for (const scale of [0.9, 1.1]) {
-        const ctx = await browser.newContext({ ...phone, viewport: { width: w, height: h } });
+        const ctx = await browser.newContext({ storageState,  ...phone, viewport: { width: w, height: h } });
         const v = await ctx.newPage();
-        await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+        await v.goto(B + "/"); await v.waitForSelector(".app-shell");
         await v.evaluate((s) => { const k = "agent-hub:prefs"; const p = JSON.parse(localStorage.getItem(k) || "{}"); p.scale = s; localStorage.setItem(k, JSON.stringify(p)); }, scale);
         await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await v.reload();
         await v.waitForSelector(".composer textarea"); await v.waitForTimeout(500);
@@ -236,10 +253,10 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       }
     });
     if (w > 900 && !dark) await check(`${label}: focusing the message box loads the agent on its host once`, async () => {
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       let calls = 0;
       await v.route("**/agents/*/warm", (r) => { calls += 1; return r.fulfill({ json: { started: true } }); });
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       const box = v.locator(".composer textarea");
       await box.waitFor();
@@ -250,7 +267,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.close();
     });
     if (w > 900 && !dark) await check(`${label}: a large photo is made smaller before it is sent, a small one is not`, async () => {
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       const make = (W, H, q) => v.evaluate(async ([W, H, q]) => {
         const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
         for (let i = 0; i < 200; i++) { x.fillStyle = `hsl(${(i * 7) % 360},50%,${20 + (i % 50)}%)`; x.beginPath(); x.arc(Math.random() * W, Math.random() * H, 20 + Math.random() * 300, 0, 7); x.fill(); }
@@ -261,7 +278,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       }, [W, H, q]);
       let sent = null;
       await v.route("**/agents/*/send", (r) => { sent = r.request().postDataJSON(); return r.fulfill({ json: { ok: true, queued: false } }); });
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await v.waitForSelector(".composer textarea");
       const attach = async (b64, name) => { await v.locator(".composer-attach input[type=file]").setInputFiles({ name, mimeType: "image/jpeg", buffer: Buffer.from(b64, "base64") }); await v.waitForSelector(".composer-thumb"); };
@@ -304,12 +321,12 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.close();
     });
     if (!dark) await check(`${label}: subagents show beside 자동 허용 and open their conversation`, async () => {
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       const sub = { id: "s1", parentSubagentId: null, provider: "claude", title: "코드 훑어보기", description: null, subtitle: null, status: "running", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
       let none = false;
       await v.route("**/subagents", (r) => r.fulfill({ json: { subagents: none ? [] : [sub] } }));
       await v.route("**/subagents/s1/timeline*", (r) => r.fulfill({ json: { entries: [{ seq: 1, timestamp: new Date().toISOString(), item: { type: "user_message", text: "파일 세 개를 읽어라" } }, { seq: 2, timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "세 파일을 읽었습니다" } }], hasOlder: false, error: null } }));
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       const chip = v.locator(".subagents-chip");
       await chip.waitFor({ timeout: 15_000 });
@@ -322,17 +339,35 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(box.x >= 0 && box.x + box.width <= w + 1, `panel fits the screen: ${JSON.stringify(box)}`);
       await v.close();
       // An agent without subagents has no chip.
-      const q = await browser.newPage({ viewport: { width: w, height: h } });
+      const q = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       await q.route("**/subagents", (r) => r.fulfill({ json: { subagents: [] } }));
-      await q.goto(B + "/"); await q.fill("input", token); await q.keyboard.press("Enter"); await q.waitForSelector(".app-shell");
+      await q.goto(B + "/"); await q.waitForSelector(".app-shell");
       await q.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await q.waitForSelector(".pane-actions, .agent-head");
       await q.waitForTimeout(800);
       assert((await q.locator(".subagents-chip").count()) === 0, "no chip without subagents");
       await q.close();
     });
+    await check(`${label}: 테마 색 changes the accent and is kept after a reload`, async () => {
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h }, colorScheme: dark ? "dark" : "light" });
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/#/settings"); await v.waitForSelector(".accent-picker");
+      const accent = () => v.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--hk-color-accent-bg").trim());
+      const before = await accent();
+      await v.locator(".accent-picker label", { hasText: "세이지" }).click();
+      await v.waitForTimeout(200);
+      assert((await v.evaluate(() => document.documentElement.dataset.accent)) === "sage", "data-accent=sage");
+      const after = await accent();
+      assert(after && after !== before, `accent color changed (${before} → ${after})`);
+      await v.reload(); await v.waitForSelector(".app-shell"); await v.waitForTimeout(300);
+      assert((await v.evaluate(() => document.documentElement.dataset.accent)) === "sage", "kept after reload");
+      await v.goto(B + "/#/settings"); await v.waitForSelector(".accent-picker");
+      await v.locator(".accent-picker label", { hasText: "클래식 블루" }).click(); await v.waitForTimeout(200);
+      assert((await v.evaluate(() => document.documentElement.dataset.accent)) === undefined, "classic has no attribute");
+      await v.close();
+    });
     if (!dark) await check(`${label}: a new hub release is marked 새 on the patch notes menu until opened`, async () => {
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.evaluate(() => localStorage.setItem("agent-hub:patchnotes-seen", JSON.stringify({ id: "11/01|older" })));
       await v.goto(B + "/#/settings"); await v.reload(); await v.waitForSelector(".app-shell");
       if (w <= 900) await v.click("[data-hk-action=nav-toggle]");
@@ -346,11 +381,11 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.close();
     });
     if (w > 900 && !dark) await check(`${label}: hosts page can check every host's versions`, async () => {
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       await v.route("**/api/patchnotes/paseo", (r) => r.fulfill({ json: { latest: "9.9.9", releases: [], fetchedAt: null, stale: false, error: null } }));
       await v.route("**/api/hosts/*/info", (r) => r.fulfill({ json: { version: "1.0.0", startedAt: null, relay: false, tailscale: null, providers: [{ provider: "codex", available: true, version: "1.2.3", canUpdate: true }] } }));
       await v.route("**/api/hosts/*/maintain", (r) => r.fulfill({ json: { result: { status: "available", versions: ["1.3.0"] } } }));
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + "/#/hosts"); await v.waitForSelector(".host-updates");
       const btn = v.getByRole("button", { name: "전체 확인" });
       await btn.waitFor(); await v.waitForFunction(() => !document.querySelector(".host-updates button[disabled]"), null, { timeout: 15_000 });
@@ -504,7 +539,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
     });
     if (w > 900 && !dark) await check(`${label}: 말하기 puts speech into the box, 읽기 reads a reply`, async () => {
       // No microphone or speakers here: a fake recogniser says one sentence; a fake speaker records.
-      const v = await browser.newPage({ viewport: { width: w, height: h } });
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       v.errs = []; v.on("pageerror", (e) => v.errs.push(e.message)); v.on("console", (m) => m.type() === "error" && v.errs.push(m.text()));
       await v.addInitScript(() => {
         window.__spoken = [];
@@ -516,9 +551,10 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
         Object.defineProperty(window, "speechSynthesis", { value: { speak: (u) => { window.__spoken.push(u.text); setTimeout(() => u.onend?.(), 10); }, cancel() {}, getVoices: () => [] } });
       });
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/");
+      await v.waitForSelector(".app-shell", { timeout: 10_000 }).catch(async () => { throw new Error(`no shell after login: ${(await v.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 200)} | ${v.errs.join(" | ").slice(0, 300)}`); });
       await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
-      await v.waitForSelector(".msg.assistant", { timeout: 15_000 });
+      await v.waitForSelector(".msg.assistant", { timeout: 15_000 }).catch(async (e) => { throw new Error(`no reply on screen: ${(await v.locator(".agent-page").innerText()).replace(/\s+/g, " ").slice(0, 300)}`); });
       await v.locator(".composer-mic").click();
       await v.waitForTimeout(500);
       const boxText = await v.locator("textarea[placeholder='메시지'], textarea[placeholder='말씀하세요…']").first().inputValue();
@@ -558,8 +594,8 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await setW({ show: true, side: "list" });
     });
     if (w <= 900) await check(`${label}: no input is under 16px on screen, even with small text (iOS would zoom in)`, async () => {
-      const z = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
-      await z.goto(B + "/"); await z.fill("input", token); await z.keyboard.press("Enter"); await z.waitForSelector(".app-shell");
+      const z = await browser.newPage({ storageState, viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
+      await z.goto(B + "/"); await z.waitForSelector(".app-shell");
       await z.evaluate(() => { const pr = JSON.parse(localStorage.getItem("agent-hub:prefs") || "{}"); pr.scale = 0.9; localStorage.setItem("agent-hub:prefs", JSON.stringify(pr)); localStorage.setItem("agent-hub:scratch", JSON.stringify({ open: true })); });
       const small = [];
       for (const r of ["#/", `#/agent/${agents[0].hostId}/${agents[0].agentId}`, "#/favorites", "#/notes", "#/settings", "#/new"]) {
@@ -570,7 +606,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(!small.length, `small inputs: ${small.slice(0, 5).join(", ")}`);
     });
     if (w <= 900) await check(`${label}: with the keyboard open the chat fits the visible area`, async () => {
-      const k = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
+      const k = await browser.newPage({ storageState, viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
       await k.addInitScript(() => {
         // A visualViewport we can shrink like the iOS keyboard does.
         const vv = new EventTarget();
@@ -578,7 +614,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         Object.defineProperty(window, "visualViewport", { value: vv });
         window.__keyboard = (open) => { vv.height = open ? innerHeight - 330 : innerHeight; vv.dispatchEvent(new Event("resize")); };
       });
-      await k.goto(B + "/"); await k.fill("input", token); await k.keyboard.press("Enter"); await k.waitForSelector(".app-shell");
+      await k.goto(B + "/"); await k.waitForSelector(".app-shell");
       await k.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await k.waitForSelector(".composer textarea");
       await k.evaluate(() => window.__keyboard(true));
@@ -626,11 +662,11 @@ if (wk) {
   for (const [name, dev] of [["iPhone 15 Pro", devices["iPhone 15 Pro"]], ["iPhone SE", devices["iPhone SE"]]]) {
     const { defaultBrowserType, ...d } = dev;
     for (const scale of [1, 0.9, 1.1]) {
-      const ctx = await wk.newContext({ ...d, locale: "ko-KR" });
+      const ctx = await wk.newContext({ storageState,  ...d, locale: "ko-KR" });
       const v = await ctx.newPage();
       const errs = [];
       v.on("pageerror", (e) => errs.push(e.message));
-      await v.goto(B + "/"); await v.fill("input", token); await v.keyboard.press("Enter"); await v.waitForSelector(".app-shell");
+      await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.evaluate((s) => { const k = "agent-hub:prefs"; const p = JSON.parse(localStorage.getItem(k) || "{}"); p.scale = s; localStorage.setItem(k, JSON.stringify(p)); }, scale);
       await v.reload(); await v.waitForSelector(".app-shell");
       const routes = ["#/", "#/favorites", "#/notes", "#/usage", "#/settings", ...(agents.length ? [`#/agent/${agents[0].hostId}/${agents[0].agentId}`] : [])];

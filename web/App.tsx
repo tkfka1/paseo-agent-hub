@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ACCENTS, type Accent } from "./accents";
 import { LATEST_NOTE } from "./patchnotes";
 import { useFocusTrap } from "./a11y";
 import { api } from "./api";
@@ -148,6 +149,12 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     if (theme.mode === "auto") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme.mode;
   }, [theme.mode]);
+  // 테마 색: hkaiservice accent themes (classic is the default and needs no attribute).
+  const [accent] = useStored<{ name: Accent }>("accent", { name: "classic" });
+  useEffect(() => {
+    if (accent.name === "classic" || !ACCENTS.some(([a]) => a === accent.name)) delete document.documentElement.dataset.accent;
+    else document.documentElement.dataset.accent = accent.name;
+  }, [accent.name]);
   useEffect(() => {
     document.documentElement.style.setProperty("zoom", prefs.scale === 1 ? "" : String(prefs.scale));
     // Inputs stay at 16px on screen whatever the text size (iOS zooms into anything smaller).

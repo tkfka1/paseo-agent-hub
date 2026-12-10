@@ -53,3 +53,12 @@
 .composer-stop { display: inline-flex; align-items: center; gap: 5px; color: var(--danger); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent); background: transparent; }
 .composer-stop:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .composer-slow { margin-right: auto; }
+
+/* 테마 색 picker in Settings: hkaiservice swatches, a little tighter in a setting row. */
+.accent-picker { justify-content: flex-end; gap: 2px; }
+.accent-picker .hk-swatch { min-inline-size: 3.5rem; padding: 6px 4px; font-size: 12px; }
+/* The hub's global input rule (fill, border, padding, full width) is unlayered and beats hkaiservice's;
+   give the swatch radio its own look back. */
+.accent-picker .hk-swatch input { inline-size: 2.25rem; block-size: 2.25rem; width: 2.25rem; padding: 0; border: 0; border-radius: 999px; background: var(--_swatch); }
+.accent-picker .hk-swatch input:focus { border: 0; }
+@media (max-width: 700px) { .accent-picker { justify-content: flex-start; } }

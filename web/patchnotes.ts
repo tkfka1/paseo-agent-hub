@@ -7,6 +7,15 @@ export interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    date: "12/10",
+    title: "테마 색, iPhone 화면 테스트",
+    items: [
+      "설정 → 화면 → 테마 색: 클래식 블루, 세이지, 마젠타, 페리, 모카, 그래파이트 중에서 고름(이 기기에 저장)",
+      "iPhone(Safari 엔진)에서 모든 화면이 글자 크기마다 한 화면에 맞는지, 키보드 위에 입력창이 오는지 자동으로 확인",
+      "dspcwsl에서 오래 쉰 에이전트도 내리지 않음(첫 메시지 지연 없음)",
+    ],
+  },
+  {
     date: "12/09",
     title: "빠른 이미지 보내기, 중지 버튼, 하위 에이전트 보기",
     items: [

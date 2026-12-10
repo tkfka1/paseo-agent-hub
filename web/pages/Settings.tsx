@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ACCENTS, type Accent } from "../accents";
 import { api, type HubSettings } from "../api";
 import { usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
@@ -34,6 +35,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 
 export function Settings() {
   const [theme, setTheme] = useStored<{ mode: "auto" | "light" | "dark" }>("theme", { mode: "auto" });
+  const [accent, setAccent] = useStored<{ name: Accent }>("accent", { name: "classic" });
   const [prefs, setPrefs] = usePrefs();
   return (
     <div className="page narrow settings">
@@ -53,6 +55,17 @@ export function Settings() {
             ]}
             onChange={(mode) => setTheme({ mode })}
           />
+        </Row>
+        <Row label="테마 색" hint="버튼, 내 말풍선, 링크, 선택 표시">
+          <fieldset className="hk-swatches accent-picker">
+            <legend className="hk-visually-hidden">테마 색</legend>
+            {ACCENTS.map(([name, label]) => (
+              <label key={name} className="hk-swatch" style={{ ["--_swatch" as string]: `var(--hk-swatch-${name})` }}>
+                <input type="radio" name="accent" value={name} checked={accent.name === name} onChange={() => setAccent({ name })} />
+                <span>{label}</span>
+              </label>
+            ))}
+          </fieldset>
         </Row>
         <Row label="글자 크기" hint="이 기기에만 적용">
           <Segmented
