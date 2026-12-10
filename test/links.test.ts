@@ -77,3 +77,11 @@ test("answers to an agent's question carry every key a provider looks up", async
   assert.equal(claude["몇 개?"], "3");
   assert.equal(claude["1"], "3");
 });
+
+test("a question's one-line summary is what it asks, not the word Question", async () => {
+  const { requestSummary } = await import("../web/components/Permission.tsx");
+  const q = (n: number) => ({ id: "1", kind: "question", name: "AskUserQuestion", title: "Question", input: { questions: Array.from({ length: n }, (_, i) => ({ question: `질문 ${i + 1}?`, options: [] })) } });
+  assert.equal(requestSummary(q(1) as never), "질문: 질문 1?");
+  assert.equal(requestSummary(q(3) as never), "질문: 질문 1? 외 2개");
+  assert.equal(requestSummary({ id: "2", kind: "tool", name: "Bash", title: "Bash", input: { command: "ls -la" } } as never), "Bash: ls -la");
+});

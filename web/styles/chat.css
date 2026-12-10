@@ -290,3 +290,13 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 @media (max-width: 640px) {
   .agent-menu-list.model-list { left: 8px; right: 8px; max-height: 70vh; }
 }
+
+/* A question or permission never pushes its own buttons off the screen: a long one (several
+   questions with described choices) scrolls inside, and its 답하기 / 허용 row stays at the bottom. */
+.agent-page > .permission { flex: 0 1 auto; min-block-size: 0; max-block-size: 62%; overflow-y: auto; overscroll-behavior: contain; }
+.agent-page > .permission > .actions {
+  position: sticky; bottom: -12px; z-index: 1;
+  margin: 8px -12px -12px; padding: 10px 12px;
+  background: color-mix(in srgb, var(--warn) 8%, var(--panel));
+  border-top: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
+}

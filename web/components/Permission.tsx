@@ -25,6 +25,9 @@ function commandOf(input: Record<string, unknown> | undefined): string | null {
 /** One line for a request: the command, file, or URL it touches. */
 export function requestSummary(request: PermissionRequest): string {
   const input = request.input ?? {};
+  // A question: what it asks (the title is only "Question"), and how many more there are.
+  const questions = Array.isArray(input.questions) ? (input.questions as Array<{ question?: unknown }>).filter((q) => typeof q?.question === "string") : [];
+  if (questions.length) return `질문: ${String(questions[0].question)}${questions.length > 1 ? ` 외 ${questions.length - 1}개` : ""}`;
   const target = commandOf(input) ?? input.file_path ?? input.path ?? input.url ?? input.pattern ?? "";
   return `${request.title ?? request.name}${target ? `: ${String(target)}` : ""}`;
 }

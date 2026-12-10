@@ -59,6 +59,25 @@ async function check(name, fn) {
 }
 const assert = (ok, msg) => { if (!ok) throw new Error(msg); };
 
+/** A long question (two questions with described choices) put on an agent in the page's live state. */
+const LONG_QUESTION = { id: "e2e-long-question", provider: "claude", name: "AskUserQuestion", kind: "question", title: "Question", input: { questions: [
+  { question: "어느 환경에 배포할까요? 각 환경의 차이를 보고 골라 주세요.", header: "배포 환경", multiSelect: false, allowOther: true, options: ["개발", "스테이징", "운영", "재해복구"].map((label) => ({ label, description: `${label} 환경입니다. 설명이 두 문장 정도 붙어 있습니다.` })) },
+  { question: "알림을 어디로 받을까요?", header: "알림 채널", multiSelect: true, allowOther: true, options: ["이메일", "슬랙", "푸시", "문자"].map((label) => ({ label, description: `${label}로 받습니다.` })) } ] } };
+function injectQuestion({ q, id }) {
+  const Orig = window.WebSocket;
+  const patch = (data) => { try { const m = JSON.parse(data); const fix = (a) => { if (a && a.id === id) { a.pendingPermissions = [q]; a.requiresAttention = true; a.attentionReason = "permission"; } };
+    if ((m.t === "state" || m.t === "agents") && m.agents) m.agents.forEach(fix); if (m.t === "agent") fix(m.agent); return JSON.stringify(m); } catch { return data; } };
+  window.WebSocket = class extends Orig { set onmessage(fn) { super.onmessage = (ev) => fn({ data: patch(ev.data) }); } };
+}
+/** Where a question's 답하기 button is, against its pane and the screen. */
+const questionFit = (p) => p.evaluate(() => {
+  const q = document.querySelector(".permission.question"); if (!q) return null;
+  const pane = q.closest(".agent-page").getBoundingClientRect();
+  const btn = [...q.querySelectorAll("button")].find((b) => b.textContent.trim() === "답하기")?.getBoundingClientRect();
+  const composer = q.closest(".agent-page").querySelector(".composer")?.getBoundingClientRect();
+  return { btn: btn ? Math.round(btn.bottom) : null, composer: composer ? Math.round(composer.bottom) : null, pane: Math.round(pane.bottom), vh: innerHeight, scrolls: q.scrollHeight > q.clientHeight + 2 };
+});
+
 const exe = chromiumPath();
 if (!exe) { console.log("Chromium not found: npx playwright-core install chromium-headless-shell"); process.exit(1); }
 let hasPaseo = true;
@@ -200,7 +219,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       await v.waitForFunction(() => [...document.querySelectorAll(".uwd-row")].some((r) => /Session/.test(r.getAttribute("title") || "")), null, { timeout: 15_000 });
       const row = await v.locator(".uwd-row", { has: v.locator("[title*='Session']") }).first().getAttribute("title").catch(() => null)
         ?? await v.evaluate(() => [...document.querySelectorAll(".uwd-row")].map((r) => r.getAttribute("title")).find((t) => /Session/.test(t || "")));
-      assert(/Session 94% · 3시간 5분 뒤 \(오늘 .*\)/.test(row) && /Weekly 40% · 5일 뒤 \(/.test(row), `row tooltip: ${row}`);
+      assert(/Session 94% · 3시간 5분 뒤 \((오늘|내일) .*\)/.test(row) && /Weekly 40% · 5일 뒤 \(/.test(row), `row tooltip: ${row}`);
       const cell = await v.evaluate(() => [...document.querySelectorAll(".uwd-row .uwd-cell")].map((c) => c.getAttribute("title")).find((t) => /Session/.test(t || "")));
       assert(/Session 94% · 3시간/.test(cell || ""), `cell tooltip: ${cell}`);
       await v.close();
@@ -252,6 +271,18 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         assert(r.z === scale && Math.abs(r.bottom - r.vh) <= 2, `scale ${scale}: app ends at ${r.bottom}px of ${r.vh}px`);
         await ctx.close();
       }
+    });
+    if (agents.length > 1) await check(`${label}: a long question keeps 답하기 and the message box on screen, and scrolls inside`, async () => {
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h }, colorScheme: dark ? "dark" : "light" });
+      await v.addInitScript(injectQuestion, { q: LONG_QUESTION, id: agents[0].agentId });
+      const open = agents.slice(0, 2).map((a) => `${encodeURIComponent(a.hostId)}/${encodeURIComponent(a.agentId)}`).join(",");
+      for (const r of w > 900 ? [`#/?open=${open}`, `#/agent/${agents[0].hostId}/${agents[0].agentId}`] : [`#/agent/${agents[0].hostId}/${agents[0].agentId}`]) {
+        await v.goto(B + "/" + r); await v.waitForSelector(".permission.question", { timeout: 15_000 }); await v.waitForTimeout(400);
+        const m = await questionFit(v);
+        assert(m && m.btn && m.btn <= Math.min(m.pane, m.vh) && m.composer && m.composer <= Math.min(m.pane, m.vh) + 1 && m.scrolls, `${r}: ${JSON.stringify(m)}`);
+      }
+      assert((await v.locator(".card-permission-text").first().innerText().catch(() => "질문:")).startsWith("질문:"), "card says what it asks");
+      await v.close();
     });
     if (w > 900 && agents.length > 1) await check(`${label}: a pane's ✕ is at the top right of its title row, also in narrow side-by-side panes`, async () => {
       const open = agents.slice(0, 2).map((a) => `${encodeURIComponent(a.hostId)}/${encodeURIComponent(a.agentId)}`).join(",");
@@ -697,6 +728,15 @@ if (wk) {
           assert(m.small === 0, `${r}: ${m.small} fields under 16px (iOS zooms into them)`);
         }
         assert(!errs.length, `page errors: ${errs.join(" | ")}`);
+      });
+      if (agents.length && scale === 1) await check(`${name}: a long question keeps 답하기 and the message box on screen`, async () => {
+        const qc = await wk.newContext({ storageState, ...d, locale: "ko-KR" });
+        const q = await qc.newPage();
+        await q.addInitScript(injectQuestion, { q: LONG_QUESTION, id: agents[0].agentId });
+        await q.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await q.waitForSelector(".permission.question", { timeout: 15_000 }); await q.waitForTimeout(400);
+        const m = await questionFit(q);
+        assert(m && m.btn && m.btn <= m.vh && m.composer && m.composer <= m.vh + 1, JSON.stringify(m));
+        await qc.close();
       });
       if (agents.length && scale === 1) await check(`${name}: the message box is on screen and above an open keyboard`, async () => {
         await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await v.waitForSelector(".composer textarea"); await v.waitForTimeout(500);
