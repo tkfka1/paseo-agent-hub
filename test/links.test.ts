@@ -126,3 +126,10 @@ test("card previews: pictures and tables read as words, not markdown symbols", a
   const t = plain("## 결과\n\n모바일 첫 화면입니다.\n\n![모바일](phone.png)\n\n![](x.png)\n\n| 항목 | 값 |\n|---|---|\n| 로딩 | 1.2초 |");
   assert.equal(t, "결과 모바일 첫 화면입니다. [이미지: 모바일] [이미지] 항목 · 값 로딩 · 1.2초");
 });
+
+test("a file that is gone is a 404, other errors stay errors", async () => {
+  const { notFound } = await import("../server/hostOps.ts");
+  assert.equal((notFound(new Error("ENOENT: no such file or directory, realpath '/tmp/q'")) as { statusCode?: number }).statusCode, 404);
+  const other = new Error("timeout");
+  assert.equal(notFound(other), other);
+});

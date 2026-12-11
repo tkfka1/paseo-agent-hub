@@ -5,6 +5,11 @@
 import type { PaseoApi } from "@getpaseo/client";
 import type { HostRef, SubagentRaw, TimelinePage, UpdateCheck } from "./paseoShapes.js";
 
+/** A file that is gone (deleted, or its folder removed) is a 404 for the browser, not a hub error. */
+export function notFound(e: unknown): unknown {
+  return /ENOENT|not found|no such file/i.test(String((e as Error)?.message)) ? Object.assign(new Error("파일이 없습니다"), { statusCode: 404 }) : e;
+}
+
 export const notConnected = () => Object.assign(new Error("Host is not connected"), { statusCode: 503 });
 
 /** The last `limit` timeline items of an agent, as the hub reads them. */
@@ -99,7 +104,9 @@ export async function listFiles(h: HostRef, agentId: string, path: string): Prom
 export async function readAgentFile(h: HostRef, agentId: string, path: string, maxBytes: number): Promise<{ bytes: Uint8Array; mime: string; size: number; kind: string }> {
   const cwd = h.agents.get(agentId)?.cwd;
   if (!cwd) throw Object.assign(new Error("Unknown agent"), { statusCode: 404 });
-  const f = await h.raw.readFile(cwd, path, undefined, maxBytes, 30_000);
+  const f = await h.raw.readFile(cwd, path, undefined, maxBytes, 30_000).catch((e: Error) => {
+    throw notFound(e);
+  });
   return { bytes: f.bytes, mime: f.mime ?? "application/octet-stream", size: f.size ?? f.bytes?.length ?? 0, kind: f.kind ?? "binary" };
 }
 
@@ -119,7 +126,10 @@ export async function readImage(h: HostRef, api: PaseoApi, agentId: string, path
   );
   if (!known) throw Object.assign(new Error("Not an image of this agent"), { statusCode: 404 });
   const dir = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) || "/";
-  const file = await h.raw.readFile(dir, path, undefined, 20_000_000, 20_000);
+  // A picture that has since been deleted (or a folder that is gone) is "not found", not a hub error.
+  const file = await h.raw.readFile(dir, path, undefined, 20_000_000, 20_000).catch((e: Error) => {
+    throw notFound(e);
+  });
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.mime ?? "")) throw Object.assign(new Error("Not an image"), { statusCode: 415 });
   return { bytes: file.bytes, mime: file.mime as string };
 }
