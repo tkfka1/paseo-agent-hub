@@ -1,20 +1,81 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Storage } from "./storage.js";
 
 export const SESSION_COOKIE = "agent_hub_session";
 
+/** The login account: a user name and a scrypt hash of the password. Stored under `account`. */
+export interface Account {
+  username: string;
+  salt: string;
+  hash: string;
+  /** Bumped on every password change; sessions issued before it stop working. */
+  epoch: number;
+  updatedAt: string;
+}
+
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 32, maxmem: 64 * 1024 * 1024 };
+export function hashPassword(password: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) =>
+    scrypt(password, salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: SCRYPT.maxmem }, (err, key) => (err ? reject(err) : resolve(key.toString("base64url")))),
+  );
+}
+
+/** Rules for a new user name and password (said in Korean, as the form shows them). */
+export function accountProblem(username: string, password: string): string | null {
+  if (!/^[A-Za-z0-9._@-]{3,40}$/.test(username)) return "아이디는 영문, 숫자, . _ @ - 로 3~40자입니다.";
+  if (password.length < 8) return "비밀번호는 8자 이상입니다.";
+  if (password.length > 200) return "비밀번호가 너무 깁니다.";
+  if (password.toLowerCase().includes(username.toLowerCase())) return "비밀번호에 아이디를 넣지 마세요.";
+  return null;
+}
+
 /**
  * Token login. The browser trades the access token for a signed, expiring session cookie,
  * so the token itself is never stored client-side. Changing the token invalidates every session.
  */
 export class TokenAuth {
+  private account: Account | null = null;
+  private storage: Storage | null = null;
   private constructor(
     private readonly token: string,
     private readonly key: Buffer,
     private readonly sessionMs: number,
   ) {}
+
+  /** Loads the login account, if one was set. */
+  async loadAccount(storage: Storage): Promise<void> {
+    this.storage = storage;
+    this.account = (await storage.get<Account>("account")) ?? null;
+  }
+
+  hasAccount(): boolean {
+    return this.account !== null;
+  }
+
+  accountName(): string | null {
+    return this.account?.username ?? null;
+  }
+
+  /** User name and password, compared in constant time; a wrong user name costs the same as a wrong password. */
+  async checkPassword(username: unknown, password: unknown): Promise<boolean> {
+    if (typeof username !== "string" || typeof password !== "string" || !this.account) return false;
+    const hash = Buffer.from(await hashPassword(password, this.account.salt));
+    const want = Buffer.from(this.account.hash);
+    const sameName = timingSafeEqual(createHmac("sha256", this.key).update(username.trim().toLowerCase()).digest(), createHmac("sha256", this.key).update(this.account.username.toLowerCase()).digest());
+    return hash.length === want.length && timingSafeEqual(hash, want) && sameName;
+  }
+
+  /** Sets or changes the account; sessions issued before stop working. Returns the new epoch. */
+  async setAccount(username: string, password: string): Promise<number> {
+    if (!this.storage) throw new Error("account storage not loaded");
+    const salt = randomBytes(16).toString("base64url");
+    const next: Account = { username: username.trim(), salt, hash: await hashPassword(password, salt), epoch: (this.account?.epoch ?? 0) + 1, updatedAt: new Date().toISOString() };
+    await this.storage.set("account", next);
+    this.account = next;
+    return next.epoch;
+  }
 
   /** Uses `HUB_TOKEN`, or reads/creates a stored token (the `token` file, or the database). */
   static async create(options: { token: string | null; dataDir: string; sessionDays: number; storage: Storage }): Promise<{
@@ -61,7 +122,7 @@ export class TokenAuth {
 
   issueSession(): { value: string; maxAgeSeconds: number } {
     const expires = Date.now() + this.sessionMs;
-    const body = `v1.${expires}.${randomBytes(9).toString("base64url")}`;
+    const body = `v2.${expires}.${this.account?.epoch ?? 0}.${randomBytes(9).toString("base64url")}`;
     return { value: `${body}.${this.sign(body)}`, maxAgeSeconds: Math.floor(this.sessionMs / 1000) };
   }
 
@@ -73,8 +134,11 @@ export class TokenAuth {
     const sig = Buffer.from(value.slice(index + 1));
     const expected = Buffer.from(this.sign(body));
     if (sig.length !== expected.length || !timingSafeEqual(sig, expected)) return false;
-    const [version, expires] = body.split(".");
-    return version === "v1" && Number(expires) > Date.now();
+    const [version, expires, epoch] = body.split(".");
+    if (!(Number(expires) > Date.now())) return false;
+    // v1 sessions (before accounts) stay valid until an account is set; after that only this epoch's.
+    if (version === "v1") return !this.account;
+    return version === "v2" && Number(epoch) === (this.account?.epoch ?? 0);
   }
 
   /** Accepts a session cookie or `Authorization: Bearer <token>` (for scripts). */

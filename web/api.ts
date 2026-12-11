@@ -69,8 +69,10 @@ const agentPath = (hostId: string, agentId: string) =>
 export const providersRefreshed = new Set<(hostId: string, providers: ProviderInfo[]) => void>();
 
 export const api = {
-  session: () => request<{ authenticated: boolean }>("GET", "/api/session"),
+  session: () => request<{ authenticated: boolean; account: boolean; username?: string | null }>("GET", "/api/session"),
   login: (token: string) => request<{ authenticated: boolean }>("POST", "/api/login", { token }),
+  loginPassword: (username: string, password: string) => request<{ authenticated: boolean }>("POST", "/api/login", { username, password }),
+  setAccount: (username: string, password: string, current?: string) => request<{ ok: true; username: string }>("PUT", "/api/account", { username, password, current }),
   logout: () => request<{ authenticated: boolean }>("POST", "/api/logout"),
   addHost: (input: { label?: string; connection?: string; password?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),
   updateHost: (id: string, patch: { label?: string; connection?: string; password?: string; enabled?: boolean }) =>

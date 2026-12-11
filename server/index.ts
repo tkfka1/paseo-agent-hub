@@ -5,7 +5,7 @@ import fastifyCompress from "@fastify/compress";
 import zlib from "node:zlib";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
-import { AttemptLimiter, SESSION_COOKIE, TokenAuth } from "./auth.js";
+import { AttemptLimiter, SESSION_COOKIE, TokenAuth, accountProblem } from "./auth.js";
 import { config } from "./config.js";
 import { HostManager } from "./hostManager.js";
 import { BoardStore } from "./boards.js";
@@ -69,6 +69,7 @@ const { auth, generated, file: tokenFile } = await TokenAuth.create({
   storage,
   sessionDays: config.sessionDays,
 });
+await auth.loadAccount(storage);
 if (generated) {
   // Printed once, on the start that created it. Afterwards read it from the file.
   console.log(`\n  Paseo Agent Hub access token (saved to ${tokenFile}):\n\n    ${generated}\n`);
@@ -136,19 +137,43 @@ await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: 
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
 app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
-app.get("/api/session", async (request) => ({ authenticated: auth.isAuthorized(request.headers) }));
+app.get("/api/session", async (request) => {
+  const authenticated = auth.isAuthorized(request.headers);
+  return { authenticated, account: auth.hasAccount(), ...(authenticated ? { username: auth.accountName() } : {}) };
+});
 app.post("/api/login", async (request, reply) => {
   if (!loginLimiter.allow(request.ip)) {
     return reply.code(429).send({ error: "시도가 너무 많습니다. 잠시 후 다시 해보세요.", code: "rate_limited", detail: null });
   }
-  const body = z.object({ token: z.string().max(512) }).parse(request.body);
-  if (!auth.checkToken(body.token)) {
-    request.log.warn({ ip: request.ip }, "login failed");
-    return reply.code(401).send({ error: "토큰이 맞지 않습니다.", code: "invalid_token", detail: null });
+  // 아이디·비밀번호, or the access token (scripts, and the way back in when the password is lost).
+  const body = z
+    .union([z.object({ username: z.string().max(80), password: z.string().max(200) }), z.object({ token: z.string().max(512) })])
+    .parse(request.body);
+  const ok = "token" in body ? auth.checkToken(body.token) : await auth.checkPassword(body.username, body.password);
+  if (!ok) {
+    request.log.warn({ ip: request.ip, by: "token" in body ? "token" : "password" }, "login failed");
+    return "token" in body
+      ? reply.code(401).send({ error: "토큰이 맞지 않습니다.", code: "invalid_token", detail: null })
+      : reply.code(401).send({ error: "아이디 또는 비밀번호가 맞지 않습니다.", code: "invalid_login", detail: null });
   }
   const session = auth.issueSession();
   void reply.header("set-cookie", sessionCookie(request, session.value, session.maxAgeSeconds));
   return { authenticated: true };
+});
+/** Sets or changes 아이디·비밀번호 (signed in). A change needs the current password; this browser stays in. */
+app.put("/api/account", async (request, reply) => {
+  const body = z.object({ username: z.string().max(80), password: z.string().max(200), current: z.string().max(200).optional() }).parse(request.body);
+  const problem = accountProblem(body.username.trim(), body.password);
+  if (problem) return reply.code(400).send({ error: problem, code: "weak", detail: null });
+  if (auth.hasAccount()) {
+    if (!loginLimiter.allow(request.ip)) return reply.code(429).send({ error: "시도가 너무 많습니다. 잠시 후 다시 해보세요.", code: "rate_limited", detail: null });
+    if (!(await auth.checkPassword(auth.accountName(), body.current ?? ""))) return reply.code(403).send({ error: "지금 비밀번호가 맞지 않습니다.", code: "wrong_current", detail: null });
+  }
+  await auth.setAccount(body.username, body.password);
+  request.log.warn({ ip: request.ip, username: body.username.trim() }, "login account changed");
+  const session = auth.issueSession();
+  void reply.header("set-cookie", sessionCookie(request, session.value, session.maxAgeSeconds));
+  return { ok: true, username: auth.accountName() };
 });
 app.post("/api/logout", async (request, reply) => {
   void reply.header("set-cookie", sessionCookie(request, "", 0));

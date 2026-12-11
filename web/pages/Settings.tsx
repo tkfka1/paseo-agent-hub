@@ -202,6 +202,7 @@ export function Settings() {
 
       <NotifySettings />
       <NewAgentDefaults />
+      <AccountPanel />
       <RulesPanel />
       <AutomationPanel />
       <BackupPanel />
@@ -363,6 +364,85 @@ function RecordsImport() {
         />
       </label>
       {msg ? <p className="small">{msg}</p> : null}
+    </section>
+  );
+}
+
+/** 계정: the 아이디·비밀번호 the login page asks for. Changing them signs out every other device. */
+function AccountPanel() {
+  const [info, setInfo] = useState<{ account: boolean; username?: string | null } | null>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
+  const [current, setCurrent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    api
+      .session()
+      .then((s) => {
+        setInfo(s);
+        if (s.username) setUsername(s.username);
+      })
+      .catch(() => {});
+  }, []);
+  if (!info) return null;
+  const mismatch = again.length > 0 && again !== password;
+  const ready = username.trim().length >= 3 && password.length >= 8 && password === again && (!info.account || current.length > 0);
+  return (
+    <section className="panel account-panel">
+      <h3>계정</h3>
+      <p className="muted small">
+        {info.account
+          ? `로그인 아이디: ${info.username ?? ""}. 바꾸면 다른 기기는 모두 로그아웃됩니다.`
+          : "아직 아이디·비밀번호가 없어서 접근 토큰으로 들어오고 있습니다. 정하면 다음부터 로그인 화면이 아이디·비밀번호로 바뀝니다."}
+      </p>
+      <form
+        className="account-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!ready || busy) return;
+          setBusy(true);
+          setMsg(null);
+          api
+            .setAccount(username.trim(), password, info.account ? current : undefined)
+            .then((r) => {
+              setInfo({ account: true, username: r.username });
+              setPassword("");
+              setAgain("");
+              setCurrent("");
+              setMsg({ ok: true, text: "저장했습니다. 다음 로그인부터 이 아이디·비밀번호를 씁니다." });
+            })
+            .catch((e) => setMsg({ ok: false, text: (e as Error).message }))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <label>
+          아이디
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        </label>
+        {info.account ? (
+          <label>
+            지금 비밀번호
+            <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
+          </label>
+        ) : null}
+        <label>
+          새 비밀번호 <span className="muted small">(8자 이상)</span>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+        </label>
+        <label>
+          새 비밀번호 확인
+          <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" />
+        </label>
+        {mismatch ? <p className="error small">두 비밀번호가 다릅니다.</p> : null}
+        {msg ? <p className={msg.ok ? "ok-text small" : "error small"}>{msg.text}</p> : null}
+        <div>
+          <button className="button primary" disabled={!ready || busy}>
+            {busy ? "저장 중…" : info.account ? "바꾸기" : "정하기"}
+          </button>
+        </div>
+      </form>
     </section>
   );
 }

@@ -839,6 +839,38 @@ if (wk) {
   }
   await wk.close();
 }
+// Last, because setting the account signs out the session every check above shares.
+{
+  const b1 = await chromium.launch({ executablePath: exe });
+  await check("설정 → 계정 sets 아이디·비밀번호; then the login page asks for them, and the token still works", async () => {
+    const v = await b1.newPage({ storageState, viewport: { width: 1280, height: 900 } });
+    await v.goto(B + "/#/settings"); await v.waitForSelector(".account-panel");
+    const form = v.locator(".account-panel");
+    await form.locator("input[autocomplete=username]").fill("e2e-admin");
+    await form.locator("input[autocomplete=new-password]").nth(0).fill("long enough secret");
+    await form.locator("input[autocomplete=new-password]").nth(1).fill("long enough secret");
+    await form.locator("button", { hasText: "정하기" }).click();
+    await v.waitForSelector(".account-panel .ok-text");
+    await v.reload(); await v.waitForSelector(".app-shell", { timeout: 10_000 }); // this browser stays signed in
+    await v.close();
+    const fresh = await b1.newPage();
+    await fresh.goto(B + "/"); await fresh.waitForSelector("input[autocomplete=username]");
+    await fresh.fill("input[autocomplete=username]", "e2e-admin");
+    await fresh.fill("input[autocomplete=current-password]", "wrong password!!");
+    await fresh.keyboard.press("Enter"); await fresh.waitForTimeout(700);
+    assert(/아이디 또는 비밀번호가 맞지 않습니다/.test(await fresh.locator("body").innerText()), "wrong password refused");
+    await fresh.fill("input[autocomplete=current-password]", "long enough secret");
+    await fresh.keyboard.press("Enter"); await fresh.waitForSelector(".app-shell", { timeout: 10_000 });
+    await fresh.close();
+    const old = await b1.newPage({ storageState });
+    await old.goto(B + "/"); await old.waitForSelector("input[autocomplete=username]", { timeout: 10_000 });
+    await old.locator(".login-switch").click();
+    await old.fill("input[type=password]", token); await old.keyboard.press("Enter");
+    await old.waitForSelector(".app-shell", { timeout: 10_000 });
+    await old.close();
+  });
+  await b1.close();
+}
 console.log(`\n${passed} passed, ${failures.length} failed`);
 for (const c of children) try { process.kill(-c.pid, "SIGTERM"); } catch {}
 await sleep(1500);

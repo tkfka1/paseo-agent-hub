@@ -163,6 +163,8 @@ The hub also refreshes each host's providers on its own: shortly after it connec
 
 ## Security
 
+**Login.** Set 아이디·비밀번호 in Settings → 계정; from then on the login page asks for them (the password is kept only as a scrypt hash, under the storage key `account`, which backups leave out). Changing them signs out every other browser; a change needs the current password. Until an account is set the page asks for the access token, and "토큰으로 들어가기" stays as the way back in when the password is lost. Scripts keep using `Authorization: Bearer <token>`. Logins are limited to 10 a minute per address.
+
 - **Headers.** Every response sets a strict Content-Security-Policy (only this origin; no inline scripts; no framing), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`. Files from an agent's folder that could run in a browser (HTML, SVG, …) are only offered as downloads.
 
 - **Access token.** The browser sends the token once and gets back an HttpOnly, SameSite=Lax session cookie that is signed and expires. The cookie is marked Secure when the request arrived over HTTPS. Changing the token logs everyone out. Scripts can send `Authorization: Bearer <token>` instead. Login attempts are limited to 10 per minute per client address.
