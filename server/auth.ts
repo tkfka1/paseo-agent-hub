@@ -35,8 +35,30 @@ export function accountProblem(username: string, password: string): string | nul
  * Token login. The browser trades the access token for a signed, expiring session cookie,
  * so the token itself is never stored client-side. Changing the token invalidates every session.
  */
+/** A signed-in browser, for 설정 → 계정 → 로그인한 기기. Keyed by the random part of its cookie. */
+export interface DeviceSession {
+  id: string;
+  device: string;
+  ip: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expires: number;
+  epoch: string;
+  revoked?: boolean;
+}
+
+/** "iPhone · Safari" from a User-Agent; rough, only for telling devices apart. */
+export function deviceName(ua: string | undefined): string {
+  const u = ua ?? "";
+  const os = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac OS X/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : /Linux/.test(u) ? "Linux" : "";
+  const browser = /Edg\//.test(u) ? "Edge" : /SamsungBrowser/.test(u) ? "삼성 인터넷" : /CriOS|Chrome\//.test(u) ? "Chrome" : /FxiOS|Firefox\//.test(u) ? "Firefox" : /Safari\//.test(u) ? "Safari" : /AppleWebKit/.test(u) ? "앱" : "";
+  return [os, browser].filter(Boolean).join(" · ") || (u ? u.slice(0, 40) : "알 수 없음");
+}
+
 export class TokenAuth {
   private account: Account | null = null;
+  private devices = new Map<string, DeviceSession>();
+  private saveTimer: NodeJS.Timeout | null = null;
   private storage: Storage | null = null;
   /** Bumped by "다른 기기 모두 로그아웃" (and with the account): sessions carry it. */
   private sessionEpoch = 0;
@@ -51,6 +73,76 @@ export class TokenAuth {
     this.storage = storage;
     this.account = (await storage.get<Account>("account")) ?? null;
     this.sessionEpoch = (await storage.get<number>("sessionEpoch")) ?? 0;
+    this.devices = new Map(((await storage.get<DeviceSession[]>("sessions")) ?? []).map((d) => [d.id, d]));
+  }
+
+  /** The random id inside a v2 cookie (the signature is checked by checkSession, not here). */
+  private idOf(value: string | undefined): string | null {
+    const parts = value?.split(".");
+    return parts?.[0] === "v2" && parts.length === 5 ? parts[3] : null;
+  }
+
+  /** Writes the device list a few seconds after it changes (lastSeenAt moves often). */
+  private saveDevices(): void {
+    if (!this.storage || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      const now = Date.now();
+      const epoch = this.epoch();
+      for (const [id, d] of this.devices) if (d.expires <= now || d.epoch !== epoch) this.devices.delete(id);
+      void this.storage?.set("sessions", [...this.devices.values()].slice(-200)).catch(() => {});
+    }, 3000);
+    this.saveTimer.unref?.();
+  }
+
+  /** Called on each signed-in request with a cookie: notes the device and when it was last here. */
+  seen(value: string | undefined, ua: string | undefined, ip: string): void {
+    const id = this.idOf(value);
+    if (!id) return;
+    const now = new Date();
+    const d = this.devices.get(id);
+    if (d) {
+      const moved = now.getTime() - Date.parse(d.lastSeenAt) > 60_000 || d.ip !== ip;
+      d.lastSeenAt = now.toISOString();
+      d.ip = ip;
+      if (moved) this.saveDevices();
+      return;
+    }
+    // A cookie from before the list existed: count it from its issue time.
+    const expires = Number(value!.split(".")[1]);
+    this.devices.set(id, { id, device: deviceName(ua), ip, createdAt: new Date(expires - this.sessionMs).toISOString(), lastSeenAt: now.toISOString(), expires, epoch: this.epoch() });
+    this.saveDevices();
+  }
+
+  /** 로그인한 기기, newest use first; `current` marks the caller's. */
+  listDevices(current: string | undefined): Array<Omit<DeviceSession, "epoch" | "revoked" | "expires"> & { current: boolean }> {
+    const now = Date.now();
+    const epoch = this.epoch();
+    const me = this.idOf(current);
+    return [...this.devices.values()]
+      .filter((d) => !d.revoked && d.expires > now && d.epoch === epoch)
+      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+      .map(({ id, device, ip, createdAt, lastSeenAt }) => ({ id, device, ip, createdAt, lastSeenAt, current: id === me }));
+  }
+
+  /** Signs one device out: its cookie stops working (kept as revoked until it would have expired). */
+  async revokeDevice(id: string): Promise<boolean> {
+    const d = this.devices.get(id);
+    if (!d || d.revoked) return false;
+    d.revoked = true;
+    await this.storage?.set("sessions", [...this.devices.values()]);
+    return true;
+  }
+
+  /** Logout: this cookie is done, even if someone kept a copy. */
+  async endSession(value: string | undefined): Promise<void> {
+    const id = this.idOf(value);
+    if (id && this.checkSession(value)) {
+      const d = this.devices.get(id);
+      if (d) d.revoked = true;
+      else this.devices.set(id, { id, device: "", ip: "", createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), expires: Number(value!.split(".")[1]), epoch: this.epoch(), revoked: true });
+      await this.storage?.set("sessions", [...this.devices.values()]);
+    }
   }
 
   hasAccount(): boolean {
@@ -135,9 +227,15 @@ export class TokenAuth {
     return timingSafeEqual(a, b);
   }
 
-  issueSession(): { value: string; maxAgeSeconds: number } {
+  issueSession(meta?: { ua?: string; ip?: string }): { value: string; maxAgeSeconds: number } {
     const expires = Date.now() + this.sessionMs;
-    const body = `v2.${expires}.${this.epoch()}.${randomBytes(9).toString("base64url")}`;
+    const id = randomBytes(9).toString("base64url");
+    const body = `v2.${expires}.${this.epoch()}.${id}`;
+    if (meta) {
+      const now = new Date().toISOString();
+      this.devices.set(id, { id, device: deviceName(meta.ua), ip: meta.ip ?? "", createdAt: now, lastSeenAt: now, expires, epoch: this.epoch() });
+      this.saveDevices();
+    }
     return { value: `${body}.${this.sign(body)}`, maxAgeSeconds: Math.floor(this.sessionMs / 1000) };
   }
 
@@ -153,7 +251,13 @@ export class TokenAuth {
     if (!(Number(expires) > Date.now())) return false;
     // v1 sessions (before accounts) stay valid until an account is set; after that only this epoch's.
     if (version === "v1") return !this.account && this.sessionEpoch === 0;
-    return version === "v2" && epoch === this.epoch();
+    return version === "v2" && epoch === this.epoch() && !this.devices.get(body.split(".")[3])?.revoked;
+  }
+
+  /** The session cookie in these headers, when it is valid. */
+  sessionOf(headers: Record<string, string | string[] | undefined>): string | undefined {
+    const value = readCookie(headers.cookie, SESSION_COOKIE);
+    return this.checkSession(value) ? value : undefined;
   }
 
   /** Accepts a session cookie or `Authorization: Bearer <token>` (for scripts). */
@@ -197,5 +301,30 @@ export class AttemptLimiter {
     }
     entry.count += 1;
     return entry.count <= this.limit;
+  }
+}
+
+/**
+ * Pushes once when sign-in keeps failing: `limit` failures (any address) within `windowMs`,
+ * then quiet for `quietMs` so a guessing run is one alert, not hundreds.
+ */
+export class FailureAlarm {
+  private times: number[] = [];
+  private lastAlert = -Infinity;
+
+  constructor(
+    private readonly alert: (count: number) => void,
+    private readonly limit = 5,
+    private readonly windowMs = 10 * 60_000,
+    private readonly quietMs = 30 * 60_000,
+  ) {}
+
+  failed(now = Date.now()): void {
+    this.times = this.times.filter((t) => now - t < this.windowMs);
+    this.times.push(now);
+    if (this.times.length >= this.limit && now - this.lastAlert >= this.quietMs) {
+      this.lastAlert = now;
+      this.alert(this.times.length);
+    }
   }
 }

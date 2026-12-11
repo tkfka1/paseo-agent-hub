@@ -106,7 +106,8 @@ export class Notifier {
           title: `${now} · ${agent.title || "(제목 없음)"}`,
           // A question: what it asks, not the last reply.
           body: [this.hostLabel(agent.hostId), questionText((agent.pendingPermissions as unknown[])[0]) ?? agent.preview?.text].filter(Boolean).join(" · ").slice(0, 180),
-          url: `./#/?open=${encodeURIComponent(agent.hostId)}/${encodeURIComponent(agent.id)}`,
+          // A question opens with its choices in view (ask=<request id>).
+          url: `./#/?open=${encodeURIComponent(agent.hostId)}/${encodeURIComponent(agent.id)}${now === "질문" ? `&ask=${encodeURIComponent(String((agent.pendingPermissions as Array<{ id?: unknown }>)[0]?.id ?? ""))}` : ""}`,
           tag: key,
         });
       }, 3000),

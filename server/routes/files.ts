@@ -37,6 +37,17 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
     const name = path.split("/").pop() || "file";
     // Images render inline; everything else downloads, so a file can never run as a page on the hub's origin.
     const inline = /^image\/(png|jpeg|gif|webp|avif)$/.test(f.mime) && download === undefined;
+    // PDFs show in the files panel's frame: the browser's own viewer, no scripts of the hub, framed only by the hub.
+    const pdf = download === undefined && /\.pdf$/i.test(name) && Buffer.from(f.bytes.slice(0, 5)).toString("latin1") === "%PDF-";
+    if (pdf) {
+      reply.header("content-type", "application/pdf");
+      reply.header("content-disposition", `inline; filename*=UTF-8''${encodeURIComponent(name)}`);
+      reply.header("content-security-policy", "default-src 'none'; object-src 'self'; frame-ancestors 'self'");
+      reply.header("x-frame-options", "SAMEORIGIN");
+      reply.header("x-content-type-options", "nosniff");
+      reply.header("cache-control", "private, no-store");
+      return reply.send(Buffer.from(f.bytes));
+    }
     reply.header("content-type", inline ? f.mime : "application/octet-stream");
     reply.header("content-disposition", `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(name)}`);
     reply.header("x-content-type-options", "nosniff");

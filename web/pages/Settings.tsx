@@ -379,6 +379,7 @@ function AccountPanel() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [revokeAsk, setRevokeAsk] = useState(false);
+  const [devicesKey, setDevicesKey] = useState(0);
   useEffect(() => {
     api
       .session()
@@ -446,6 +447,7 @@ function AccountPanel() {
         </div>
       </form>
       <PasskeyRows />
+      <DeviceRows key={devicesKey} />
       <div className="account-row">
         <span className="muted small">폰을 잃어버렸거나 남의 기기에서 로그인했을 때</span>
         {revokeAsk ? (
@@ -460,7 +462,7 @@ function AccountPanel() {
                   .revokeSessions()
                   .then(() => setMsg({ ok: true, text: "다른 기기는 모두 로그아웃됐습니다. 이 기기는 그대로입니다." }))
                   .catch((e) => setMsg({ ok: false, text: (e as Error).message }))
-                  .finally(() => (setBusy(false), setRevokeAsk(false)));
+                  .finally(() => (setBusy(false), setRevokeAsk(false), setDevicesKey((k) => k + 1)));
               }}
             >
               로그아웃시키기
@@ -529,6 +531,51 @@ function PasskeyRows() {
         </ul>
       ) : null}
       {msg ? <p className={msg.ok ? "ok-text small" : "error small"}>{msg.text}</p> : null}
+    </div>
+  );
+}
+
+/** 로그인한 기기: which browsers are signed in, when each was last here; sign one out. */
+function DeviceRows() {
+  const [list, setList] = useState<Awaited<ReturnType<typeof api.devices>>["devices"] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = () => void api.devices().then((r) => setList(r.devices)).catch((e) => setErr((e as Error).message));
+  useEffect(load, []);
+  const when = (iso: string) => {
+    const min = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+    if (min < 2) return "지금";
+    if (min < 60) return `${min}분 전`;
+    if (min < 48 * 60) return `${Math.round(min / 60)}시간 전`;
+    return new Date(iso).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
+  };
+  return (
+    <div className="devices">
+      <div className="account-row">
+        <strong className="small">로그인한 기기</strong>
+      </div>
+      {list?.length ? (
+        <ul className="passkey-list device-list">
+          {list.map((d) => (
+            <li key={d.id}>
+              <span>
+                {d.device || "알 수 없음"}
+                {d.current ? <span className="ok-text small"> · 이 기기</span> : null}
+              </span>
+              <span className="muted small">
+                {when(d.lastSeenAt)} · {d.ip}
+              </span>
+              {d.current ? null : (
+                <button type="button" className="button small" onClick={() => void api.revokeDevice(d.id).then(load).catch((e) => setErr((e as Error).message))}>
+                  로그아웃
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : list ? (
+        <p className="muted small">아직 기록이 없습니다.</p>
+      ) : null}
+      {err ? <p className="error small">{err}</p> : null}
     </div>
   );
 }

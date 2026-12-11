@@ -134,8 +134,8 @@ export async function readImage(h: HostRef, api: PaseoApi, agentId: string, path
   return { bytes: file.bytes, mime: file.mime as string };
 }
 
-const MEDIA_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", webm: "video/webm", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime" };
-/** The kind of picture or video a path names by its extension, or null. */
+const MEDIA_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", webm: "video/webm", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac" };
+/** The kind of picture, video or sound a path names by its extension, or null. */
 export function mediaMime(path: string): string | null {
   return MEDIA_MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? null;
 }

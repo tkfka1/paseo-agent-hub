@@ -48,6 +48,8 @@ function chromiumPath() {
 }
 
 async function check(name, fn) {
+  // E2E_ONLY=text runs only the checks whose name contains it (for debugging one; deploys run all).
+  if (process.env.E2E_ONLY && !name.includes(process.env.E2E_ONLY)) return;
   try {
     await fn();
     passed++;
@@ -327,6 +329,46 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(videos.includes("/mnt/data/scroll.webm"), `video asked for: ${videos.join(", ")}`);
       await v.locator(".md-image-peek").first().click();
       assert(await v.locator("dialog.image-zoom img").isVisible(), "보기 opens it large");
+      await v.close();
+    });
+    if (agents.length && !dark && w > 900) await check(`${label}: files panel plays audio, shows a PDF, and finds text inside a file`, async () => {
+      const dir = join(work, "files"); mkdirSync(dir, { recursive: true });
+      // One second of a 440 Hz tone (16-bit mono WAV), a one-page PDF, and a text file with three hits.
+      const n = 8000, wav = Buffer.alloc(44 + n * 2);
+      wav.write("RIFF", 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(n * 2, 40);
+      for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / 8000) * 8000), 44 + i * 2);
+      writeFileSync(join(dir, "tone.wav"), wav);
+      writeFileSync(join(dir, "doc.pdf"), "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+      writeFileSync(join(dir, "notes.txt"), Array.from({ length: 300 }, (_, i) => (i === 10 || i === 150 || i === 290 ? `line ${i} Needle here` : `line ${i}`)).join("\n"));
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+      await v.goto(B + `/#/?open=${agents[0].hostId}/${agents[0].agentId}/files`);
+      await v.waitForSelector(".files-panel .file-row", { timeout: 15_000 });
+      const into = async (name) => { await v.fill(".files-panel input[placeholder='이 폴더에서 찾기']", name); await v.locator(".file-row", { hasText: name }).first().click(); };
+      await into(work.split("/").pop()); await v.waitForTimeout(400); await into("files");
+      await v.waitForFunction(() => document.querySelector(".files-panel input[placeholder='이 폴더에서 찾기']")?.value === "", null, { timeout: 5000 }).catch(() => { throw new Error("the folder filter clears in a new folder"); });
+      await v.waitForSelector(".file-row:has-text('tone.wav')");
+      await v.locator(".file-row", { hasText: "tone.wav" }).click();
+      await v.waitForSelector("audio.file-audio");
+      const dur = await v.evaluate(() => new Promise((r) => { const a = document.querySelector("audio.file-audio"); if (a.readyState >= 1) r(a.duration); a.onloadedmetadata = () => r(a.duration); a.onerror = () => r(-1); setTimeout(() => r(-2), 8000); }));
+      assert(Math.abs(dur - 1) < 0.05, `audio duration ${dur}`);
+      await v.locator(".files-head button[aria-label='목록으로']").click();
+      await v.locator(".file-row", { hasText: "doc.pdf" }).click();
+      await v.waitForSelector("iframe.file-pdf");
+      const pdf = await v.evaluate(async () => { const r = await fetch(document.querySelector("iframe.file-pdf").src); return { type: r.headers.get("content-type"), csp: r.headers.get("content-security-policy"), xfo: r.headers.get("x-frame-options"), disp: r.headers.get("content-disposition") }; });
+      assert(pdf.type === "application/pdf" && /frame-ancestors 'self'/.test(pdf.csp) && /default-src 'none'/.test(pdf.csp) && pdf.xfo === "SAMEORIGIN" && /^inline/.test(pdf.disp), JSON.stringify(pdf));
+      const main = await v.evaluate(async () => (await fetch("./")).headers.get("x-frame-options"));
+      assert(main === "DENY", `the app itself still refuses frames: ${main}`);
+      await v.locator(".files-head button[aria-label='목록으로']").click();
+      await v.locator(".file-row", { hasText: "notes.txt" }).click();
+      await v.waitForSelector(".file-text");
+      await v.locator(".files-head button[aria-label='파일 안에서 찾기']").click();
+      await v.fill(".file-find input", "needle");
+      await v.waitForFunction(() => document.querySelector(".file-find-count")?.textContent === "1/3");
+      await v.keyboard.press("Enter");
+      await v.waitForFunction(() => document.querySelector(".file-find-count")?.textContent === "2/3");
+      const seen = await v.evaluate(() => { const l = document.querySelector(".file-line.hit"); const b = document.querySelector(".file-body").getBoundingClientRect(); const r = l.getBoundingClientRect(); return { ln: l.dataset.ln, marks: document.querySelectorAll(".file-text mark").length, inView: r.top >= b.top && r.bottom <= b.bottom }; });
+      assert(seen.ln === "150" && seen.marks === 3 && seen.inView, JSON.stringify(seen));
       await v.close();
     });
     if (agents.length > 1 && !dark) await check(`${label}: 정렬 orders the cards in a box, and dragging a card switches to 직접 정한 순서`, async () => {
@@ -814,6 +856,16 @@ if (wk) {
         await q.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`); await q.waitForSelector(".permission.question", { timeout: 15_000 }); await q.waitForTimeout(400);
         const m = await questionFit(q);
         assert(m && m.btn && m.btn <= m.vh && m.composer && m.composer <= m.vh + 1, JSON.stringify(m));
+        await qc.close();
+      });
+      if (agents.length && scale === 1) await check(`${name}: a question push link opens the question with the first choice focused`, async () => {
+        const qc = await wk.newContext({ storageState, ...d, locale: "ko-KR" });
+        const q = await qc.newPage();
+        await q.addInitScript(injectQuestion, { q: LONG_QUESTION, id: agents[0].agentId });
+        await q.goto(B + `/#/?open=${agents[0].hostId}/${agents[0].agentId}&ask=${LONG_QUESTION.id}`);
+        await q.waitForSelector(".permission.question.asked", { timeout: 15_000 });
+        const f = await q.evaluate(() => ({ hash: location.hash, focused: document.activeElement?.classList.contains("question-option") ?? false, top: Math.round(document.querySelector(".permission.question").getBoundingClientRect().top), vh: innerHeight }));
+        assert(f.hash.startsWith("#/agent/") && f.focused && f.top >= 0 && f.top < f.vh, JSON.stringify(f));
         await qc.close();
       });
       if (agents.length && scale === 1) await check(`${name}: the message box is on screen and above an open keyboard`, async () => {

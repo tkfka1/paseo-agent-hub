@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { takeAsk } from "../ask";
 import { api } from "../api";
 import { placementOf } from "../boards";
 import { useLive } from "../live";
@@ -91,6 +92,17 @@ function QuestionPrompt({ agent, request, questions }: { agent: Agent; request: 
     return [...chosen, ...(typed ? [typed] : [])].join(", ");
   };
   const complete = questions.every((_, i) => answerOf(i));
+  const box = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState(false);
+  // Opened from the question's push: bring the choices into view and onto the first one.
+  useEffect(() => {
+    if (!takeAsk(request.id) || !box.current) return;
+    box.current.scrollIntoView({ block: "nearest" });
+    box.current.querySelector<HTMLButtonElement>(".question-option")?.focus({ preventScroll: true });
+    setAsked(true);
+    const t = setTimeout(() => setAsked(false), 2400);
+    return () => clearTimeout(t);
+  }, [request.id]);
   const toggle = (i: number, label: string, multi: boolean) =>
     setPicked((p) => {
       const cur = p[i] ?? [];
@@ -113,7 +125,7 @@ function QuestionPrompt({ agent, request, questions }: { agent: Agent; request: 
     }
   };
   return (
-    <div className="permission question">
+    <div ref={box} className={`permission question ${asked ? "asked" : ""}`}>
       <div className="permission-head">
         <strong>질문</strong>
         {request.description ? <span className="muted"> {request.description}</span> : null}

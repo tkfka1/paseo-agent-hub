@@ -71,3 +71,41 @@ test("passkeys are bound to the public address; without one only localhost", asy
   assert.equal(relyingParty("http://hub.example.com", undefined), null, "https only");
   assert.equal(relyingParty(null, undefined), null);
 });
+
+test("로그인한 기기: listed with name and address, one can be signed out, logout ends the cookie", async () => {
+  const { TokenAuth, deviceName } = await import("../server/auth.ts");
+  const { memoryStorage } = await import("./helpers.ts");
+  const storage = memoryStorage();
+  const { auth } = await TokenAuth.create({ token: "t".repeat(24), dataDir: "/tmp", sessionDays: 7, storage });
+  await auth.loadAccount(storage);
+  const phone = auth.issueSession({ ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1", ip: "10.0.0.2" }).value;
+  const pc = auth.issueSession({ ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36", ip: "10.0.0.3" }).value;
+  const list = auth.listDevices(pc);
+  assert.deepEqual(list.map((d) => [d.device, d.current]).sort(), [["Windows · Chrome", true], ["iPhone · Safari", false]]);
+  assert.ok(await auth.revokeDevice(list.find((d) => !d.current)!.id));
+  assert.ok(!auth.checkSession(phone), "the phone is out");
+  assert.ok(auth.checkSession(pc), "this one stays");
+  await auth.endSession(pc);
+  assert.ok(!auth.checkSession(pc), "logout ends the cookie itself");
+  // A cookie from before the list is accepted and shows up once seen.
+  const old = auth.issueSession().value;
+  auth.seen(old, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "10.0.0.4");
+  assert.equal(auth.listDevices(old)[0].device, "Mac · Safari");
+  assert.equal(deviceName(undefined), "알 수 없음");
+});
+
+test("repeated failed sign-ins push once, then stay quiet", async () => {
+  const { FailureAlarm } = await import("../server/auth.ts");
+  const fired: number[] = [];
+  const alarm = new FailureAlarm((n) => fired.push(n), 5, 600_000, 1_800_000);
+  for (let i = 0; i < 4; i++) alarm.failed(1000 + i);
+  assert.equal(fired.length, 0, "4 is not enough");
+  alarm.failed(2000);
+  for (let i = 0; i < 20; i++) alarm.failed(3000 + i);
+  assert.deepEqual(fired, [5], "one alert for the whole run");
+  for (let i = 0; i < 5; i++) alarm.failed(1_900_000 + i);
+  assert.equal(fired.length, 2, "again after the quiet time");
+  const slow = new FailureAlarm((n) => fired.push(n), 5, 600_000);
+  for (let i = 0; i < 10; i++) slow.failed(i * 700_000);
+  assert.equal(fired.length, 2, "spread-out typos don't alert");
+});
