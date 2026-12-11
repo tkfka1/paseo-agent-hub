@@ -341,3 +341,10 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border-radius: 6
   .agent-page.pane .agent-head > .pane-close { order: 2; }
   .agent-page.pane .agent-head > .pane-actions { order: 3; }
 }
+
+/* Touch screens have no ⌘K: the hint only takes room. Page buttons (+ 그룹, 새로고침) on a slim row. */
+@media (pointer: coarse) { .app-shell .kbd-hint { display: none; } }
+@media (max-width: 700px) {
+  .page-header { align-items: center; gap: 8px; margin-bottom: 2px; min-height: 0; }
+  .page-header .button, .page-header .page-actions .button { min-height: 34px; padding: 0 12px; font-size: 14px; }
+}

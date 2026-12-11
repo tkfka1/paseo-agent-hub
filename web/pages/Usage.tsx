@@ -71,12 +71,12 @@ function rowsOf(p: UsageProvider): Row[] {
   return rows;
 }
 
-function Cell({ w, now }: { w?: UsageWindow; now: number }) {
-  if (!w) return <td className="uw muted">—</td>;
+function Cell({ w, now, label }: { w?: UsageWindow; now: number; label?: string }) {
+  if (!w) return <td className="uw muted" data-label={label}>—</td>;
   const used = usedOf(w);
   const r = resetIn(w.resetsAt, now);
   return (
-    <td className="uw" title={`${w.label}${r.full ? ` · ${r.full}` : ""}`}>
+    <td className="uw" data-label={label} title={`${w.label}${r.full ? ` · ${r.full}` : ""}`}>
       <span className="q">
         <span className="track">
           <i className={toneOf(used)} style={{ width: `${Math.min(100, Math.max(0, used ?? 0))}%` }} />
@@ -154,13 +154,13 @@ function UsageTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]; 
                 </span>
               </td>
             ) : null}
-            {showFamily ? <td className="uf">{row.family || <span className="muted">—</span>}</td> : null}
+            {showFamily ? <td className="uf" data-label="구분">{row.family || <span className="muted">—</span>}</td> : null}
             {row.note && !Object.keys(row.cells).length ? (
               <td colSpan={span} className={`un ${row.noteTone === "error" ? "error" : "muted"}`}>
                 {row.note}
               </td>
             ) : cols.length ? (
-              cols.map((c) => <Cell key={c} w={row.cells[c]} now={now} />)
+              cols.map((c) => <Cell key={c} w={row.cells[c]} now={now} label={COL_LABEL[c]} />)
             ) : (
               <td className="uw muted">—</td>
             )}
@@ -252,13 +252,13 @@ function AccountTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]
               </span>
             </td>
           ) : null}
-          {showFamily ? <td className="uf">{row.family || <span className="muted">—</span>}</td> : null}
+          {showFamily ? <td className="uf" data-label="구분">{row.family || <span className="muted">—</span>}</td> : null}
           {row.note && !Object.keys(row.cells).length ? (
             <td colSpan={span} className={`un ${row.noteTone === "error" ? "error" : "muted"}`}>
               {row.note}
             </td>
           ) : cols.length ? (
-            cols.map((c) => <Cell key={c} w={row.cells[c]} now={now} />)
+            cols.map((c) => <Cell key={c} w={row.cells[c]} now={now} label={COL_LABEL[c]} />)
           ) : (
             <td className="uw muted">—</td>
           )}

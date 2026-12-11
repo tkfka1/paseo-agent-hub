@@ -39,3 +39,20 @@ table.usage-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .usage-hosts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
 .usage-host-chip { font-size: 10.5px; line-height: 1.5; padding: 0 6px; border-radius: 5px; color: var(--muted); background: var(--soft); white-space: nowrap; }
 .usage-quiet { margin: 6px 2px 0; }
+
+/* Phones: a table this wide only shows its first column; each account becomes a small card instead,
+   one line per limit ("5시간  ▬▬▬  94%  3시간 뒤"). */
+@media (max-width: 700px) {
+  .tbl-wrap { overflow: visible; }
+  table.usage-tbl { min-width: 0 !important; table-layout: auto; }
+  .usage-tbl colgroup, .usage-tbl thead { display: none; }
+  .usage-tbl, .usage-tbl tbody, .usage-tbl tr { display: block; width: 100%; }
+  .usage-tbl tr { padding: 6px 0; border-top: 1px solid var(--border); }
+  .usage-tbl tbody tr:first-child { border-top: 0; }
+  .usage-tbl td { display: block; border: 0 !important; padding: 3px 14px; white-space: normal; overflow: visible; }
+  .usage-tbl td.uh, .usage-tbl td.ut { padding-top: 8px; }
+  .usage-tbl td.uw, .usage-tbl td.uf { display: grid; grid-template-columns: 4.2em minmax(0, 1fr); align-items: center; column-gap: 8px; }
+  .usage-tbl td.uw::before, .usage-tbl td.uf::before { content: attr(data-label); color: var(--muted); font-size: 12.5px; }
+  .usage-tbl td.uw.muted:not(:has(*)) { display: none; }
+  .usage-tbl td.ua { text-align: left; color: var(--muted); font-size: 12px; padding-bottom: 8px; }
+}

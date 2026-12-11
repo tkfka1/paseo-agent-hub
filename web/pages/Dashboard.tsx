@@ -24,11 +24,13 @@ interface Filters {
 const DEFAULT_FILTERS: Filters = { status: "all", host: null, provider: null, workspace: null };
 
 export function Dashboard({ view }: { view: View }) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [prefs, setPrefs] = usePrefs();
   const { hosts, agents, workspaces, boards, connected } = useLive();
   const sel = useSelection();
   const now = useNow();
   const [filters, setFilters] = useStored("dashboard2", DEFAULT_FILTERS);
+  const activeFilters = [filters.host, filters.workspace, filters.provider].filter(Boolean).length + (prefs.cardSort && prefs.cardSort !== "manual" ? 1 : 0);
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [showHidden, setShowHidden] = useStored("groups-show-hidden", { on: false });
@@ -111,10 +113,14 @@ export function Dashboard({ view }: { view: View }) {
         ))}
       </div>
 
-      <div className="toolbar">
+      <div className={`toolbar ${filtersOpen ? "filters-open" : ""}`}>
         <input className="search" placeholder="검색" value={search} onChange={(e) => setSearch(e.target.value)} />
+        {/* Phones: the selects fold behind 필터 (with how many are set), so the list starts higher. */}
+        <button type="button" className={`button filters-toggle ${activeFilters ? "on" : ""}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+          필터{activeFilters ? ` ${activeFilters}` : ""} {filtersOpen ? "▴" : "▾"}
+        </button>
         {multiHost ? (
-          <select value={filters.host ?? ""} onChange={(e) => set({ host: e.target.value || null, provider: null, workspace: null })}>
+          <select className="filter-select" value={filters.host ?? ""} onChange={(e) => set({ host: e.target.value || null, provider: null, workspace: null })}>
             <option value="">모든 호스트</option>
             {hosts.map((h) => (
               <option key={h.id} value={h.id}>
@@ -123,7 +129,7 @@ export function Dashboard({ view }: { view: View }) {
             ))}
           </select>
         ) : null}
-        <select value={filters.workspace ?? ""} onChange={(e) => set({ workspace: e.target.value || null })} aria-label="워크스페이스">
+        <select className="filter-select" value={filters.workspace ?? ""} onChange={(e) => set({ workspace: e.target.value || null })} aria-label="워크스페이스">
           <option value="">모든 워크스페이스</option>
           {workspaceOptions.map((w) => (
             <option key={w.key} value={w.key}>
@@ -134,7 +140,7 @@ export function Dashboard({ view }: { view: View }) {
         <button type="button" className={`button ${sel.active ? "primary" : ""}`} onClick={selection.toggleMode}>
           선택
         </button>
-        <select value={filters.provider ?? ""} onChange={(e) => set({ provider: e.target.value || null })}>
+        <select className="filter-select" value={filters.provider ?? ""} onChange={(e) => set({ provider: e.target.value || null })} aria-label="프로바이더">
           <option value="">모든 프로바이더</option>
           {providers.map((p) => (
             <option key={p} value={p}>
@@ -142,7 +148,7 @@ export function Dashboard({ view }: { view: View }) {
             </option>
           ))}
         </select>
-        <select value={prefs.cardSort ?? "manual"} onChange={(e) => setPrefs({ ...prefs, cardSort: e.target.value as CardSort })} aria-label="정렬" title="상자 안 카드 순서">
+        <select className="filter-select" value={prefs.cardSort ?? "manual"} onChange={(e) => setPrefs({ ...prefs, cardSort: e.target.value as CardSort })} aria-label="정렬" title="상자 안 카드 순서">
           {CARD_SORTS.filter(([v]) => view === "groups" || v !== "manual").map(([v, label]) => (
             <option key={v} value={v}>
               정렬: {label}

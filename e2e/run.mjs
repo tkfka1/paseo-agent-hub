@@ -272,6 +272,24 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
         await ctx.close();
       }
     });
+    if (w <= 900) await check(`${label}: the usage table is one card per account, nothing cut off at the right`, async () => {
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+      await v.route("**/api/usage", (r) => r.fulfill({ json: { hosts: [{ hostId: "x", label: "집", providers: [{ providerId: "claude", displayName: "Claude (me@example.com)", status: "ok", planLabel: "Pro", windows: [{ id: "s", label: "Session", usedPct: 94, resetsAt: null }, { id: "w", label: "Weekly", usedPct: 40, resetsAt: null }, { id: "m", label: "Monthly", usedPct: 10, resetsAt: null }], balances: [], details: [] }] }] } }));
+      await v.goto(B + "/#/usage"); await v.waitForSelector(".usage-tbl td.uw");
+      const r = await v.evaluate(() => ({ right: Math.max(...[...document.querySelectorAll(".usage-tbl td")].map((e) => e.getBoundingClientRect().right)), vw: innerWidth, labels: [...document.querySelectorAll(".usage-tbl td.uw")].map((e) => e.dataset.label) }));
+      assert(r.right <= r.vw + 1, `cells end at ${r.right} of ${r.vw}`);
+      assert(["5시간", "주간", "월간"].every((l) => r.labels.includes(l)), `labels: ${r.labels.join(",")}`);
+      await v.close();
+    });
+    if (w <= 900) await check(`${label}: the filter bar is one row (search, 필터, 선택); 필터 opens the selects`, async () => {
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h }, isMobile: true, hasTouch: true });
+      await v.goto(B + "/"); await v.waitForSelector(".toolbar .search");
+      const rows = () => v.evaluate(() => new Set([...document.querySelectorAll(".toolbar > *")].filter((e) => e.getBoundingClientRect().height).map((e) => Math.round(e.getBoundingClientRect().top))).size);
+      assert((await rows()) === 1, `rows: ${await rows()}`);
+      await v.locator(".toolbar .filters-toggle").click();
+      assert(await v.locator(".toolbar select[aria-label='정렬']").isVisible(), "필터 shows the selects");
+      await v.close();
+    });
     if (agents.length && !dark && w > 900) await check(`${label}: an image in a reply shows, from the agent's folder only`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       // 1×1 PNG for any file the page asks for; a reply with a picture in the folder, one outside it, one on another site.
@@ -306,6 +324,8 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
     if (agents.length > 1 && !dark) await check(`${label}: 정렬 orders the cards in a box, and dragging a card switches to 직접 정한 순서`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       await v.goto(B + "/"); await v.waitForSelector(".board .agent-card");
+      // Phones fold the selects behind 필터.
+      if (await v.locator(".toolbar .filters-toggle").isVisible()) await v.locator(".toolbar .filters-toggle").click();
       const sortSel = v.locator(".toolbar select[aria-label='정렬']");
       assert((await sortSel.inputValue()) === "manual", "starts at 직접 정한 순서");
       assert((await v.locator(".order-reset").count()) === 0, "no 최근순 button");

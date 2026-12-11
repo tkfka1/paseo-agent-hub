@@ -120,3 +120,9 @@ test("the server reads a picture outside the folder only for an absolute image p
   assert.ok(!replyImagePath("/etc/passwd"));
   assert.ok(!replyImagePath("/home/me/.ssh/id_rsa"));
 });
+
+test("card previews: pictures and tables read as words, not markdown symbols", async () => {
+  const { plain } = await import("../server/views.ts");
+  const t = plain("## 결과\n\n모바일 첫 화면입니다.\n\n![모바일](phone.png)\n\n![](x.png)\n\n| 항목 | 값 |\n|---|---|\n| 로딩 | 1.2초 |");
+  assert.equal(t, "결과 모바일 첫 화면입니다. [이미지: 모바일] [이미지] 항목 · 값 로딩 · 1.2초");
+});

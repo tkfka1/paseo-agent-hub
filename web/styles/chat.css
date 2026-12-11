@@ -310,3 +310,20 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 .tool-image { margin: 2px 0 6px 18px; }
 .tool-image .md-image { margin: 0; display: inline-block; }
 .tool-image .md-image img { max-block-size: 160px; }
+
+/* Phones: search, 필터 and 선택 on one line; the selects open under them with 필터. */
+.toolbar .filters-toggle { display: none; }
+@media (max-width: 700px) {
+  .toolbar { flex-wrap: wrap; }
+  .toolbar .search { flex: 1 1 0; min-width: 0; order: 0; }
+  .toolbar .filters-toggle { display: inline-flex; order: 1; flex: none; }
+  .toolbar .filters-toggle.on { color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+  .toolbar > .button:not(.filters-toggle) { order: 2; flex: none; }
+  .toolbar .filter-select { display: none; order: 3; flex: 1 1 100%; }
+  .toolbar.filters-open .filter-select { display: block; }
+}
+
+/* Phones: a picture in a reply at most about half the screen tall (a phone screenshot filled it). */
+@media (max-width: 700px) {
+  .md-image img { max-block-size: min(420px, 48dvh); }
+}

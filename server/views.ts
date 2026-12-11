@@ -204,6 +204,10 @@ export function toWorkspaceView(hostId: string, ws: Any): WorkspaceView {
 export function plain(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")
+    // Pictures and tables read badly as one line: "[이미지: 설명]", and table rows as "a · b · c".
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => (alt.trim() ? `[이미지: ${alt.trim()}]` : "[이미지]"))
+    .replace(/^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$/gm, "")
+    .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_m, row: string) => ` ${row.split("|").map((c) => c.trim()).filter(Boolean).join(" · ")} `)
     .replace(/`([^`]*)`/g, "$1")
     .replace(/^\s*(#{1,6}|[-*+]|\d+\.|>)\s+/gm, "")
     .replace(/(\*\*|__|\*|_|~~)(?=\S)([^*_~]+?)\1/g, "$2")
