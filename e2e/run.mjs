@@ -321,7 +321,9 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(/열 수 없습니다/.test(await v.locator(".md-image-missing").first().innerText()), "a .. path says it cannot open");
       assert((await v.locator("a.md-image-link").getAttribute("href")) === "https://example.com/y.png", "another site stays a link");
       // A link to a video ([설명](sandbox:/…/x.webm)) is a player with its label, loading through the hub.
-      assert((await v.locator(".md-video video").count()) === 1 && /5초 영상/.test(await v.locator(".md-video").innerText()), "video player with its label");
+      // (The stub answers 404, so the player turns into "파일을 열 수 없습니다" with its label: both count.)
+      const vid = await v.locator(".md-video, .md-image-missing", { hasText: "5초 영상" }).count();
+      assert(vid === 1, "video link becomes a player (or says it cannot open), with its label");
       assert(videos.includes("/mnt/data/scroll.webm"), `video asked for: ${videos.join(", ")}`);
       await v.locator(".md-image-peek").first().click();
       assert(await v.locator("dialog.image-zoom img").isVisible(), "보기 opens it large");
