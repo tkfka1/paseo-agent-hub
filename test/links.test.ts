@@ -133,3 +133,21 @@ test("a file that is gone is a 404, other errors stay errors", async () => {
   const other = new Error("timeout");
   assert.equal(notFound(other), other);
 });
+
+test("videos and pictures a reply links to: the media route, never other sites or ..", async () => {
+  const { mediaUrl } = await import("../web/components/AgentImage.tsx");
+  const { mediaMime } = await import("../server/hostOps.ts");
+  const ctx = { hostId: "h1", agentId: "a1", cwd: "/work/proj" };
+  const media = (p: string) => `./api/hosts/h1/agents/a1/media?path=${encodeURIComponent(p)}`;
+  assert.equal(mediaUrl("sandbox:/mnt/data/scroll.webm", ctx), media("/mnt/data/scroll.webm"));
+  assert.equal(mediaUrl("out/demo.mp4", ctx), media("out/demo.mp4"));
+  assert.equal(mediaUrl("file:///work/proj/a.mov", ctx), media("/work/proj/a.mov"));
+  assert.equal(mediaUrl("https://example.com/a.mp4", ctx), null);
+  assert.equal(mediaUrl("/mnt/../etc/a.webm", ctx), null);
+  assert.equal(mediaUrl("/mnt/data/notes.txt", ctx), null, "only pictures and videos");
+  assert.equal(mediaUrl("a.webm", null), null);
+  assert.equal(mediaMime("/x/a.webm"), "video/webm");
+  assert.equal(mediaMime("/x/a.MP4"), "video/mp4");
+  assert.equal(mediaMime("/x/a.svg"), null, "no svg (it can carry scripts)");
+  assert.equal(mediaMime("/x/a.html"), null);
+});

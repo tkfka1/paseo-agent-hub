@@ -297,6 +297,8 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       const asked = [], outside = [];
       await v.route("**/file/raw?*", (r) => { asked.push(new URL(r.request().url()).searchParams.get("path")); return r.fulfill({ body: png, contentType: "image/png" }); });
       await v.route("**/agents/*/image?*", (r) => { outside.push(new URL(r.request().url()).searchParams.get("path")); return r.fulfill({ body: png, contentType: "image/png" }); });
+      const videos = [];
+      await v.route("**/agents/*/media?*", (r) => { videos.push(new URL(r.request().url()).searchParams.get("path")); return r.fulfill({ status: 404, body: "" }); });
       await v.route("**/timeline*", async (r) => {
         const res = await r.fetch(); const j = await res.json();
         j.entries = [...(j.entries ?? []),
@@ -304,6 +306,7 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
           { timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "읽었습니다." } },
           { timestamp: new Date().toISOString(), item: { type: "tool_call", callId: "e2e-read-2", name: "Read", status: "completed", detail: { type: "read", filePath: "shots/twice.png", content: "[image]" } } },
           { timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "![Image](shots/copy.png)" } },
+          { timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "[모바일 화면으로 보기 · 5초 영상](sandbox:/mnt/data/scroll.webm)" } },
           { timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "결과입니다.\n\n![차트](out/chart.png)\n\n밖: ![x](sandbox:/mnt/data/x.png) 막힘: ![z](../z.png) 웹: ![y](https://example.com/y.png)\n\n저장: `out/chart.png`" } }];
         return r.fulfill({ json: j });
       });
@@ -317,6 +320,9 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       assert(outside.length >= 1 && outside.every((p) => p === "/mnt/data/x.png"), `outside asked for: ${outside.join(", ")}`);
       assert(/열 수 없습니다/.test(await v.locator(".md-image-missing").first().innerText()), "a .. path says it cannot open");
       assert((await v.locator("a.md-image-link").getAttribute("href")) === "https://example.com/y.png", "another site stays a link");
+      // A link to a video ([설명](sandbox:/…/x.webm)) is a player with its label, loading through the hub.
+      assert((await v.locator(".md-video video").count()) === 1 && /5초 영상/.test(await v.locator(".md-video").innerText()), "video player with its label");
+      assert(videos.includes("/mnt/data/scroll.webm"), `video asked for: ${videos.join(", ")}`);
       await v.locator(".md-image-peek").first().click();
       assert(await v.locator("dialog.image-zoom img").isVisible(), "보기 opens it large");
       await v.close();

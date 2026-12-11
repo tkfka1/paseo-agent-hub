@@ -201,6 +201,29 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, time
     return { thumbs: await thumbs.get(ids) };
   });
 
+  /** Pictures and videos in replies. Answers byte ranges: Safari plays a video only that way. */
+  app.get("/api/hosts/:hostId/agents/:agentId/media", async (request, reply) => {
+    const { hostId, agentId } = request.params as Record<string, string>;
+    const { path } = z.object({ path: z.string().min(1).max(4096) }).parse(request.query);
+    const media = await manager.connection(hostId).readMedia(agentId, path);
+    const all = Buffer.from(media.bytes);
+    reply.header("content-type", media.mime);
+    reply.header("accept-ranges", "bytes");
+    reply.header("cache-control", "private, max-age=3600");
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("content-disposition", "inline");
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(request.headers.range ?? ""));
+    if (range && all.length) {
+      let start = range[1] ? Number(range[1]) : all.length - Number(range[2]);
+      let end = range[1] && range[2] ? Number(range[2]) : all.length - 1;
+      start = Math.max(0, start);
+      end = Math.min(all.length - 1, end);
+      if (start > end) return reply.code(416).header("content-range", `bytes */${all.length}`).send();
+      return reply.code(206).header("content-range", `bytes ${start}-${end}/${all.length}`).send(all.subarray(start, end + 1));
+    }
+    return reply.send(all);
+  });
+
   app.get("/api/hosts/:hostId/agents/:agentId/image", async (request, reply) => {
     const { hostId, agentId } = request.params as Record<string, string>;
     const { path } = z.object({ path: z.string().min(1).max(4096) }).parse(request.query);

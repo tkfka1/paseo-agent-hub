@@ -525,6 +525,12 @@ export class HostConnection {
     return results.slice(0, limit);
   }
 
+  /** A picture or video for the chat (see hostOps.readMedia for which paths). */
+  async readMedia(agentId: string, path: string): Promise<{ bytes: Uint8Array; mime: string }> {
+    if (!this.api) throw ops.notConnected();
+    return ops.readMedia(this.ref(), this.api, agentId, path);
+  }
+
   /** An image the user attached to a message (only paths in this agent's own timeline). */
   async readImage(agentId: string, path: string): Promise<{ bytes: Uint8Array; mime: string }> {
     if (!this.api) throw ops.notConnected();

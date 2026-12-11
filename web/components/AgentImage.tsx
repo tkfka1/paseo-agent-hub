@@ -80,7 +80,8 @@ export function AgentImage({ src, alt }: { src: string; alt: string }) {
 /** `out/chart.png` in a reply: the path, and a 보기 button that opens the picture when it is in the agent's folder. */
 export function ImagePathPreview({ path }: { path: string }) {
   const ctx = useContext(ImageSource);
-  const url = IMAGE_PATH.test(path) ? imageUrl(path, ctx) : null;
+  const video = /\.(webm|mp4|m4v|mov)$/i.test(path);
+  const url = video ? mediaUrl(path, ctx) : IMAGE_PATH.test(path) ? imageUrl(path, ctx) : null;
   const [zoom, setZoom] = useState(false);
   if (!url) return null;
   return (
@@ -89,10 +90,51 @@ export function ImagePathPreview({ path }: { path: string }) {
         보기
       </button>
       {zoom ? (
-        <Modal className="image-zoom" label="이미지 크게 보기" closeOnClick onClose={() => setZoom(false)}>
-          <img src={url} alt={path} />
+        <Modal className="image-zoom" label={video ? "영상 보기" : "이미지 크게 보기"} closeOnClick={!video} onClose={() => setZoom(false)}>
+          {video ? <video src={url} controls playsInline autoPlay /> : <img src={url} alt={path} />}
         </Modal>
       ) : null}
     </>
+  );
+}
+
+export const VIDEO_PATH = /\.(webm|mp4|m4v|mov)$/i;
+
+/**
+ * Where a picture or video a reply links to can be played from: the hub's media route, for a file
+ * of the agent's folder or one the reply names (the server checks). null for other sites and for
+ * paths that cannot be a file of the agent (other schemes, "..").
+ */
+export function mediaUrl(src: string, ctx: { hostId: string; agentId: string; cwd: string } | null): string | null {
+  if (!ctx) return null;
+  let path = src.trim().replace(/^<|>$/g, "").replace(/^(file:\/\/|sandbox:)/i, "").replace(/[?#].*$/, "");
+  if (/^[a-z][a-z0-9+.-]+:/i.test(path)) return null;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    /* keep it as written */
+  }
+  path = path.replace(/^\.\//, "");
+  if (!path || path.split(/[\\/]/).includes("..") || !(VIDEO_PATH.test(path) || IMAGE_PATH.test(path))) return null;
+  return `./api/hosts/${encodeURIComponent(ctx.hostId)}/agents/${encodeURIComponent(ctx.agentId)}/media?path=${encodeURIComponent(path)}`;
+}
+
+/** [설명](경로) to a video or picture of the agent: played or shown in place, with its label. */
+export function AgentMedia({ src, label }: { src: string; label: string }) {
+  const ctx = useContext(ImageSource);
+  const url = mediaUrl(src, ctx);
+  const [failed, setFailed] = useState(false);
+  if (!url || failed)
+    return (
+      <span className="md-image-missing" title={src}>
+        {label} ({src}): {url ? "파일을 열 수 없습니다" : "이 경로는 열 수 없습니다"}
+      </span>
+    );
+  if (IMAGE_PATH.test(src.replace(/[?#].*$/, ""))) return <AgentImage src={src} alt={label} />;
+  return (
+    <span className="md-video">
+      <video src={url} controls playsInline preload="metadata" onError={() => setFailed(true)} aria-label={label} />
+      <span className="md-video-label muted small">{label}</span>
+    </span>
   );
 }

@@ -134,6 +134,44 @@ export async function readImage(h: HostRef, api: PaseoApi, agentId: string, path
   return { bytes: file.bytes, mime: file.mime as string };
 }
 
+const MEDIA_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", webm: "video/webm", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime" };
+/** The kind of picture or video a path names by its extension, or null. */
+export function mediaMime(path: string): string | null {
+  return MEDIA_MIME[path.split(".").pop()?.toLowerCase() ?? ""] ?? null;
+}
+
+/**
+ * A picture or video for the chat: inside the agent's working folder (relative, or absolute inside
+ * it), or outside it when this agent's own reply (or one of its read tools) names that exact path.
+ * Only image and video files are served; the type comes from the extension, never from the file.
+ */
+export async function readMedia(h: HostRef, api: PaseoApi, agentId: string, path: string): Promise<{ bytes: Uint8Array; mime: string }> {
+  const mime = mediaMime(path);
+  if (!mime || path.split(/[\\/]/).includes("..")) throw Object.assign(new Error("Not a picture or video"), { statusCode: 415 });
+  const cwd = h.agents.get(agentId)?.cwd;
+  if (!cwd) throw Object.assign(new Error("Unknown agent"), { statusCode: 404 });
+  const absolute = /^([a-zA-Z]:)?[\\/]/.test(path);
+  const root = cwd.replace(/[\\/]+$/, "");
+  const inside = !absolute || path.replace(/\\/g, "/").toLowerCase().startsWith(`${root.replace(/\\/g, "/").toLowerCase()}/`);
+  let dir = cwd;
+  let file = absolute && inside ? path.slice(root.length + 1) : path;
+  if (!inside) {
+    const page = await tailOf(api, agentId, 500);
+    const named = (page.entries ?? []).some(
+      (e) =>
+        (e.item?.type === "assistant_message" && String(e.item.text ?? "").includes(path)) ||
+        (e.item?.type === "tool_call" && (e.item as { detail?: { type?: string; filePath?: string } }).detail?.filePath === path),
+    );
+    if (!named) throw Object.assign(new Error("Not named by this agent"), { statusCode: 404 });
+    dir = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) || "/";
+    file = path;
+  }
+  const f = await h.raw.readFile(dir, file, undefined, 80_000_000, 30_000).catch((e: Error) => {
+    throw notFound(e);
+  });
+  return { bytes: f.bytes, mime };
+}
+
 /** An absolute image path, without "..": the only kind a reply's picture may be read from outside the folder. */
 export function replyImagePath(path: string): boolean {
   return /^([a-zA-Z]:)?[\\/]/.test(path) && !path.split(/[\\/]/).includes("..") && /\.(png|jpe?g|gif|webp)$/i.test(path);

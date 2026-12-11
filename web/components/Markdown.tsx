@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { CopyButton, InlineCode } from "./Copy";
-import { AgentImage, IMAGE_PATH, ImagePathPreview } from "./AgentImage";
+import { AgentImage, AgentMedia, IMAGE_PATH, ImagePathPreview } from "./AgentImage";
 import { usePrefs } from "../hooks";
 
 /**
@@ -150,7 +150,7 @@ function inlineNodes(text: string, newTab: boolean): ReactNode[] {
   const target = linkProps(newTab);
   const out: ReactNode[] = [];
   const pattern = new RegExp(
-    `(\`[^\`]+\`)|(\\*\\*[^*]+\\*\\*)|(\\[[^\\]]+\\]\\(((?:https?:\\/\\/|#\\/)[^)\\s]+)\\))|(https?:\\/\\/${URL_CHARS}+)|(\\*[^*\\s][^*]*\\*)|(!\\[([^\\]]*)\\]\\((<[^>]+>|[^)\\s]+)(?:\\s+"[^"]*")?\\))`,
+    `(\`[^\`]+\`)|(\\*\\*[^*]+\\*\\*)|(\\[[^\\]]+\\]\\(((?:https?:\\/\\/|#\\/)[^)\\s]+)\\))|(https?:\\/\\/${URL_CHARS}+)|(\\*[^*\\s][^*]*\\*)|(!\\[([^\\]]*)\\]\\((<[^>]+>|[^)\\s]+)(?:\\s+"[^"]*")?\\))|(\\[([^\\]]+)\\]\\((<[^>]+>|(?!https?:)[^)\\s]+\\.(?:webm|mp4|m4v|mov|png|jpe?g|gif|webp))\\))`,
     "g",
   );
   let last = 0;
@@ -167,7 +167,7 @@ function inlineNodes(text: string, newTab: boolean): ReactNode[] {
           <code>{code}</code>
         </a>,
       );
-    else if (match[1] && IMAGE_PATH.test(code))
+    else if (match[1] && (IMAGE_PATH.test(code) || /\.(webm|mp4|m4v|mov)$/i.test(code)))
       out.push(
         <Fragment key={key++}>
           <InlineCode text={code} />
@@ -197,6 +197,7 @@ function inlineNodes(text: string, newTab: boolean): ReactNode[] {
     }
     else if (match[6]) out.push(<em key={key++}>{token.slice(1, -1)}</em>);
     else if (match[7]) out.push(<AgentImage key={key++} src={match[9]} alt={match[8]} />);
+    else if (match[10]) out.push(<AgentMedia key={key++} src={match[12]} label={match[11]} />);
     last = match.index + token.length;
   }
   if (last < text.length) out.push(text.slice(last));
