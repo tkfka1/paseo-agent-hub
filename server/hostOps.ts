@@ -113,7 +113,9 @@ export async function readImage(h: HostRef, api: PaseoApi, agentId: string, path
     (e) =>
       (e.item?.type === "user_message" && (e.item.images ?? []).some((img) => img?.path === path)) ||
       // A picture the agent put in its own reply, saved outside its working folder (Codex uses /mnt/data).
-      (e.item?.type === "assistant_message" && replyImagePath(path) && String(e.item.text ?? "").includes(path)),
+      (e.item?.type === "assistant_message" && replyImagePath(path) && String(e.item.text ?? "").includes(path)) ||
+      // An image a read tool of this agent opened.
+      (e.item?.type === "tool_call" && replyImagePath(path) && (e.item as { detail?: { type?: string; filePath?: string } }).detail?.type === "read" && (e.item as { detail?: { filePath?: string } }).detail?.filePath === path),
   );
   if (!known) throw Object.assign(new Error("Not an image of this agent"), { statusCode: 404 });
   const dir = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) || "/";

@@ -306,3 +306,7 @@ a.agent-card-title .plogo-mark { margin-top: 0; }
 .md-image-link { font-size: 13px; }
 .md-image-peek { margin-inline-start: 4px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--accent); font-size: 11.5px; cursor: pointer; vertical-align: 1px; }
 .md-image-peek:hover { background: var(--soft); }
+/* An image a read tool opened: a small preview under the tool line. */
+.tool-image { margin: 2px 0 6px 18px; }
+.tool-image .md-image { margin: 0; display: inline-block; }
+.tool-image .md-image img { max-block-size: 160px; }

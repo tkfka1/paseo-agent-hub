@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { AgentImage, IMAGE_PATH } from "../../components/AgentImage";
 import { api } from "../../api";
 import { CopyButton } from "../../components/Copy";
 import { SaveToRecord } from "../../components/SaveToRecord";
@@ -218,7 +219,12 @@ export function ToolCall({ item: listed }: { item: Extract<TimelineItem, { type:
               : d.type === "plain_text"
                 ? (d.text ?? "")
                 : JSON.stringify(d.input ?? d, null, 2);
+  // An image the agent read (Kiro and others leave only the path): shown under the line, no need to open it.
+  const shown = useContext(ShownImages);
+  const readImage =
+    d.type === "read" && typeof d.filePath === "string" && IMAGE_PATH.test(d.filePath) && item.status !== "failed" && !shown.has(listed.callId) ? d.filePath : null;
   return (
+    <>
     <details className={`tool ${item.status}`}>
       <summary>
         <span className={`tool-status ${item.status}`} />
@@ -245,6 +251,12 @@ export function ToolCall({ item: listed }: { item: Extract<TimelineItem, { type:
       {fetching && fetching !== "…" ? <span className="error small">{fetching}</span> : null}
       {item.status === "failed" && item.error ? <pre className="error">{String(typeof item.error === "string" ? item.error : JSON.stringify(item.error))}</pre> : null}
     </details>
+    {readImage ? (
+      <div className="tool-image" data-image-path={readImage}>
+        <AgentImage src={readImage} alt={readImage.split(/[\\/]/).pop() ?? ""} />
+      </div>
+    ) : null}
+    </>
   );
 }
 
@@ -253,6 +265,22 @@ export type Block = { kind: "one"; row: Row } | { kind: "work"; rows: Row[] };
 export const isWork = (item: TimelineItem) => item.type === "tool_call" || item.type === "reasoning";
 
 /** Runs of tool calls and reasoning become one collapsible "work" block. */
+/**
+ * Read tools whose picture the next reply already shows (Claude puts what it read into its reply as a
+ * copy under a hashed name), so the tool line does not show it a second time.
+ */
+export const ShownImages = createContext<Set<string>>(new Set());
+export function shownImages(rows: Row[]): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < rows.length; i++) {
+    const it = rows[i].item as { type: string; callId?: string; detail?: { type?: string } };
+    if (it.type !== "tool_call" || it.detail?.type !== "read" || !it.callId) continue;
+    const next = rows.slice(i + 1).find((r) => r.item.type === "assistant_message" || r.item.type === "user_message");
+    if (next?.item.type === "assistant_message" && /!\[[^\]]*\]\(/.test(String((next.item as { text?: string }).text ?? ""))) out.add(it.callId);
+  }
+  return out;
+}
+
 export function groupWork(rows: Row[]): Block[] {
   const out: Block[] = [];
   for (const row of rows) {

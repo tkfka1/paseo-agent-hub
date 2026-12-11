@@ -11,7 +11,7 @@ import { useLive, useTimelineEvents, type TimelineMessage } from "../live";
 import { href, navigate, backHref, isOpen, toolHref } from "../router";
 import { BUCKET_LABEL, bucketOf, statusLabel, formatAgo, noteOf, type Cursor, type TimelineEntry } from "../types";
 
-import { type Row, appendItem, AgentCtx, TimelineRow, groupWork, WorkGroup } from "./agent/timeline";
+import { type Row, appendItem, AgentCtx, TimelineRow, groupWork, WorkGroup, ShownImages, shownImages } from "./agent/timeline";
 import { Composer } from "./agent/composer";
 import { AgentMenu, ModeChip, AutoAcceptChip, StarButton, ModelPicker } from "./agent/controls";
 import { QueuedMessages } from "./agent/queued";
@@ -192,6 +192,7 @@ export function AgentPage({
 
   const bucket = agent ? bucketOf(agent) : "idle";
 
+  const shown = useMemo(() => shownImages(rows), [rows]);
   // Images in replies load from this agent's working folder.
   const imageSource = useMemo(() => (agent?.cwd ? { hostId, agentId, cwd: agent.cwd } : null), [hostId, agentId, agent?.cwd]);
   return (
@@ -327,6 +328,7 @@ export function AgentPage({
           ) : null}
           {loading ? <p className="muted center">불러오는 중…</p> : null}
           {loadError ? <p className="error">{loadError}</p> : null}
+          <ShownImages.Provider value={shown}>
           {groupWork(rows).map((block, index, all) =>
             block.kind === "one" ? (
               <TimelineRow key={block.row.key} item={block.row.item} />
@@ -338,6 +340,7 @@ export function AgentPage({
               />
             ),
           )}
+          </ShownImages.Provider>
           {agent?.status === "running" ? <div className="typing muted small">작업 중…</div> : null}
           {agent?.lastError && agent.status === "error" ? <div className="tl-error">{agent.lastError}</div> : null}
           {agent?.queued?.length ? <QueuedMessages agent={agent} /> : null}
