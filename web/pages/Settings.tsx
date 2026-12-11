@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ACCENTS, type Accent } from "../accents";
 import { api, type HubSettings } from "../api";
+import { addPasskey, passkeyError, passkeysSupported } from "../passkey";
 import { usePrefs, useStored } from "../hooks";
 import { useLive } from "../live";
 import { disablePush, enablePush, pushState, type PushState } from "../push";
@@ -377,6 +378,7 @@ function AccountPanel() {
   const [current, setCurrent] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [revokeAsk, setRevokeAsk] = useState(false);
   useEffect(() => {
     api
       .session()
@@ -443,6 +445,90 @@ function AccountPanel() {
           </button>
         </div>
       </form>
+      <PasskeyRows />
+      <div className="account-row">
+        <span className="muted small">폰을 잃어버렸거나 남의 기기에서 로그인했을 때</span>
+        {revokeAsk ? (
+          <>
+            <button
+              type="button"
+              className="button small danger"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                api
+                  .revokeSessions()
+                  .then(() => setMsg({ ok: true, text: "다른 기기는 모두 로그아웃됐습니다. 이 기기는 그대로입니다." }))
+                  .catch((e) => setMsg({ ok: false, text: (e as Error).message }))
+                  .finally(() => (setBusy(false), setRevokeAsk(false)));
+              }}
+            >
+              로그아웃시키기
+            </button>
+            <button type="button" className="button small" onClick={() => setRevokeAsk(false)}>
+              취소
+            </button>
+          </>
+        ) : (
+          <button type="button" className="button small" onClick={() => setRevokeAsk(true)}>
+            다른 기기 모두 로그아웃
+          </button>
+        )}
+      </div>
     </section>
+  );
+}
+
+/** 패스키: the ones the hub knows, add one on this device (Face ID), remove one. */
+function PasskeyRows() {
+  const [list, setList] = useState<Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null }> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = () => void api.passkeys().then((r) => setList(r.passkeys)).catch(() => setList([]));
+  useEffect(load, []);
+  const device = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Mac/.test(navigator.userAgent) ? "Mac" : /Android/.test(navigator.userAgent) ? "Android" : "이 기기";
+  const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" }) : "아직");
+  return (
+    <div className="passkeys">
+      <div className="account-row">
+        <strong className="small">패스키</strong>
+        <span className="muted small">아이디·비밀번호 없이 Face ID·Touch ID로 들어갑니다</span>
+        {passkeysSupported() ? (
+          <button
+            type="button"
+            className="button small primary"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              setMsg(null);
+              addPasskey(`${device} ${new Date().toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" })}`)
+                .then(() => (setMsg({ ok: true, text: "추가했습니다. 다음 로그인부터 '패스키로 들어가기'를 누르면 됩니다." }), load()))
+                .catch((e) => setMsg({ ok: false, text: passkeyError(e) }))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {busy ? "기다리는 중…" : "이 기기에 패스키 추가"}
+          </button>
+        ) : (
+          <span className="muted small">이 브라우저는 패스키를 지원하지 않습니다</span>
+        )}
+      </div>
+      {list?.length ? (
+        <ul className="passkey-list">
+          {list.map((p) => (
+            <li key={p.id}>
+              <span>{p.name}</span>
+              <span className="muted small">
+                추가 {day(p.createdAt)} · 마지막 사용 {day(p.lastUsedAt)}
+              </span>
+              <button type="button" className="button small" onClick={() => void api.removePasskey(p.id).then(load)}>
+                지우기
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {msg ? <p className={msg.ok ? "ok-text small" : "error small"}>{msg.text}</p> : null}
+    </div>
   );
 }

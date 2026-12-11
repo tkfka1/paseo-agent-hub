@@ -38,7 +38,7 @@ export function Dock() {
         : bucketOf(a) === "running"
         ? [a.status === "running" || a.status === "initializing" ? "실행 중" : `백그라운드 ${a.backgroundRunning ?? ""}`.trim(), "running"]
         : a.pendingPermissions.length || a.attentionReason === "permission"
-          ? ["권한 요청", "attention"]
+          ? [a.pendingPermissions[0]?.kind === "question" ? "질문" : "권한 요청", "attention"]
           : a.attentionReason === "error"
             ? ["오류", "error"]
             : a.attentionReason === "finished"

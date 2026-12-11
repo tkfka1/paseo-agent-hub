@@ -56,4 +56,9 @@ export const config = {
   sessionDays: Number(process.env.HUB_SESSION_DAYS ?? 30),
   /** Reverse proxies to trust for the client address and protocol. Off by default. */
   trustProxy: trustProxy(process.env.HUB_TRUST_PROXY),
+  /**
+   * The hub's address as browsers see it (https://hub.example.com). Passkeys are bound to it. Without it
+   * passkeys work only on localhost (and 127.0.0.1), where the browser's own address can be trusted.
+   */
+  publicUrl: process.env.HUB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null,
 };

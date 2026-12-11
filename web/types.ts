@@ -198,7 +198,7 @@ export function quotaLabel(agent: Agent, now = Date.now()): string | null {
 }
 
 export function statusLabel(agent: Agent): string {
-  if (agent.pendingPermissions.length) return `권한 요청 ${agent.pendingPermissions.length}`;
+  if (agent.pendingPermissions.length) return agent.pendingPermissions.every((p) => p.kind === "question") ? "질문" : `권한 요청 ${agent.pendingPermissions.length}`;
   const q = quotaLabel(agent);
   if (q) return q;
   const b = bucketOf(agent);

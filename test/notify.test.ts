@@ -40,3 +40,9 @@ test("a state that clears within the debounce sends nothing", async () => {
   await wait(3300);
   assert.deepEqual(n.sent, []);
 });
+
+test("a question is announced as 질문 with what it asks", async () => {
+  const { questionText } = await import("../server/views.ts");
+  assert.equal(questionText({ kind: "question", input: { questions: [{ question: "어느 환경?" }, { question: "채널?" }] } }), "어느 환경? 외 1개");
+  assert.equal(questionText({ kind: "tool", name: "Bash" }), null);
+});

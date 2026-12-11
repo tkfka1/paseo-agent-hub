@@ -42,3 +42,32 @@ test("아이디·비밀번호: set, check, wrong name or password, change signs 
   assert.match(accountProblem("tkfka", "mytkfka123") ?? "", /아이디를 넣지/);
   assert.equal(accountProblem("tkfka", "correct horse battery"), null);
 });
+
+test("다른 기기 모두 로그아웃: older sessions stop, with or without an account, and it survives a restart", async () => {
+  const { TokenAuth } = await import("../server/auth.ts");
+  const { memoryStorage } = await import("./helpers.ts");
+  const storage = memoryStorage();
+  const make = async () => { const { auth } = await TokenAuth.create({ token: "t".repeat(24), dataDir: "/tmp", sessionDays: 7, storage }); await auth.loadAccount(storage); return auth; };
+  const auth = await make();
+  const a = auth.issueSession().value;
+  await auth.signOutEverywhere();
+  assert.ok(!auth.checkSession(a));
+  const b = auth.issueSession().value;
+  assert.ok(auth.checkSession(b));
+  assert.ok(!(await make()).checkSession(a), "still out after a restart");
+  assert.ok((await make()).checkSession(b));
+  await auth.setAccount("tkfka", "correct horse battery");
+  assert.ok(!auth.checkSession(b));
+  const c = auth.issueSession().value;
+  await auth.signOutEverywhere();
+  assert.ok(!auth.checkSession(c), "with an account too");
+});
+
+test("passkeys are bound to the public address; without one only localhost", async () => {
+  const { relyingParty } = await import("../server/passkeys.ts");
+  assert.deepEqual(relyingParty("https://hub.example.com", "https://evil.example"), { rpID: "hub.example.com", origin: "https://hub.example.com" }, "the browser's Origin header does not choose");
+  assert.deepEqual(relyingParty(null, "http://localhost:7070"), { rpID: "localhost", origin: "http://localhost:7070" });
+  assert.equal(relyingParty(null, "https://hub.example.com"), null, "not without HUB_PUBLIC_URL");
+  assert.equal(relyingParty("http://hub.example.com", undefined), null, "https only");
+  assert.equal(relyingParty(null, undefined), null);
+});

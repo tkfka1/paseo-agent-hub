@@ -145,7 +145,11 @@ function FileView({ hostId, agentId, path, onBack, onClose }: { hostId: string; 
         {error ? <p className="error small">{error}</p> : null}
         {!file && !error ? <p className="muted small">불러오는 중…</p> : null}
         {file?.kind === "image" ? <img className="file-image" src={api.fileRawUrl(hostId, agentId, path)} alt={path} /> : null}
-        {file?.kind === "binary" ? (
+        {file?.kind === "binary" && /\.(webm|mp4|m4v|mov)$/i.test(path) ? (
+          // Through the media route: it answers byte ranges, which Safari needs to play a video.
+          <video className="file-video" src={api.mediaUrl(hostId, agentId, path)} controls playsInline preload="metadata" />
+        ) : null}
+        {file?.kind === "binary" && !/\.(webm|mp4|m4v|mov)$/i.test(path) ? (
           <p className="muted small">
             미리 볼 수 없는 파일입니다 ({file.mime}). 위의 ⤓로 내려받을 수 있습니다.
           </p>

@@ -69,9 +69,13 @@ const agentPath = (hostId: string, agentId: string) =>
 export const providersRefreshed = new Set<(hostId: string, providers: ProviderInfo[]) => void>();
 
 export const api = {
-  session: () => request<{ authenticated: boolean; account: boolean; username?: string | null }>("GET", "/api/session"),
+  session: () => request<{ authenticated: boolean; account: boolean; passkeys?: boolean; username?: string | null }>("GET", "/api/session"),
+  passkeys: () => request<{ passkeys: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null }> }>("GET", "/api/passkeys"),
+  mediaUrl: (hostId: string, agentId: string, path: string) => `./api/hosts/${encodeURIComponent(hostId)}/agents/${encodeURIComponent(agentId)}/media?path=${encodeURIComponent(path)}`,
+  removePasskey: (id: string) => request<{ ok: boolean }>("DELETE", `/api/passkeys/${encodeURIComponent(id)}`),
   login: (token: string) => request<{ authenticated: boolean }>("POST", "/api/login", { token }),
   loginPassword: (username: string, password: string) => request<{ authenticated: boolean }>("POST", "/api/login", { username, password }),
+  revokeSessions: () => request<{ ok: true }>("POST", "/api/sessions/revoke", {}),
   setAccount: (username: string, password: string, current?: string) => request<{ ok: true; username: string }>("PUT", "/api/account", { username, password, current }),
   logout: () => request<{ authenticated: boolean }>("POST", "/api/logout"),
   addHost: (input: { label?: string; connection?: string; password?: string; direct?: DirectConnection }) => request<Host>("POST", "/api/hosts", input),

@@ -1,6 +1,6 @@
 import * as webpush from "web-push";
 import type { HostManager } from "./hostManager.js";
-import type { AgentView } from "./views.js";
+import { questionText, type AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 
 type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };
@@ -10,7 +10,8 @@ export type AlertKind = "permission" | "finished" | "error" | "updates";
 
 /** Why an agent needs a person right now, or null. */
 function attentionOf(agent: AgentView): string | null {
-  if ((agent.pendingPermissions as unknown[]).length > 0) return "권한 요청";
+  const first = (agent.pendingPermissions as unknown[])[0];
+  if (first) return questionText(first) ? "질문" : "권한 요청";
   if (agent.quota && agent.status !== "running") return "한도 소진";
   if (agent.status === "error") return "오류";
   // The turn ended but its background work is still going: not finished yet (alert when it is).
@@ -18,7 +19,7 @@ function attentionOf(agent: AgentView): string | null {
   if (agent.requiresAttention) return agent.attentionReason === "finished" ? "작업 완료" : "확인 필요";
   return null;
 }
-const KIND_OF: Record<string, AlertKind> = { "권한 요청": "permission", 오류: "error", "한도 소진": "error", "작업 완료": "finished", "확인 필요": "finished" };
+const KIND_OF: Record<string, AlertKind> = { 질문: "permission", "권한 요청": "permission", 오류: "error", "한도 소진": "error", "작업 완료": "finished", "확인 필요": "finished" };
 
 /**
  * Web Push for "needs attention" transitions. VAPID keys and subscriptions live in the hub's storage.
@@ -103,7 +104,8 @@ export class Notifier {
         if (this.last.get(key) !== now || !this.allow(KIND_OF[now] ?? "finished")) return;
         void this.send({
           title: `${now} · ${agent.title || "(제목 없음)"}`,
-          body: [this.hostLabel(agent.hostId), agent.preview?.text].filter(Boolean).join(" · ").slice(0, 180),
+          // A question: what it asks, not the last reply.
+          body: [this.hostLabel(agent.hostId), questionText((agent.pendingPermissions as unknown[])[0]) ?? agent.preview?.text].filter(Boolean).join(" · ").slice(0, 180),
           url: `./#/?open=${encodeURIComponent(agent.hostId)}/${encodeURIComponent(agent.id)}`,
           tag: key,
         });

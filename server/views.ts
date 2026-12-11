@@ -216,3 +216,11 @@ export function plain(text: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** The first question of a question request ("질문: …"), or null for other requests. */
+export function questionText(request: unknown): string | null {
+  const qs = (request as { kind?: string; input?: { questions?: Array<{ question?: unknown }> } })?.input?.questions;
+  if ((request as { kind?: string })?.kind !== "question" || !Array.isArray(qs)) return null;
+  const first = qs.find((q) => typeof q?.question === "string")?.question as string | undefined;
+  return first ? `${first}${qs.length > 1 ? ` 외 ${qs.length - 1}개` : ""}` : "질문";
+}

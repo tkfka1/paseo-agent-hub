@@ -5,6 +5,7 @@ import fastifyCompress from "@fastify/compress";
 import zlib from "node:zlib";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
+import { Passkeys, relyingParty } from "./passkeys.js";
 import { AttemptLimiter, SESSION_COOKIE, TokenAuth, accountProblem } from "./auth.js";
 import { config } from "./config.js";
 import { HostManager } from "./hostManager.js";
@@ -79,7 +80,7 @@ if (generated) {
 const loginLimiter = new AttemptLimiter(10, 60_000);
 
 /** Static files and the login endpoint are public; everything else under /api needs a session. */
-const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout", "/api/version"]);
+const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout", "/api/version", "/api/passkeys/login/options", "/api/passkeys/login"]);
 // Security headers for every response. The UI is one bundled script and its own styles, talks only to
 // this origin (HTTP and WebSocket), shows images from here or data:/blob: URLs, and is never framed.
 app.addHook("onSend", async (request, reply, payload) => {
@@ -139,7 +140,7 @@ await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } 
 app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
 app.get("/api/session", async (request) => {
   const authenticated = auth.isAuthorized(request.headers);
-  return { authenticated, account: auth.hasAccount(), ...(authenticated ? { username: auth.accountName() } : {}) };
+  return { authenticated, account: auth.hasAccount(), passkeys: passkeys.count() > 0, ...(authenticated ? { username: auth.accountName() } : {}) };
 });
 app.post("/api/login", async (request, reply) => {
   if (!loginLimiter.allow(request.ip)) {
@@ -160,6 +161,45 @@ app.post("/api/login", async (request, reply) => {
   void reply.header("set-cookie", sessionCookie(request, session.value, session.maxAgeSeconds));
   return { authenticated: true };
 });
+// ---- passkeys ------------------------------------------------------------
+const passkeys = new Passkeys(storage);
+await passkeys.load();
+const rpOf = (request: FastifyRequest) => relyingParty(config.publicUrl, typeof request.headers.origin === "string" ? request.headers.origin : undefined);
+const noRp = (reply: FastifyReply) => reply.code(400).send({ error: "이 주소에서는 패스키를 쓸 수 없습니다 (HUB_PUBLIC_URL 설정 필요).", code: "no_rp", detail: null });
+app.get("/api/passkeys", async () => ({ passkeys: passkeys.view() }));
+app.post("/api/passkeys/register/options", async (request, reply) => {
+  const rp = rpOf(request);
+  if (!rp) return noRp(reply);
+  return passkeys.registrationOptions(rp, auth.accountName() ?? "admin");
+});
+app.post("/api/passkeys/register", async (request, reply) => {
+  const rp = rpOf(request);
+  if (!rp) return noRp(reply);
+  const body = z.object({ response: z.record(z.string(), z.unknown()), name: z.string().max(80).optional() }).parse(request.body);
+  const key = await passkeys.register(rp, body.response as never, body.name ?? "");
+  request.log.warn({ ip: request.ip, name: key.name }, "passkey added");
+  return { ok: true, passkey: { id: key.id, name: key.name } };
+});
+app.delete("/api/passkeys/:id", async (request) => ({ ok: await passkeys.remove((request.params as Record<string, string>).id) }));
+app.post("/api/passkeys/login/options", async (request, reply) => {
+  if (!loginLimiter.allow(request.ip)) return reply.code(429).send({ error: "시도가 너무 많습니다. 잠시 후 다시 해보세요.", code: "rate_limited", detail: null });
+  const rp = rpOf(request);
+  if (!rp) return noRp(reply);
+  return passkeys.authenticationOptions(rp);
+});
+app.post("/api/passkeys/login", async (request, reply) => {
+  const rp = rpOf(request);
+  if (!rp) return noRp(reply);
+  const body = z.object({ response: z.record(z.string(), z.unknown()) }).parse(request.body);
+  if (!(await passkeys.authenticate(rp, body.response as never))) {
+    request.log.warn({ ip: request.ip }, "passkey login failed");
+    return reply.code(401).send({ error: "패스키로 들어가지 못했습니다.", code: "invalid_passkey", detail: null });
+  }
+  const session = auth.issueSession();
+  void reply.header("set-cookie", sessionCookie(request, session.value, session.maxAgeSeconds));
+  return { authenticated: true };
+});
+
 /** Sets or changes 아이디·비밀번호 (signed in). A change needs the current password; this browser stays in. */
 app.put("/api/account", async (request, reply) => {
   const body = z.object({ username: z.string().max(80), password: z.string().max(200), current: z.string().max(200).optional() }).parse(request.body);
@@ -174,6 +214,14 @@ app.put("/api/account", async (request, reply) => {
   const session = auth.issueSession();
   void reply.header("set-cookie", sessionCookie(request, session.value, session.maxAgeSeconds));
   return { ok: true, username: auth.accountName() };
+});
+/** 다른 기기 모두 로그아웃 (signed in): every other browser has to sign in again; this one stays in. */
+app.post("/api/sessions/revoke", async (request, reply) => {
+  await auth.signOutEverywhere();
+  request.log.warn({ ip: request.ip }, "signed out every other session");
+  const session = auth.issueSession();
+  void reply.header("set-cookie", sessionCookie(request, session.value, session.maxAgeSeconds));
+  return { ok: true };
 });
 app.post("/api/logout", async (request, reply) => {
   void reply.header("set-cookie", sessionCookie(request, "", 0));

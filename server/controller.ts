@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import type { BoardStore } from "./boards.js";
 import { tailOf } from "./hostOps.js";
 import type { HostManager } from "./hostManager.js";
-import { quotaOf, type AgentView } from "./views.js";
+import { questionText, quotaOf, type AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
 
@@ -106,7 +106,8 @@ export class FavoritesController {
       if (!this.config.notify) return;
       const name = this.label(view);
       if (view.pendingPermissions.length > permsBefore) {
-        this.queueAlert(view, "permission", `${name} 권한 요청: ${this.permNames(view)}`);
+        const q = questionText(view.pendingPermissions[0]);
+        this.queueAlert(view, "permission", q ? `${name} 질문: ${q} (사용자가 그 에이전트 화면에서 답해야 한다)` : `${name} 권한 요청: ${this.permNames(view)}`);
       } else if (finished && quota) {
         this.queueAlert(view, "error", `${name} 한도 소진: ${quota.message}${quota.resetsAt ? ` (초기화 ${new Date(quota.resetsAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })})` : ""}. 이 에이전트에 다시 보내도 같은 답만 온다. 다른 계정이나 제공자로 옮길지 사용자에게 물어라.`);
       } else if (finished && failed) {

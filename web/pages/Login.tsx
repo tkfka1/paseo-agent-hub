@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { passkeyError, passkeysSupported, signInWithPasskey } from "../passkey";
 
 /**
  * 아이디·비밀번호 login. Before an account is set (a new hub), or through "토큰으로 들어가기" when the
@@ -7,6 +8,7 @@ import { api } from "../api";
  */
 export function Login({ onLogin }: { onLogin: () => void }) {
   const [mode, setMode] = useState<"password" | "token" | null>(null);
+  const [hasPasskey, setHasPasskey] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
@@ -16,7 +18,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
   useEffect(() => {
     api
       .session()
-      .then((s) => setMode(s.account ? "password" : "token"))
+      .then((s) => (setMode(s.account ? "password" : "token"), setHasPasskey(Boolean(s.passkeys))))
       .catch(() => setMode("password"));
   }, []);
 
@@ -97,6 +99,23 @@ export function Login({ onLogin }: { onLogin: () => void }) {
           <p className="muted small">불러오는 중…</p>
         )}
         {error ? <div className="error small">{error}</div> : null}
+        {hasPasskey && passkeysSupported() ? (
+          <button
+            type="button"
+            className="button passkey-login"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              setError(null);
+              signInWithPasskey()
+                .then(onLogin)
+                .catch((e) => setError(passkeyError(e)))
+                .finally(() => setBusy(false));
+            }}
+          >
+            패스키로 들어가기 (Face ID)
+          </button>
+        ) : null}
         <button className="button primary" disabled={busy || !ready}>
           {busy ? "확인 중…" : "들어가기"}
         </button>

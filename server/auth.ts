@@ -38,6 +38,8 @@ export function accountProblem(username: string, password: string): string | nul
 export class TokenAuth {
   private account: Account | null = null;
   private storage: Storage | null = null;
+  /** Bumped by "다른 기기 모두 로그아웃" (and with the account): sessions carry it. */
+  private sessionEpoch = 0;
   private constructor(
     private readonly token: string,
     private readonly key: Buffer,
@@ -48,6 +50,7 @@ export class TokenAuth {
   async loadAccount(storage: Storage): Promise<void> {
     this.storage = storage;
     this.account = (await storage.get<Account>("account")) ?? null;
+    this.sessionEpoch = (await storage.get<number>("sessionEpoch")) ?? 0;
   }
 
   hasAccount(): boolean {
@@ -65,6 +68,18 @@ export class TokenAuth {
     const want = Buffer.from(this.account.hash);
     const sameName = timingSafeEqual(createHmac("sha256", this.key).update(username.trim().toLowerCase()).digest(), createHmac("sha256", this.key).update(this.account.username.toLowerCase()).digest());
     return hash.length === want.length && timingSafeEqual(hash, want) && sameName;
+  }
+
+  /** Sessions are valid for this account version and this sign-out round. */
+  private epoch(): string {
+    return `${this.account?.epoch ?? 0}-${this.sessionEpoch}`;
+  }
+
+  /** 다른 기기 모두 로그아웃: every session stops working; the caller gets a new one. */
+  async signOutEverywhere(): Promise<void> {
+    if (!this.storage) throw new Error("account storage not loaded");
+    this.sessionEpoch += 1;
+    await this.storage.set("sessionEpoch", this.sessionEpoch);
   }
 
   /** Sets or changes the account; sessions issued before stop working. Returns the new epoch. */
@@ -122,7 +137,7 @@ export class TokenAuth {
 
   issueSession(): { value: string; maxAgeSeconds: number } {
     const expires = Date.now() + this.sessionMs;
-    const body = `v2.${expires}.${this.account?.epoch ?? 0}.${randomBytes(9).toString("base64url")}`;
+    const body = `v2.${expires}.${this.epoch()}.${randomBytes(9).toString("base64url")}`;
     return { value: `${body}.${this.sign(body)}`, maxAgeSeconds: Math.floor(this.sessionMs / 1000) };
   }
 
@@ -137,8 +152,8 @@ export class TokenAuth {
     const [version, expires, epoch] = body.split(".");
     if (!(Number(expires) > Date.now())) return false;
     // v1 sessions (before accounts) stay valid until an account is set; after that only this epoch's.
-    if (version === "v1") return !this.account;
-    return version === "v2" && Number(epoch) === (this.account?.epoch ?? 0);
+    if (version === "v1") return !this.account && this.sessionEpoch === 0;
+    return version === "v2" && epoch === this.epoch();
   }
 
   /** Accepts a session cookie or `Authorization: Bearer <token>` (for scripts). */
