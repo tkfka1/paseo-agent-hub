@@ -250,8 +250,8 @@ h1 { font-weight: 800; letter-spacing: -0.02em; }
   .toolbar .search { flex: 1 1 120px; }
   .toolbar select { flex: 0 1 auto; }
 }
-.brand-mark { flex: none; width: 26px; height: 26px; border-radius: 7px; box-shadow: 0 4px 12px -4px color-mix(in srgb, #4f5cf3 70%, transparent); }
-.login-brand img { border-radius: 11px; box-shadow: 0 8px 20px -8px color-mix(in srgb, #4f5cf3 70%, transparent); }
+.brand-mark { flex: none; width: 26px; height: 26px; border-radius: 7px; box-shadow: 0 3px 10px -4px color-mix(in srgb, #1d4d87 60%, transparent); }
+.login-brand img { border-radius: 11px; box-shadow: 0 8px 20px -8px color-mix(in srgb, #1d4d87 60%, transparent); }
 /* provider chips: one shape, one ink */
 .plogo { display: inline-grid; place-items: center; flex: none; vertical-align: -3px; border-radius: 5px; background: color-mix(in srgb, var(--text) 8%, transparent); color: color-mix(in srgb, var(--text) 72%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent); }
 .plogo-text { font-weight: 700; letter-spacing: -0.04em; line-height: 1; white-space: nowrap; }
