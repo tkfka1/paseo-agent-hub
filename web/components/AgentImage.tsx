@@ -15,7 +15,8 @@ export const IMAGE_PATH = /\.(png|jpe?g|gif|webp|avif)$/i;
 export function imageUrl(src: string, ctx: { hostId: string; agentId: string; cwd: string } | null): string | null {
   const s = src.trim().replace(/^<|>$/g, "");
   if (/^data:image\/(png|jpe?g|gif|webp|avif);base64,/i.test(s)) return s;
-  const local = s.replace(/^file:\/\//i, "");
+  // file:// and ChatGPT-style sandbox: links point at a file on the host.
+  const local = s.replace(/^(file:\/\/|sandbox:)/i, "");
   // Any other scheme (https:, javascript:, …) is not a file of the agent. "C:\x" is a Windows path.
   if (!ctx || /^[a-z][a-z0-9+.-]+:/i.test(local)) return null;
   let path = local.replace(/[?#].*$/, "");
@@ -28,7 +29,11 @@ export function imageUrl(src: string, ctx: { hostId: string; agentId: string; cw
   const abs = /^([a-zA-Z]:)?[\\/]/.test(path);
   if (abs) {
     const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
-    if (!norm(path).startsWith(`${norm(root)}/`)) return null;
+    if (!norm(path).startsWith(`${norm(root)}/`)) {
+      // Outside the folder: the hub reads it only because the agent's own reply names it (and only an image).
+      if (path.split(/[\\/]/).includes("..") || !IMAGE_PATH.test(path)) return null;
+      return `./api/hosts/${encodeURIComponent(ctx.hostId)}/agents/${encodeURIComponent(ctx.agentId)}/image?path=${encodeURIComponent(path)}`;
+    }
     path = path.slice(root.length + 1);
   }
   path = path.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -49,7 +54,7 @@ export function AgentImage({ src, alt }: { src: string; alt: string }) {
       </a>
     ) : (
       <span className="md-image-missing" title={src}>
-        이미지 {alt ? `"${alt}" ` : ""}({src}): 작업 폴더 밖이라 볼 수 없습니다
+        이미지 {alt ? `"${alt}" ` : ""}({src}): 이 경로는 열 수 없습니다
       </span>
     );
   if (failed)

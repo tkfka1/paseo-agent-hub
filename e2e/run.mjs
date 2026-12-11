@@ -276,18 +276,20 @@ for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "d
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       // 1×1 PNG for any file the page asks for; a reply with a picture in the folder, one outside it, one on another site.
       const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-      const asked = [];
+      const asked = [], outside = [];
       await v.route("**/file/raw?*", (r) => { asked.push(new URL(r.request().url()).searchParams.get("path")); return r.fulfill({ body: png, contentType: "image/png" }); });
+      await v.route("**/agents/*/image?*", (r) => { outside.push(new URL(r.request().url()).searchParams.get("path")); return r.fulfill({ body: png, contentType: "image/png" }); });
       await v.route("**/timeline*", async (r) => {
         const res = await r.fetch(); const j = await res.json();
-        j.entries = [...(j.entries ?? []), { timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "결과입니다.\n\n![차트](out/chart.png)\n\n밖: ![x](/etc/x.png) 웹: ![y](https://example.com/y.png)\n\n저장: `out/chart.png`" } }];
+        j.entries = [...(j.entries ?? []), { timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "결과입니다.\n\n![차트](out/chart.png)\n\n밖: ![x](sandbox:/mnt/data/x.png) 막힘: ![z](../z.png) 웹: ![y](https://example.com/y.png)\n\n저장: `out/chart.png`" } }];
         return r.fulfill({ json: j });
       });
       await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await v.waitForSelector(".md-image img", { timeout: 15_000 }); await v.waitForTimeout(400);
-      assert((await v.locator(".md-image img").count()) === 1, "one picture shown");
+      assert((await v.locator(".md-image img").count()) === 2, "the folder's picture and the one the reply names outside it");
       assert(asked.length >= 1 && asked.every((p) => p === "out/chart.png"), `files asked for: ${asked.join(", ")}`);
-      assert(/작업 폴더 밖/.test(await v.locator(".md-image-missing").first().innerText()), "outside the folder says why");
+      assert(outside.length >= 1 && outside.every((p) => p === "/mnt/data/x.png"), `outside asked for: ${outside.join(", ")}`);
+      assert(/열 수 없습니다/.test(await v.locator(".md-image-missing").first().innerText()), "a .. path says it cannot open");
       assert((await v.locator("a.md-image-link").getAttribute("href")) === "https://example.com/y.png", "another site stays a link");
       await v.locator(".md-image-peek").first().click();
       assert(await v.locator("dialog.image-zoom img").isVisible(), "보기 opens it large");

@@ -95,8 +95,12 @@ test("images in replies load only from the agent's working folder", async () => 
   assert.equal(imageUrl("/work/proj/out/a b.png", ctx), raw("out/a b.png"));
   assert.equal(imageUrl("file:///work/proj/x.png", ctx), raw("x.png"));
   assert.equal(imageUrl("<out/chart.png>", ctx), raw("out/chart.png"));
-  assert.equal(imageUrl("/work/project-other/x.png", ctx), null, "a folder that only starts the same");
-  assert.equal(imageUrl("/etc/x.png", ctx), null);
+  const outside = (p: string) => `./api/hosts/h1/agents/a1/image?path=${encodeURIComponent(p)}`;
+  assert.equal(imageUrl("/work/project-other/x.png", ctx), outside("/work/project-other/x.png"), "a folder that only starts the same is outside");
+  assert.equal(imageUrl("/mnt/data/shot.png", ctx), outside("/mnt/data/shot.png"), "outside: read only if the reply names it (server checks)");
+  assert.equal(imageUrl("sandbox:/mnt/data/shot.png", ctx), outside("/mnt/data/shot.png"), "ChatGPT-style sandbox: link");
+  assert.equal(imageUrl("/etc/passwd", ctx), null, "not an image");
+  assert.equal(imageUrl("/mnt/../etc/x.png", ctx), null);
   assert.equal(imageUrl("../x.png", ctx), null);
   assert.equal(imageUrl("out/../../x.png", ctx), null);
   assert.equal(imageUrl("https://example.com/x.png", ctx), null, "no other sites");
@@ -105,4 +109,14 @@ test("images in replies load only from the agent's working folder", async () => 
   assert.equal(imageUrl("data:text/html;base64,PGI+", ctx), null);
   assert.equal(imageUrl("out/chart.png", null), null, "outside a chat");
   assert.equal(imageUrl("C:\\work\\proj\\out\\c.png", { ...ctx, cwd: "C:\\work\\proj" }), raw("out/c.png"), "Windows host");
+});
+
+test("the server reads a picture outside the folder only for an absolute image path without ..", async () => {
+  const { replyImagePath } = await import("../server/hostOps.ts");
+  assert.ok(replyImagePath("/mnt/data/shot.png"));
+  assert.ok(replyImagePath("C:\\Users\\me\\shot.jpg"));
+  assert.ok(!replyImagePath("shot.png"), "relative");
+  assert.ok(!replyImagePath("/mnt/../etc/shot.png"));
+  assert.ok(!replyImagePath("/etc/passwd"));
+  assert.ok(!replyImagePath("/home/me/.ssh/id_rsa"));
 });

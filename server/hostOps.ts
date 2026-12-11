@@ -109,12 +109,22 @@ export async function readAgentFile(h: HostRef, agentId: string, path: string, m
  */
 export async function readImage(h: HostRef, api: PaseoApi, agentId: string, path: string): Promise<{ bytes: Uint8Array; mime: string }> {
   const page = await tailOf(api, agentId, 500);
-  const known = (page.entries ?? []).some((e) => e.item?.type === "user_message" && (e.item.images ?? []).some((img) => img?.path === path));
+  const known = (page.entries ?? []).some(
+    (e) =>
+      (e.item?.type === "user_message" && (e.item.images ?? []).some((img) => img?.path === path)) ||
+      // A picture the agent put in its own reply, saved outside its working folder (Codex uses /mnt/data).
+      (e.item?.type === "assistant_message" && replyImagePath(path) && String(e.item.text ?? "").includes(path)),
+  );
   if (!known) throw Object.assign(new Error("Not an image of this agent"), { statusCode: 404 });
   const dir = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1) || "/";
   const file = await h.raw.readFile(dir, path, undefined, 20_000_000, 20_000);
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.mime ?? "")) throw Object.assign(new Error("Not an image"), { statusCode: 415 });
   return { bytes: file.bytes, mime: file.mime as string };
+}
+
+/** An absolute image path, without "..": the only kind a reply's picture may be read from outside the folder. */
+export function replyImagePath(path: string): boolean {
+  return /^([a-zA-Z]:)?[\\/]/.test(path) && !path.split(/[\\/]/).includes("..") && /\.(png|jpe?g|gif|webp)$/i.test(path);
 }
 
 /** Counts from the last 500 timeline items. */
