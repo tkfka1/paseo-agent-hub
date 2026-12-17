@@ -10,7 +10,7 @@
 
 백업 대상 키는 `server/backup.ts`의 `KEYS`: hosts, boards, vapid, push, autoApprove, autoApproveLog, settings, held, scratch, turns, records-notes/ideas/wiki/wiki-history, favoritesConfig, controllerState, automation, automation-sent. **토큰(`token`)·계정(`account`)·세션(`sessions`, `sessionEpoch`)·패스키(`passkeys`, `passkeyUser`)·썸네일/파일 메타(`thumbs-index`, `files-*`)·감사 로그(`auditLog`)는 백업에 포함되지 않는다.** 감사 로그는 복원 시 현재 로그를 유지하고 복원 시도 결과(`backup.restore`/`backup.restore_failed`)를 새로 기록한다. 저장소 마이그레이션용 `copy-storage`는 `auditLog`를 포함해 복사한다.
 
-백업 파일에는 암호화하지 않은 한 Paseo 데몬 비밀번호와 사용자 데이터가 들어 있다. 다운로드한 파일과 디렉터리/S3 백업물은 비밀로 취급해 권한을 제한하고, 평문 `.json`을 오래 보관하지 않는다.
+백업 파일에는 암호화하지 않은 한 Paseo 데몬 비밀번호와 사용자 데이터가 들어 있다. 다운로드한 파일과 디렉터리/S3 백업물은 비밀로 취급해 권한을 제한하고, 평문 `.json`을 오래 보관하지 않는다. 최신 백업의 `checksum`은 정렬된 `data` 기준 무키 SHA-256으로 우발적 손상·단순 편집 탐지용일 뿐 악의적 변조 방지가 아니다: 제거하면 구버전으로 보여 허용되고 재계산도 가능하며 `createdAt`/`format`/`version` 메타데이터와 최신성은 보호하지 않는다.
 
 ## 준비
 
@@ -22,12 +22,12 @@
 
 ## 복원 절차
 
-1. **백업 파일 검증(필수)** — 운영 데이터를 건드리지 않고 임시 SQLite 메모리에서 복원 왕복 검증. 최신 백업에는 정렬된 데이터 기준 SHA-256 체크섬이 있어 손상/변조를 복원 전에 `backup_corrupt`로 거부하며, 체크섬 없는 구버전 백업은 형식 검증 후 복원한다:
+1. **백업 파일 검증(필수)** — 운영 데이터를 건드리지 않고 임시 SQLite 메모리에서 복원 왕복 검증. 최신 백업에는 정렬된 데이터 기준 SHA-256 체크섬이 있어 우발적 손상이나 단순 편집(체크섬 불일치)을 복원 전에 400 `backup_corrupt`로 거부한다. 이 체크섬은 무키 SHA-256 선택 필드라 **악의적 변조 방지가 아니다**: 체크섬을 제거하면 구버전 백업처럼 보여 허용되고, 데이터를 바꾼 뒤 재계산해도 통과하며, `createdAt`/`format`/`version` 봉투 메타데이터와 최신성은 보호하지 않는다. 체크섬 없는 구버전 백업은 형식/구조 검증만 하고 무결성 미검증 상태로 복원한다:
    ```sh
    # HUB_ENCRYPTION_KEY는 시크릿 저장소/환경 파일에서 export한 뒤 실행
    npm run drill:restore -- /path/to/agent-hub-YYYY-MM-DD.json.enc
    ```
-   `restore drill OK: N key(s) restored (<keys>) in <N> ms`가 나와야 한다. 손상/다른 키/형식 오류/체크섬 불일치는 여기서 거절된다. 뒤의 `in N ms`는 파일 읽기·파싱/복호화·인메모리 SQLite 열기·가져오기·검증·재추출까지의 드릴 소요 시간이며, 서비스 재시작과 UI/호스트 재연결을 포함한 실제 복구 RTO가 아니다.
+   `restore drill OK: N key(s) restored (<keys>) in <N> ms`가 나와야 한다. 손상/다른 키/형식 오류/체크섬 불일치(단순 편집 포함)는 여기서 거절된다. 뒤의 `in N ms`는 파일 읽기·파싱/복호화·인메모리 SQLite 열기·가져오기·검증·재추출까지의 드릴 소요 시간이며, 서비스 재시작과 UI/호스트 재연결을 포함한 실제 복구 RTO가 아니다.
 2. 허브가 **실행 중인 상태**에서 UI의 **Settings → Backup → 복원**으로 파일을 업로드하거나, 같은 환경 변수(`HUB_ENCRYPTION_KEY`, 저장소 설정)로 실행 중인 허브의 `/api/backup/restore`를 호출한다. 허브를 중지한 상태에서는 UI/API 복원을 호출할 수 없으므로 중지 후 파일을 직접 덮어쓰는 대신, 아래 온라인 복원을 사용하고 원본 보존용 복사본만 허브를 잠시 중지해 만든다.
    - API는 `/api/*` 인증 대상이므로 `Authorization: Bearer <HUB_TOKEN>` 또는 세션 쿠키가 필요하다. 암호화 백업 텍스트와 평문 JSON 모두 `Content-Type: text/plain`으로 보낼 수 있고 본문 상한은 20MB다(JSON 객체를 보내면 `application/json`도 가능).
    ```sh
@@ -37,7 +37,7 @@
      --data-binary @/path/to/agent-hub-YYYY-MM-DD.json.enc
    ```
    - 복원 엔드포인트는 별도 Origin/CSRF 토큰 검사를 하지 않고 SameSite=Lax 세션 쿠키/인증 헤더에 의존하므로 신뢰할 수 있는 관리 네트워크에서 호출하고 토큰을 노출하지 않는다.
-   - 복원은 모든 키의 구조와 체크섬(있는 경우)을 먼저 검증하고 이전 값 스냅샷 후 일부 쓰기 실패 시 이미 덮어쓴 키를 역순으로 롤백한다(신규 키는 삭제, 롤백 실패도 오류로 보고). 성공하면 상태 서비스와 호스트 연결을 재로드하므로 실행 중인 허브에 바로 반영된다(호스트 메트릭 시리즈도 현재 호스트 목록에 맞게 조정됨). 구조/가져오기/재로드가 실패해도 감사 로그에 `backup.restore_failed`가 남고(가져오기가 커밋된 뒤 재로드만 실패한 경우 `keys` 포함), 감사 기록 실패가 복원 요청을 깨지 않는다.
+   - 복원은 봉투·체크섬(있는 경우)을 키 구조 검사보다 먼저 검증하고 이전 값 스냅샷 후 일부 쓰기 실패 시 이미 덮어쓴 키를 역순으로 롤백한다(신규 키는 삭제, rename 후 fsync 실패 등 `committed: true`로 보고된 쓰기도 롤백 대상). 롤백 자체가 실패하면 `restore_rollback_failed`(원래 statusCode/code 보존)와 `failedKeys`/`rollbackFailed`를 오류·감사 로그에 구조적으로 남기며, 실패한 키의 복구는 보장되지 않으므로 복원 전 보존 사본을 유지한다. 복원은 실행 중 서비스 쓰기와 원자적이지 않다(가져오기~재로드 사이 쓰기와 경합): 가능하면 유지보수 시간에 쓰기를 멈추거나 호스트를 중지한 상태에서 실행하고 복원 중 사용자/자동화 쓰기를 피한다. 성공하면 상태 서비스와 호스트 연결을 재로드하므로 실행 중인 허브에 바로 반영된다(호스트 메트릭 시리즈도 현재 호스트 목록에 맞게 조정됨). 구조/가져오기/재로드가 실패해도 감사 로그에 `backup.restore_failed`가 남고(가져오기가 커밋된 뒤 재로드만 실패한 경우 `keys` 포함), 감사 기록 실패가 복원 요청을 깨지 않는다.
    - 파일 저장소: `HUB_DATA_DIR`의 백업 대상 키 JSON을 덮어쓰며, 백업에 없는 키(토큰/계정/세션/패스키/썸네일)는 그대로 남는다. DB 저장소: 같은 `HUB_DATABASE_URL`에 쓰며 백업에 없는 키는 그대로 남는다.
 3. 복원 후 확인한다:
    - `curl -sf http://127.0.0.1:8787/healthz` 및 `/readyz` → `{"ok":true,...}` (`/healthz`는 liveness, `/readyz`는 저장소 준비 상태 확인)

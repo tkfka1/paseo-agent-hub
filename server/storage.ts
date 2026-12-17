@@ -153,10 +153,17 @@ class FileStorage implements Storage {
   }
   async delete(key: string): Promise<void> {
     this.ensureOpen();
-    const file = this.file(key);
     await this.enqueue(key, async () => {
+      const file = this.file(key);
       await fs.rm(file, { force: true });
-      await syncDirectory(this.dir);
+      try {
+        await syncDirectory(this.dir);
+      } catch (error) {
+        throw Object.assign(new Error(`FileStorage.delete committed "${file}" but directory sync failed: ${(error as Error).message}`), {
+          cause: error,
+          committed: true,
+        });
+      }
     });
   }
   async close(): Promise<void> {

@@ -10,7 +10,7 @@
  */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { exportBackup, importBackup, parseBackup } from "../server/backup.ts";
+import { exportBackup, importValidatedBackup, parseBackup } from "../server/backup.ts";
 import { openStorage, Sealer } from "../server/storage.ts";
 
 const USAGE = "usage: npm run drill:restore -- <backup file> (set HUB_ENCRYPTION_KEY for .enc backups)";
@@ -41,7 +41,7 @@ async function main(argv: string[]): Promise<number> {
   const backup = parseBackup(text, sealer);
   const target = await openStorage({ databaseUrl: "sqlite::memory:", oracle: null, dataDir: "", encryptionKey: null, log: () => {} });
   try {
-    const written = await importBackup(target, backup);
+    const written = await importValidatedBackup(target, backup);
     const expectedKeys = Object.keys(backup.data).sort();
     const writtenKeys = [...written].sort();
     assert.deepEqual(writtenKeys, expectedKeys, `restored keys differ (expected: ${expectedKeys.join(", ") || "none"}; wrote: ${writtenKeys.join(", ") || "none"})`);

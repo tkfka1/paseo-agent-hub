@@ -101,8 +101,27 @@ test("backup routes audit manual runs, failures, restore failures and post-impor
       assert.equal(restored.statusCode, 200);
       assert.deepEqual(restored.json().restored, ["hosts"]);
       const restoreEntry = audit.list().find((entry) => entry.action === "backup.restore")!;
-      assert.deepEqual(restoreEntry.detail, { ok: true, keys: ["hosts"] });
+      assert.deepEqual(restoreEntry.detail, { ok: true, keys: ["hosts"], createdAt: "2026-12-17T00:00:00.000Z", checksum: null });
       assert.deepEqual(await storage.get("hosts"), [{ id: "restored", connection: "tcp://restored:1" }]);
+
+      const tampered = JSON.stringify({
+        format: "paseo-agent-hub-backup",
+        version: 1,
+        createdAt: "2026-12-17T00:00:00.000Z",
+        checksum: "0".repeat(64),
+        data: { hosts: [{ id: "tampered", connection: "tcp://tampered:1" }] },
+      });
+      const corruptRestore = await app.inject({
+        method: "POST",
+        url: "/api/backup/restore",
+        headers: { ...authHeaders, "content-type": "text/plain" },
+        payload: tampered,
+      });
+      assert.equal(corruptRestore.statusCode, 400);
+      const corruptEntry = audit.list().find((entry) => entry.action === "backup.restore_failed" && entry.detail?.code === "backup_corrupt")!;
+      assert.equal(corruptEntry.detail?.keys, undefined);
+      assert.match(String(corruptEntry.detail?.error), /손상/);
+      assert.deepEqual(await storage.get("hosts"), [{ id: "restored", connection: "tcp://restored:1" }], "corrupt restore leaves stored data untouched");
 
       failReload = true;
       const reloadFailed = await app.inject({

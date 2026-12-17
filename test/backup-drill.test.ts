@@ -148,6 +148,22 @@ test("restore-drill CLI restores plain and encrypted backups from an in-memory t
     assert.equal(bad.code, 1);
     assert.match(bad.stderr, /백업 파일이 아닙니다/);
     assert.doesNotMatch(bad.stderr, /\n\s+at /);
+
+    const tampered = JSON.parse(JSON.stringify(backup));
+    tampered.data.hosts[0].label = "tampered";
+    const tamperedPlainPath = join(dir, "tampered.json");
+    await writeFile(tamperedPlainPath, JSON.stringify(tampered));
+    const tamperedPlain = await runCli([tamperedPlainPath], { HUB_ENCRYPTION_KEY: "" });
+    assert.equal(tamperedPlain.code, 1);
+    assert.match(tamperedPlain.stderr, /손상/);
+    assert.doesNotMatch(tamperedPlain.stderr, /\n\s+at /);
+
+    const tamperedEncPath = join(dir, "tampered.json.enc");
+    await writeFile(tamperedEncPath, sealer.seal(JSON.stringify(tampered)));
+    const tamperedEnc = await runCli([tamperedEncPath], { HUB_ENCRYPTION_KEY: "cli-key" });
+    assert.equal(tamperedEnc.code, 1);
+    assert.match(tamperedEnc.stderr, /손상/);
+    assert.doesNotMatch(tamperedEnc.stderr, /\n\s+at /);
   } finally {
     await source.close();
     await rm(dir, { recursive: true, force: true });

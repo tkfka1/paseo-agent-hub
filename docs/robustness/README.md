@@ -1,6 +1,6 @@
 # 강건성 작업 노트
 
-1·2·3·4·5단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
+1~7단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
 
 ## 1단계에서 한 일
 
@@ -21,7 +21,7 @@
   - 모든 백엔드에 `delete` 계약 추가(백업 롤백에 사용).
 - `server/backup.ts` + `scripts/restore-drill.ts` + `server/restore.ts`:
   - `parseBackup`/`importBackup`이 전체 백업 봉투와 모든 키의 구조 스키마를 검증(알 수 없는 키·null·배열/형식 오류 거부, `autoApproveLog`·`automation-sent` 포함). `autoApprove`는 구조만 검증하므로 이전 릴리스의 정책 위반 레거시 규칙도 백업 복원과 export→import 왕복이 가능하고, `AutoApprover` 로드/재로드가 경고와 함께 정규화/제외.
-  - 이전 값 스냅샷 후 실패 시 역순 롤백(신규 키는 `delete`), 롤백 실패도 오류에 포함.
+  - 이전 값 스냅샷 후 실패 시 역순 롤백(신규 키는 `delete`, `committed: true` 쓰기 포함), 롤백 실패는 구조화해 보고.
   - HTTP 복원 후 중지→재시작 순서로 모든 상태 서비스를 저장소에서 다시 읽음: boards/records/thumbs, held/turns(이벤트 발행), 설정/알림 필터, notifier(VAPID·구독·`setVapidDetails`), autoApprover(규칙·로그·handled·타이머), automation(config·sent·알림), favorites controller(config·pending·log·알림), manager 재연결.
   - 복원 드릴은 `sqlite::memory:`로 복원해 복호화된 비밀을 디스크에 쓰지 않고, 기대 키/기록 키/재추출 키와 값을 모두 비교. CLI는 `--help`를 stdout으로, 오류는 스택 없이 간결하게 출력하며 테스트에서 CLI를 직접 실행.
 - Stryker mutation testing: `stryker.conf.json`은 테스트 glob, HTML/JSON 리포트(`reports/mutation`), `thresholds.break: 65`를 사용하고 Nightly가 리포트를 artifact로 업로드. 1단계 `autoapprove.ts` PR 1 리뷰 반영 기준선은 813 뮤턴트 중 69.25%(killed 457 + timeout 106, survived 250)이고, 2단계 3개 파일 확장 측정은 PR 1 병합 전 역사적 값(583 뮤턴트, 73.24%)이다. 현재 트리 기준 재측정은 하지 않았으며 자세한 내용은 `docs/robustness/mutation-baseline.md`.
@@ -49,6 +49,7 @@ npm audit --audit-level=high
 - Auto-approve 접두어는 인자 샌드박스가 아니다. 접두어 뒤의 옵션/인자는 에이전트가 정할 수 있고, 셸의 별칭·심볼릭 링크 해석까지 막지 않는다. 셸 규칙은 알려진 셸 도구에만 붙고(목록은 서버/웹 공용 `shared/autoApprovePolicy.ts`), 알 수 없는 도구라도 명령 입력이 있으면 접두어 없는 규칙은 매칭하지 않는다. 새 셸 도구를 지원하려면 공용 분류 목록에 추가해야 서버와 UI가 함께 인식한다. 타임아웃된 승인 요청은 결과 미상으로 간주해 자동 재시도하지 않으므로, 사용자가 카드에서 수동으로 답해야 할 수 있다.
 - 타임아웃·`handled` 상한 관련 문서: `handled`는 LRU가 아니라 삽입 순서 Map이며, 상한 초과 시 `approved` 항목만 제거한다. 대기 중인 `failed`/`retry`/`in-flight` 항목은 요청이 스냅샷에서 사라질 때까지 유지되어 주기적 재승인을 막는다.
 - 다운로드한 백업은 평문이다. `HUB_BACKUP_DIR`/S3 자동 백업은 `HUB_ENCRYPTION_KEY`가 있을 때만 암호화된다. 복원 드릴은 dev 의존성(`tsx`)이 필요해 프로덕션 Docker 이미지에는 포함되지 않는다.
+- 백업 체크섬은 무키(비밀키 없는) SHA-256 선택 필드라 우발적 손상·단순 편집만 탐지한다. 체크섬을 제거하면 체크섬 없는 구버전으로 보여 허용되고, 데이터를 바꾼 뒤 재계산해도 통과한다. 체크섬 없는 레거시 백업은 무결성 미검증이며 `createdAt`/`format`/`version` 등 봉투 메타데이터와 최신성은 보호하지 않는다. 악의적 변조 방지는 키 기반 HMAC/서명·버전 2 무결성 도입 전까지 보장하지 않는다. 복원은 실행 중 서비스 쓰기와 원자적이지 않으므로(가져오기~재로드 사이 쓰기와 경합 가능) 가능하면 유지보수 중 쓰기를 멈추고 실행한다.
 - `/healthz`는 인증 없는 liveness 엔드포인트로 기존처럼 `storage.kind`, Oracle keepalive, timeline cache 통계를 포함한다. `/readyz`는 비인증 상태에서도 상세 저장소 오류와 클라이언트 정보를 노출하지 않고 일반 코드만 반환하며 `Cache-Control: no-store`를 사용한다. 상세 저장소 오류는 서버 로그(`readiness check failed`)에만 남긴다. Dockerfile의 `HEALTHCHECK`는 `/healthz` liveness를 사용하고, 저장소 준비 상태까지 확인하는 `/readyz`는 오케스트레이터/로드밸런서·수동 점검용으로 둔다.
 
 ## Nightly
@@ -136,12 +137,14 @@ npm run drill:restore -- --help
 
 ## 7단계에서 한 일
 
-- **백업 무결성**: `exportBackup`이 정렬된 데이터 기준 SHA-256 `checksum`을 포함하고, `importBackup`은 체크섬 불일치를 쓰기 전에 400 `backup_corrupt`로 거부. 체크섬 없는 구버전 백업은 계속 복원 가능.
-- **복원 롤백**: 복원 전 기존 키 값을 스냅샷하고, 중간 저장 실패 시 이미 덮어쓴 키를 역순으로 이전 값으로 되돌리며, 복원 전에는 없던 신규 키는 삭제한다. 롤백 자체가 실패하면 오류에 포함해 보고한다. 기존 PR1의 전체 키 구조 검증·레거시 autoApprove 처리·HTTP 복원 후 서비스 재로드와 함께 동작한다.
-- **테스트**: `test/backup-integrity.test.ts` — 체크섬 변조/키 순서 무관성, 구버전 호환, 중간 실패 롤백, 사전 스냅샷 실패 시 무변경 검증.
+- **백업 무결성**: `exportBackup`이 정렬된 데이터 기준 SHA-256 `checksum`을 포함하고, `parseBackup`/`importBackup`은 봉투 형식·생성 시각을 확인한 뒤 키/스키마 검사보다 먼저 체크섬을 검증해 불일치를 쓰기 전에 400 `backup_corrupt`로 거부한다. 정규화는 일반 JSON 객체/배열만 허용하고 키를 정렬하며 own `__proto__` 키를 안전하게 보존하고 순환 참조·깊이 제한 초과·접근자·비평문 객체(BigInt/Date/NaN 등)는 400 `backup_invalid_data`로 명시적으로 거부한다. 이 체크섬은 무키 SHA-256 선택 필드라 **악의적 변조 방지가 아니라 우발적 손상·단순 편집 탐지용**이다: 공격자는 `checksum`을 제거해 구버전 백업처럼 보이게 하거나 데이터를 바꾼 뒤 체크섬을 재계산할 수 있다. 체크섬 없는 레거시 백업은 구조 검증만 하고 무결성 미검증으로 복원되며, `createdAt`/`format`/`version` 등 봉투 메타데이터와 최신성은 체크섬에 포함되지 않는다. 키 기반 HMAC/서명·버전 2 무결성은 다음 작업 후보다.
+- **복원 롤백**: 복원 전 모든 대상 키의 기존 값을 스냅샷하고, 중간 저장 실패 시 이미 덮어쓴 키를 역순으로 이전 값으로 되돌리며 복원 전에는 없던 신규 키는 삭제한다. rename 성공 후 디렉터리 fsync 실패처럼 storage가 `committed: true`로 보고한 쓰기도 실패 키로 보고 롤백 대상에 포함하고, 롤백 중 `committed: true` 오류는 해당 키가 이미 복원/삭제된 것으로 처리한다. 신규 키 삭제는 롤백이 성공한 경우에만 보장된다. 롤백 실패는 키·오류 목록(`failedKeys`/`rollbackFailures`), `rollbackFailed`와 안정된 `code: "restore_rollback_failed"`로 보고하며 원래 오류의 `statusCode`/`code`는 `originalStatusCode`/`originalCode`와 `cause`에 보존한다. HTTP 복원 감사에는 `attemptedKeys`/`failedKeys`/`rollbackFailed`/`code`를 기록하고 성공 시 `createdAt`/`checksum` provenance를 남긴다. 복원은 실시간 서비스와 원자적이지 않으므로(가져오기~재로드 사이 서비스 쓰기와 경합 가능) 가능하면 쓰기를 멈추고 실행한다. 기존 PR1의 전체 키 구조 검증·레거시 autoApprove 처리·HTTP 복원 후 서비스 재로드와 함께 동작한다.
+- **테스트**: `test/backup-integrity.test.ts` — 체크섬 불일치/잘못된 타입·길이·대문자, 중첩 키 순서 무관성, 배열/중첩 값 변조, 체크섬 제거/재계산 한계 문서화, own `__proto__` 체크섬 커버리지, 순환/깊이/BigInt/비평문/접근자/프록시 400, 프로토타입 검증 강화, 구버전 호환, 중간 실패 및 `committed: true` 롤백(기존/신규/롤백 중 committed), 구조화 롤백 오류, 후속 키 스냅샷 실패 시 무변경. `test/backup-drill.test.ts`의 평문/암호화 CLI 체크섬 불일치 거부와 `test/backup-audit.test.ts`의 400 `backup_corrupt`+감사/성공 provenance 검증도 추가했다.
 
 ## 다음에 할 일 (선택)
 
+- 백업 무결성 강화: 키 기반 HMAC/서명과 버전 2 형식으로 체크섬 제거·재계산을 막고 `createdAt`/봉투 메타데이터·최신성까지 보호.
+- 복원 중 실시간 쓰기 일시 중지/조정 또는 원자적 교체 절차 검토.
 - 현재 트리 기준 Stryker mutation 재측정과 기준선 갱신.
 - Testcontainers 기반 로컬 DB 매트릭스(MSSQL/Oracle 포함)와 다른 백엔드 계약 검증, 백업 S3 실패 주입.
 - OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.

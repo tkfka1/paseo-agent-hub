@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "./ctx.js";
 import { config } from "../config.js";
-import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } from "../backup.js";
+import { exportBackup, importValidatedBackup, parseBackup, runBackup, scheduleBackups, type Backup } from "../backup.js";
 import { formatError } from "../autoapprove.js";
 import { reloadAfterRestore } from "../restore.js";
 import { Sealer } from "../storage.js";
@@ -55,18 +55,34 @@ export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void
   app.addContentTypeParser("text/plain", { parseAs: "string", bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   app.post("/api/backup/restore", { bodyLimit: 20 * 1024 * 1024 }, async (request) => {
     const actor = actorOf(request, auth);
+    let backup: Backup | undefined;
     let written: string[] | undefined;
     try {
-      written = await importBackup(storage, parseBackup(request.body, sealer));
+      backup = parseBackup(request.body, sealer);
+      written = await importValidatedBackup(storage, backup);
       await reloadAfterRestore(ctx);
-      recordAudit(audit, { action: "backup.restore", actor, ip: request.ip, detail: { ok: true, keys: written } });
+      recordAudit(audit, {
+        action: "backup.restore",
+        actor,
+        ip: request.ip,
+        detail: { ok: true, keys: written, createdAt: backup.createdAt, checksum: backup.checksum ?? null },
+      });
       return { ok: true, restored: written };
     } catch (error) {
+      const record = error && typeof error === "object" ? (error as { code?: unknown; rollbackFailed?: unknown; failedKeys?: unknown }) : undefined;
+      const failedKeys = Array.isArray(record?.failedKeys) ? record.failedKeys.filter((key): key is string => typeof key === "string") : [];
       recordAudit(audit, {
         action: "backup.restore_failed",
         actor,
         ip: request.ip,
-        detail: { ...(written ? { keys: written } : {}), error: formatError(error) },
+        detail: {
+          ...(backup ? { attemptedKeys: Object.keys(backup.data) } : {}),
+          ...(written ? { keys: written } : {}),
+          ...(failedKeys.length ? { failedKeys } : {}),
+          ...(record?.rollbackFailed === true ? { rollbackFailed: true } : {}),
+          ...(typeof record?.code === "string" ? { code: record.code } : {}),
+          error: formatError(error),
+        },
       });
       throw error;
     }
