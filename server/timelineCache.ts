@@ -42,6 +42,10 @@ export class TimelineCache {
   private timers = new Map<string, NodeJS.Timeout>();
   private queue: string[] = [];
   private running = 0;
+  private detach: (() => void) | null = null;
+  private warmTimer: NodeJS.Timeout | null = null;
+  private warmInterval: NodeJS.Timeout | null = null;
+  private stopped = false;
   hits = 0;
   misses = 0;
 
@@ -98,16 +102,44 @@ export class TimelineCache {
 
   /** Keeps the favorites and the recently active agents warm, re-reading them when they settle. */
   start(): void {
-    this.manager.on("agent", (view: AgentView) => {
+    this.stopped = false;
+    this.detach?.();
+    const onAgent = (view: AgentView) => {
+      if (this.stopped) return;
       const key = `${view.hostId}:${view.id}`;
       if (view.archivedAt) return void this.pages.delete(key);
       const hit = this.pages.get(key);
       if (hit && signature(view) === hit.sig) return;
       if (hit || this.wanted().has(key)) this.schedule(key, view.status === "running" ? SETTLE_MS * 4 : SETTLE_MS);
-    });
+    };
+    this.manager.on("agent", onAgent);
+    this.detach = () => {
+      if (typeof this.manager.off === "function") this.manager.off("agent", onAgent);
+    };
     // Warm up once the hosts have reported their agents.
-    setTimeout(() => this.warm(), 15_000).unref();
-    setInterval(() => this.warm(), 10 * 60_000).unref();
+    this.warmTimer = setTimeout(() => {
+      this.warmTimer = null;
+      if (!this.stopped) this.warm();
+    }, 15_000);
+    this.warmTimer.unref();
+    this.warmInterval = setInterval(() => {
+      if (!this.stopped) this.warm();
+    }, 10 * 60_000);
+    this.warmInterval.unref();
+  }
+
+  /** Stops warming timers and pending per-agent timers during shutdown. */
+  stop(): void {
+    this.stopped = true;
+    this.detach?.();
+    this.detach = null;
+    if (this.warmTimer) clearTimeout(this.warmTimer);
+    this.warmTimer = null;
+    if (this.warmInterval) clearInterval(this.warmInterval);
+    this.warmInterval = null;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.queue.length = 0;
   }
 
   private view(hostId: string, agentId: string): AgentView | undefined {
@@ -136,6 +168,7 @@ export class TimelineCache {
   }
 
   private schedule(key: string, delay: number): void {
+    if (this.stopped) return;
     clearTimeout(this.timers.get(key));
     this.timers.set(
       key,
@@ -152,6 +185,7 @@ export class TimelineCache {
   }
 
   private pump(): void {
+    if (this.stopped) return;
     while (this.running < CONCURRENCY && this.queue.length) {
       const key = this.queue.shift()!;
       const i = key.indexOf(":");

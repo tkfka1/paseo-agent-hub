@@ -1,34 +1,130 @@
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
+import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Sealer, Storage } from "./storage.js";
+import { z } from "zod";
+import { formatError, validateAutoLogEntry, validateAutoRuleStructure } from "./autoapprove.js";
+import { syncDirectory, type Sealer, type Storage } from "./storage.js";
 
 /** Storage keys that hold user data. The login token is left out on purpose. */
-const KEYS = ["hosts", "boards", "vapid", "push", "autoApprove", "settings", "held", "scratch", "turns", "records-notes", "records-ideas", "records-wiki", "records-wiki-history", "favoritesConfig", "controllerState", "automation"] as const;
+const KEYS = [
+  "hosts",
+  "boards",
+  "vapid",
+  "push",
+  "autoApprove",
+  "autoApproveLog",
+  "settings",
+  "held",
+  "scratch",
+  "turns",
+  "records-notes",
+  "records-ideas",
+  "records-wiki",
+  "records-wiki-history",
+  "favoritesConfig",
+  "controllerState",
+  "automation",
+  "automation-sent",
+] as const;
+type BackupKey = (typeof KEYS)[number];
 const FORMAT = "paseo-agent-hub-backup";
 const NAME = /^agent-hub-\d{4}-\d{2}-\d{2}\.json(\.enc)?$/;
 
-interface Backup {
+export interface Backup {
   format: typeof FORMAT;
   version: 1;
   createdAt: string;
-  data: Partial<Record<(typeof KEYS)[number], unknown>>;
-  /** Optional for old backups; new exports include it to detect corruption or edits. */
+  data: Partial<Record<BackupKey, unknown>>;
+  /** Optional for old backups; new exports include it to detect accidental corruption or unsophisticated edits. */
   checksum?: string;
 }
 
-function stable(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stable);
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) out[key] = stable((value as Record<string, unknown>)[key]);
-    return out;
+const MAX_CANONICAL_DEPTH = 100;
+const CHECKSUM_PATTERN = /^[0-9a-f]{64}$/;
+
+function invalidBackupData(message: string): Error {
+  return Object.assign(new Error(message), { statusCode: 400, code: "backup_invalid_data" });
+}
+
+function ownDescriptor(object: object, key: string): PropertyDescriptor | undefined {
+  try {
+    return Object.getOwnPropertyDescriptor(object, key);
+  } catch (error) {
+    throw invalidBackupData(`백업 데이터 객체를 읽을 수 없습니다: ${formatError(error)}`);
   }
-  return value;
+}
+
+function ownKeys(object: object): string[] {
+  try {
+    return Object.keys(object);
+  } catch (error) {
+    throw invalidBackupData(`백업 데이터 키를 읽을 수 없습니다: ${formatError(error)}`);
+  }
+}
+
+function prototypeOf(object: object): object | null {
+  try {
+    return Object.getPrototypeOf(object);
+  } catch (error) {
+    throw invalidBackupData(`백업 데이터 프로토타입을 읽을 수 없습니다: ${formatError(error)}`);
+  }
+}
+
+/** Builds a deterministic JSON-safe tree; rejects values whose JSON meaning is ambiguous or unsafe. */
+function canonicalize(value: unknown, depth: number, stack: Set<object>): unknown {
+  if (depth > MAX_CANONICAL_DEPTH) throw invalidBackupData(`백업 데이터 중첩 깊이가 너무 깊습니다(최대 ${MAX_CANONICAL_DEPTH}).`);
+  if (value === null) return null;
+  const kind = typeof value;
+  if (kind === "string" || kind === "boolean") return value;
+  if (kind === "number") {
+    if (!Number.isFinite(value as number)) throw invalidBackupData("백업 데이터에 NaN/Infinity 숫자가 있습니다.");
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (kind !== "object") throw invalidBackupData(`백업 데이터에 JSON으로 표현할 수 없는 값이 있습니다: ${kind}`);
+  const object = value as object;
+  if (stack.has(object)) throw invalidBackupData("백업 데이터에 순환 참조가 있습니다.");
+  stack.add(object);
+  try {
+    if (Array.isArray(object)) {
+      const lengthDescriptor = ownDescriptor(object, "length");
+      const length = lengthDescriptor && "value" in lengthDescriptor ? lengthDescriptor.value : undefined;
+      if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) throw invalidBackupData("백업 데이터 배열 길이가 올바르지 않습니다.");
+      const out: unknown[] = [];
+      for (let index = 0; index < length; index++) {
+        const descriptor = ownDescriptor(object, String(index));
+        if (!descriptor) throw invalidBackupData("백업 데이터 배열에 비어 있는 요소가 있습니다.");
+        if (!("value" in descriptor)) throw invalidBackupData("백업 데이터에 접근자 속성은 허용되지 않습니다.");
+        out.push(canonicalize(descriptor.value, depth + 1, stack));
+      }
+      return out;
+    }
+    const prototype = prototypeOf(object);
+    if (prototype !== Object.prototype && prototype !== null) throw invalidBackupData("백업 데이터에는 일반 JSON 객체만 허용됩니다.");
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const key of ownKeys(object).sort()) {
+      const descriptor = ownDescriptor(object, key);
+      if (!descriptor) throw invalidBackupData(`백업 데이터 속성 "${key}"을 읽을 수 없습니다.`);
+      if (!("value" in descriptor)) throw invalidBackupData(`백업 데이터에 접근자 속성은 허용되지 않습니다: "${key}"`);
+      // null-prototype output plus defineProperty keeps own "__proto__" keys instead of dropping them via a setter.
+      Object.defineProperty(out, key, {
+        value: canonicalize(descriptor.value, depth + 1, stack),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    stack.delete(object);
+  }
+}
+
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(canonicalize(value, 0, new Set<object>()));
 }
 
 export function checksumOf(data: Backup["data"]): string {
-  return createHash("sha256").update(JSON.stringify(stable(data))).digest("hex");
+  return createHash("sha256").update(canonicalJson(data)).digest("hex");
 }
 
 interface S3Target {
@@ -50,48 +146,274 @@ export async function exportBackup(storage: Storage): Promise<Backup> {
 }
 
 /** Accepts a parsed backup, or the text of an encrypted one (`enc:v1:…`) when `sealer` holds the key. */
-export function parseBackup(input: unknown, sealer: Sealer): unknown {
+export function parseBackup(input: unknown, sealer: Sealer): Backup {
+  let parsed = input;
   if (typeof input === "string") {
     try {
-      return JSON.parse(sealer.open(input.trim()));
+      parsed = JSON.parse(sealer.open(input.trim()));
     } catch (error) {
-      throw Object.assign(new Error(`백업을 열 수 없습니다: ${(error as Error).message}`), { statusCode: 400 });
+      throw backupError(`백업을 열 수 없습니다: ${formatError(error)}`);
     }
   }
-  return input;
+  return validateBackup(parsed);
 }
 
-/** Writes every key present in the backup. Keys missing from it are left as they are. */
-export async function importBackup(storage: Storage, input: unknown): Promise<string[]> {
-  const backup = input as Partial<Backup> | null;
-  if (!backup || backup.format !== FORMAT || backup.version !== 1 || typeof backup.data !== "object" || !backup.data)
-    throw Object.assign(new Error("백업 파일이 아닙니다."), { statusCode: 400 });
-  const data = backup.data as Record<string, unknown>;
-  if (backup.checksum !== undefined && backup.checksum !== checksumOf(backup.data))
-    throw Object.assign(new Error("백업 내용이 손상되었거나 변조되었습니다."), { statusCode: 400, code: "backup_corrupt" });
-  if (data.hosts !== undefined && !Array.isArray(data.hosts)) throw Object.assign(new Error("hosts 형식 오류"), { statusCode: 400 });
-  if (data.boards !== undefined && (typeof data.boards !== "object" || !Array.isArray((data.boards as { groups?: unknown }).groups)))
-    throw Object.assign(new Error("boards 형식 오류"), { statusCode: 400 });
-  const keys = KEYS.filter((key) => data[key] !== undefined);
-  // Keep old values so a failed write can put back what was already overwritten.
-  const previous = new Map<string, unknown>();
-  for (const key of keys) {
-    const old = await storage.get(key);
-    if (old !== undefined) previous.set(key, old);
-  }
-  const written: string[] = [];
+function backupError(message: string, statusCode = 400, code?: string): Error {
+  return Object.assign(new Error(message), { statusCode, ...(code ? { code } : {}) });
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   try {
-    for (const key of keys) {
-      await storage.set(key, data[key]);
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  } catch {
+    return false;
+  }
+};
+const plainObject = z.custom<Record<string, unknown>>(isPlainObject, { message: "객체여야 합니다" });
+function objectOf<T extends z.ZodRawShape>(shape: T) {
+  return plainObject.pipe(z.object(shape));
+}
+function mapOf<T extends z.ZodType>(value: T) {
+  return plainObject.pipe(z.record(z.string(), value));
+}
+const id = z.string().min(1);
+
+/** Shapes for every backed-up key, so a malformed file is rejected before any write. */
+const schemas: Record<BackupKey, z.ZodType> = {
+  hosts: z.array(
+    objectOf({
+      id,
+      connection: z.string().min(1),
+      label: z.string().optional(),
+      enabled: z.boolean().optional(),
+      createdAt: z.string().optional(),
+    }),
+  ),
+  boards: objectOf({
+    groups: z.array(objectOf({ id })),
+    assign: mapOf(z.string()).optional(),
+    notes: mapOf(z.string()).optional(),
+    order: mapOf(z.array(z.string())).optional(),
+    favorites: z.array(z.string()).optional(),
+    controller: z.string().nullable().optional(),
+    controllers: z.array(z.string()).optional(),
+  }),
+  vapid: objectOf({ publicKey: z.string().min(1), privateKey: z.string().min(1) }),
+  push: z.array(objectOf({ endpoint: z.string().min(1) })),
+  // Structural validation only: legacy policy-invalid rules restore successfully and are
+  // sanitized/dropped with warnings by AutoApprover load instead of rejecting the whole backup.
+  autoApprove: z.array(z.unknown()).superRefine((items, ctx) => {
+    items.forEach((item, index) => {
+      try {
+        validateAutoRuleStructure(item);
+      } catch (error) {
+        ctx.addIssue({ code: "custom", message: formatError(error), path: [index] });
+      }
+    });
+  }),
+  autoApproveLog: z.array(z.unknown()).superRefine((items, ctx) => {
+    items.forEach((item, index) => {
+      try {
+        validateAutoLogEntry(item);
+      } catch (error) {
+        ctx.addIssue({ code: "custom", message: formatError(error), path: [index] });
+      }
+    });
+  }),
+  settings: objectOf({
+    notify: objectOf({
+      permission: z.boolean().optional(),
+      finished: z.boolean().optional(),
+      error: z.boolean().optional(),
+      updates: z.boolean().optional(),
+    }).optional(),
+  }),
+  held: mapOf(z.array(objectOf({ id, text: z.string(), at: z.string() }))),
+  scratch: objectOf({ text: z.string(), at: z.string().nullable().optional() }),
+  turns: mapOf(objectOf({ startedAt: z.string(), endedAt: z.string() })),
+  "records-notes": z.array(objectOf({ id, title: z.string().optional(), body: z.string().optional() })),
+  "records-ideas": z.array(objectOf({ id, title: z.string().optional(), body: z.string().optional() })),
+  "records-wiki": z.array(objectOf({ id, title: z.string().optional(), content: z.string().optional() })),
+  "records-wiki-history": mapOf(z.array(objectOf({ at: z.string(), title: z.string(), tag: z.string(), content: z.string() }))),
+  favoritesConfig: objectOf({
+    notify: z.boolean().optional(),
+    rules: z
+      .array(objectOf({ id: z.string(), op: z.enum(["send", "stop", "permission", "*"]), agent: z.string(), from: z.string() }))
+      .optional(),
+    scopes: mapOf(objectOf({ wiki: z.array(z.string()) })).optional(),
+    routes: z
+      .array(
+        objectOf({
+          from: z.string(),
+          to: z.string(),
+          kinds: objectOf({ finished: z.boolean(), error: z.boolean(), permission: z.boolean() }),
+        }),
+      )
+      .optional(),
+  }),
+  controllerState: objectOf({
+    pending: z
+      .array(objectOf({ id: z.string(), op: z.unknown(), summary: z.string(), at: z.string(), from: z.string() }))
+      .optional(),
+    log: z.array(objectOf({ at: z.string(), summary: z.string(), result: z.string(), from: z.string() })).optional(),
+  }),
+  automation: objectOf({
+    usageAlert: objectOf({ enabled: z.boolean(), threshold: z.number() }).optional(),
+    schedules: z
+      .array(
+        objectOf({
+          id: z.string(),
+          enabled: z.boolean(),
+          agent: z.string(),
+          text: z.string(),
+          time: z.string(),
+          days: z.array(z.number()),
+          once: z.string().nullable().optional(),
+          mode: z.enum(["queue", "steer", "interrupt"]),
+          lastRun: z.string().nullable().optional(),
+          lastResult: z.string().nullable().optional(),
+        }),
+      )
+      .optional(),
+    snippets: z.array(objectOf({ id: z.string(), title: z.string(), text: z.string() })).optional(),
+    timeZone: z.string().optional(),
+  }),
+  "automation-sent": mapOf(z.string()),
+};
+
+function issueText(error: z.ZodError): string {
+  return error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`).join("; ");
+}
+
+function ownField(object: Record<string, unknown>, key: string): unknown {
+  const descriptor = ownDescriptor(object, key);
+  if (!descriptor) return undefined;
+  if (!("value" in descriptor)) throw backupError("백업 파일에 접근자 속성은 허용되지 않습니다.");
+  return descriptor.value;
+}
+
+/** Validates the whole envelope and every present key's shape without transforming the stored values. */
+export function validateBackup(input: unknown): Backup {
+  if (!isPlainObject(input)) throw backupError("백업 파일이 아닙니다.");
+  const format = ownField(input, "format");
+  const version = ownField(input, "version");
+  const rawData = ownField(input, "data");
+  if (format !== FORMAT || version !== 1 || !isPlainObject(rawData)) throw backupError("백업 파일이 아닙니다.");
+  const createdAt = ownField(input, "createdAt");
+  if (typeof createdAt !== "string" || !createdAt) throw backupError("백업 파일에 생성 시각이 없습니다.");
+  const checksum = ownField(input, "checksum");
+  // Validate canonicalizability once, then check the checksum before key/schema checks so a corrupt
+  // payload is consistently reported as backup_corrupt rather than an incidental shape error.
+  if (checksum !== undefined && typeof checksum !== "string") throw backupError("백업 내용이 손상되었거나 체크섬과 일치하지 않습니다.", 400, "backup_corrupt");
+  const canonical = canonicalJson(rawData);
+  if (checksum !== undefined) {
+    if (!CHECKSUM_PATTERN.test(checksum) || checksum !== createHash("sha256").update(canonical).digest("hex"))
+      throw backupError("백업 내용이 손상되었거나 체크섬과 일치하지 않습니다.", 400, "backup_corrupt");
+  }
+  for (const key of Object.keys(rawData)) {
+    if (!(KEYS as readonly string[]).includes(key)) throw backupError(`알 수 없는 백업 키: ${key}`);
+    if (ownField(rawData, key) === null) throw backupError(`백업의 "${key}" 값은 null일 수 없습니다.`);
+  }
+  const data: Backup["data"] = {};
+  for (const key of KEYS) {
+    const value = ownField(rawData, key);
+    if (value === undefined) continue;
+    const parsed = schemas[key].safeParse(value);
+    if (!parsed.success) throw backupError(`백업의 "${key}" 형식이 올바르지 않습니다: ${issueText(parsed.error)}`);
+    data[key] = value;
+  }
+  return {
+    format: FORMAT,
+    version: 1,
+    createdAt,
+    data,
+    ...(checksum !== undefined ? { checksum } : {}),
+  };
+}
+
+function isCommittedError(error: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof error !== "object" || error === null || seen.has(error)) return false;
+  seen.add(error);
+  const record = error as { committed?: unknown; cause?: unknown; errors?: unknown };
+  try {
+    if (record.committed === true) return true;
+  } catch {
+    return false;
+  }
+  try {
+    if (Array.isArray(record.errors) && record.errors.some((item) => isCommittedError(item, seen))) return true;
+    return record.cause !== undefined && isCommittedError(record.cause, seen);
+  } catch {
+    return false;
+  }
+}
+
+interface RollbackFailure {
+  key: BackupKey;
+  error: string;
+}
+
+function rollbackFailedError(primary: unknown, failures: RollbackFailure[]): Error {
+  const primaryRecord = typeof primary === "object" && primary !== null ? (primary as { statusCode?: unknown; code?: unknown }) : undefined;
+  const originalStatusCode = typeof primaryRecord?.statusCode === "number" ? primaryRecord.statusCode : undefined;
+  const originalCode = typeof primaryRecord?.code === "string" ? primaryRecord.code : undefined;
+  const details = {
+    rollbackFailed: true,
+    failedKeys: failures.map(({ key }) => key),
+    rollbackFailures: failures,
+    ...(originalCode !== undefined ? { originalCode } : {}),
+    ...(originalStatusCode !== undefined ? { originalStatusCode } : {}),
+  };
+  const parts = failures.map(({ key, error }) => `${key}: ${error}`);
+  const error = backupError(
+    `백업 복원을 되돌리지 못했습니다: ${formatError(primary)} (rollback: ${parts.join("; ")})`,
+    originalStatusCode ?? 500,
+    "restore_rollback_failed",
+  );
+  return Object.assign(error, { cause: primary, ...details, detail: details });
+}
+
+/** Writes a previously validated backup transactionally (rolls back earlier keys on failure). */
+export async function importValidatedBackup(storage: Storage, backup: Backup): Promise<string[]> {
+  const present = KEYS.filter((key) => backup.data[key] !== undefined);
+  const previous = new Map<BackupKey, unknown>();
+  for (const key of present) previous.set(key, await storage.get(key));
+  const written: BackupKey[] = [];
+  let currentKey: BackupKey | undefined;
+  try {
+    for (const key of present) {
+      currentKey = key;
+      await storage.set(key, backup.data[key]);
       written.push(key);
+      currentKey = undefined;
     }
   } catch (error) {
-    for (const key of written.reverse()) {
-      if (previous.has(key)) await storage.set(key, previous.get(key)).catch(() => undefined);
+    const rollbackKeys = [...written];
+    // FileStorage.set may throw after rename committed (directory fsync failure); roll that key back too.
+    if (currentKey !== undefined && !rollbackKeys.includes(currentKey) && isCommittedError(error)) rollbackKeys.push(currentKey);
+    const rollbackErrors: RollbackFailure[] = [];
+    for (const key of rollbackKeys.reverse()) {
+      try {
+        const old = previous.get(key);
+        if (old === undefined) await storage.delete(key);
+        else await storage.set(key, old);
+      } catch (rollbackError) {
+        // A committed rollback operation already restored/removed the key even though it reported an error.
+        if (isCommittedError(rollbackError)) continue;
+        rollbackErrors.push({ key, error: formatError(rollbackError) });
+      }
     }
+    if (rollbackErrors.length) throw rollbackFailedError(error, rollbackErrors);
     throw error;
   }
   return written;
+}
+
+/** Writes every key present in the backup transactionally (rolls back earlier keys on failure). */
+export async function importBackup(storage: Storage, input: unknown): Promise<string[]> {
+  return importValidatedBackup(storage, validateBackup(input));
 }
 
 async function s3Client(target: S3Target) {
@@ -128,13 +450,50 @@ async function uploadS3(target: S3Target, name: string, body: string, keep: numb
 
 async function writeDir(dir: string, name: string, body: string, keep: number): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(join(dir, name), body, { mode: 0o600 });
+  const final = join(dir, name);
+  const tmp = join(dir, `.${name}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
+  let created = false;
+  try {
+    handle = await open(tmp, "wx", 0o600);
+    created = true;
+    await handle.writeFile(body, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await rename(tmp, final);
+    created = false;
+    await syncDirectory(dir);
+  } catch (error) {
+    const cleanupErrors: unknown[] = [];
+    if (handle) await handle.close().catch((closeError) => cleanupErrors.push(closeError));
+    if (created) await rm(tmp, { force: true }).catch((removeError) => cleanupErrors.push(removeError));
+    if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], `backup write failed and temp cleanup also failed: ${formatError(error)}`);
+    throw error;
+  }
   const files = (await readdir(dir)).filter((f) => NAME.test(f)).sort();
   for (const old of files.slice(0, Math.max(0, files.length - keep))) await rm(join(dir, old));
 }
 
+let backupQueue: Promise<void> = Promise.resolve();
+
 /** Runs one backup to every configured target. Encrypted with HUB_ENCRYPTION_KEY when it is set. */
-export async function runBackup(
+export function runBackup(
+  storage: Storage,
+  sealer: Sealer,
+  targets: { dir: string | null; s3: S3Target | null },
+  keep: number,
+): Promise<{ name: string; targets: string[] }> {
+  // Serialize runs so a manual run and the daily schedule cannot prune each other's files or race writes.
+  const run = backupQueue.then(() => runBackupOnce(storage, sealer, targets, keep));
+  backupQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function runBackupOnce(
   storage: Storage,
   sealer: Sealer,
   targets: { dir: string | null; s3: S3Target | null },
@@ -156,12 +515,29 @@ export async function runBackup(
   return { name, targets: done };
 }
 
-/** Daily backup, first run a minute after start. */
-export function scheduleBackups(run: () => Promise<unknown>, log: (msg: string, extra?: object) => void): () => void {
-  const tick = () => run().catch((error) => log("backup failed", { error: (error as Error).message }));
+/** Daily backup, first run a minute after start. Cleanup stops timers and waits for an in-flight backup. */
+export function scheduleBackups(run: () => Promise<unknown>, log: (msg: string, extra?: object) => void): () => Promise<void> {
+  let inFlight: Promise<void> | null = null;
+  const tick = () => {
+    if (inFlight) return;
+    const current = Promise.resolve()
+      .then(run)
+      .then(
+        () => undefined,
+        (error) => log("backup failed", { error: (error as Error).message }),
+      )
+      .finally(() => {
+        if (inFlight === current) inFlight = null;
+      });
+    inFlight = current;
+  };
   const first = setTimeout(tick, 60_000);
   const timer = setInterval(tick, 24 * 3600 * 1000);
   first.unref();
   timer.unref();
-  return () => (clearTimeout(first), clearInterval(timer));
+  return async () => {
+    clearTimeout(first);
+    clearInterval(timer);
+    if (inFlight) await inFlight;
+  };
 }

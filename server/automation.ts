@@ -62,7 +62,7 @@ export function zoned(now: Date, timeZone: string): { date: string; time: string
 
 /** Should this schedule run in the minute `now` (it has not run in this minute yet)? */
 export function isDue(s: Schedule, now: Date, timeZone: string): boolean {
-  if (!s.enabled || !/^\d{2}:\d{2}$/.test(s.time)) return false;
+  if (!s.enabled || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time)) return false;
   const z = zoned(now, timeZone);
   if (z.time !== s.time) return false;
   if (s.once) {
@@ -100,6 +100,10 @@ export class Automation {
   /** Usage warnings already sent: key → the reset time they were for (warn again after a reset). */
   private sent: Record<string, string> = {};
   private timer: NodeJS.Timeout | null = null;
+  private usageTimer: NodeJS.Timeout | null = null;
+  private usageFirstTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
+  private readonly inFlight = new Set<Promise<void>>();
 
   constructor(
     private readonly storage: Storage,
@@ -121,6 +125,12 @@ export class Automation {
     this.sent = (await this.storage.get<Record<string, string>>(SENT_KEY)) ?? {};
   }
 
+  /** Clears in-memory config/sent and re-reads storage, then tells browsers (used after a restore). */
+  async reload(): Promise<void> {
+    await this.load();
+    this.hooks.onChange();
+  }
+
   get(): AutomationConfig {
     return structuredClone(this.config);
   }
@@ -139,17 +149,59 @@ export class Automation {
     this.hooks.onChange();
   }
 
+  private track(task: Promise<unknown>): void {
+    const guarded = task
+      .then(() => undefined)
+      .catch((error) => {
+        try {
+          this.hooks.log("automation task failed", { error: (error as Error)?.message ?? String(error) });
+        } catch {
+          // Logging must not create another unhandled rejection.
+        }
+      })
+      .finally(() => {
+        this.inFlight.delete(guarded);
+      });
+    this.inFlight.add(guarded);
+  }
+
   start(): void {
+    this.stopped = false;
+    this.stopTimers();
     // Check schedules at the start of every minute; usage every 5 minutes.
     const tick = () => {
-      void this.runSchedules(new Date());
+      if (this.stopped) return;
+      this.track(this.runSchedules(new Date()));
       this.timer = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 200);
       this.timer.unref();
     };
     this.timer = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 200);
     this.timer.unref();
-    setInterval(() => void this.checkUsage(), 5 * 60_000).unref();
-    setTimeout(() => void this.checkUsage(), 60_000).unref();
+    this.usageTimer = setInterval(() => {
+      if (!this.stopped) this.track(this.checkUsage());
+    }, 5 * 60_000);
+    this.usageTimer.unref();
+    this.usageFirstTimer = setTimeout(() => {
+      this.usageFirstTimer = null;
+      if (!this.stopped) this.track(this.checkUsage());
+    }, 60_000);
+    this.usageFirstTimer.unref();
+  }
+
+  private stopTimers(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.usageTimer) clearInterval(this.usageTimer);
+    this.usageTimer = null;
+    if (this.usageFirstTimer) clearTimeout(this.usageFirstTimer);
+    this.usageFirstTimer = null;
+  }
+
+  /** Stops scheduled work and waits for background tasks already running before storage closes. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.stopTimers();
+    await Promise.all([...this.inFlight]);
   }
 
   async runSchedules(now: Date): Promise<number> {

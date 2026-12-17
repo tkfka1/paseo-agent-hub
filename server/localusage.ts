@@ -217,6 +217,7 @@ export class LocalUsage {
   private readonly cache = new Map<string, { at: number; providers: LocalProvider[]; error?: string }>();
   private readonly running = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private startTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly hosts: () => Array<{ id: string; status: string }>,
@@ -226,12 +227,18 @@ export class LocalUsage {
   start(): void {
     this.timer ??= setInterval(() => this.tick(), 60_000);
     this.timer.unref?.();
-    setTimeout(() => this.tick(), 20_000).unref?.();
+    this.startTimer ??= setTimeout(() => {
+      this.startTimer = null;
+      this.tick();
+    }, 20_000);
+    this.startTimer.unref?.();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.startTimer) clearTimeout(this.startTimer);
+    this.startTimer = null;
   }
 
   /** Asks every online host whose numbers are due. */

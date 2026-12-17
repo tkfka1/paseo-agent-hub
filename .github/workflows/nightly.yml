@@ -6,65 +6,115 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
-  security-events: write
   contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
           cache: npm
       - run: npm ci
       - run: npm run test:mutation
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mutation-report
+          path: reports/mutation
+          if-no-files-found: ignore
+          retention-days: 14
 
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
       - run: npm run audit
 
   restore-drill:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
           cache: npm
       - run: npm ci
-      - run: node --import tsx --test test/backup-drill.test.ts
+      - name: Restore-drill help smoke test
+        run: npm run drill:restore -- --help
+      - name: Backup/restore drill tests (including CLI restore)
+        run: node --import tsx --test test/backup-drill.test.ts
 
   dependency-scan:
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.0
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    # Same policy as CI: OSV is informational for accepted moderate advisories; npm run audit gates high/critical.
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
     with:
       scan-args: |-
         --lockfile=./package-lock.json
       fail-on-vuln: false
+      upload-sarif: true
 
   soak:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm run test:soak
+      - name: Soak test
+        run: |
+          set +e
+          npm run test:soak > soak-report.json 2> soak-report.stderr.log
+          status=$?
+          cat soak-report.json
+          cat soak-report.stderr.log >&2
+          exit "$status"
         env:
           SOAK_DURATION_SEC: "120"
+      - name: Upload soak diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: soak-report
+          path: |
+            soak-report.json
+            soak-report.stderr.log
+          if-no-files-found: warn
+          retention-days: 14
