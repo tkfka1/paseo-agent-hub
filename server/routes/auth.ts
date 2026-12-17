@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter, SESSION_COOKIE, accountProblem, type TokenAuth } from "../auth.js";
-import { actorOf, type AuditLog } from "../audit.js";
+import { actorOf, recordAudit, type AuditLog } from "../audit.js";
 import { config } from "../config.js";
 import { Passkeys, relyingParty } from "../passkeys.js";
 import type { Storage } from "../storage.js";
@@ -46,13 +46,13 @@ export async function authRoutes(app: FastifyInstance, { auth, storage, audit }:
     const ok = "token" in body ? auth.checkToken(body.token) : await auth.checkPassword(body.username, body.password);
     if (!ok) {
       request.log.warn({ ip: request.ip, by: "token" in body ? "token" : "password" }, "login failed");
-      audit.record({ action: "auth.login_failed", actor: "token" in body ? "token" : "password", ip: request.ip });
+      recordAudit(audit, { action: "auth.login_failed", actor: "token" in body ? "token" : "password", ip: request.ip });
       return "token" in body
         ? reply.code(401).send({ error: "토큰이 맞지 않습니다.", code: "invalid_token", detail: null })
         : reply.code(401).send({ error: "아이디 또는 비밀번호가 맞지 않습니다.", code: "invalid_login", detail: null });
     }
     signIn(request, reply);
-    audit.record({ action: "auth.login", actor: "token" in body ? "token" : "password", ip: request.ip });
+    recordAudit(audit, { action: "auth.login", actor: "token" in body ? "token" : "password", ip: request.ip });
     return { authenticated: true };
   });
 
@@ -68,12 +68,12 @@ export async function authRoutes(app: FastifyInstance, { auth, storage, audit }:
     const body = z.object({ response: z.record(z.string(), z.unknown()), name: z.string().max(80).optional() }).parse(request.body);
     const key = await passkeys.register(rp, body.response as never, body.name ?? "");
     request.log.warn({ ip: request.ip, name: key.name }, "passkey added");
-    audit.record({ action: "passkey.added", actor: actorOf(request), ip: request.ip, detail: { name: key.name } });
+    recordAudit(audit, { action: "passkey.added", actor: actorOf(request, auth), ip: request.ip, detail: { name: key.name } });
     return { ok: true, passkey: { id: key.id, name: key.name } };
   });
   app.delete("/api/passkeys/:id", async (request) => {
     const ok = await passkeys.remove((request.params as Record<string, string>).id);
-    if (ok) audit.record({ action: "passkey.removed", actor: actorOf(request), ip: request.ip });
+    if (ok) recordAudit(audit, { action: "passkey.removed", actor: actorOf(request, auth), ip: request.ip });
     return { ok };
   });
   app.post("/api/passkeys/login/options", async (request, reply) => {
@@ -83,16 +83,17 @@ export async function authRoutes(app: FastifyInstance, { auth, storage, audit }:
     return passkeys.authenticationOptions(rp);
   });
   app.post("/api/passkeys/login", async (request, reply) => {
+    if (!loginLimiter.allow(request.ip)) return tooMany(reply);
     const rp = rpOf(request);
     if (!rp) return noRp(reply);
     const body = z.object({ response: z.record(z.string(), z.unknown()) }).parse(request.body);
     if (!(await passkeys.authenticate(rp, body.response as never))) {
       request.log.warn({ ip: request.ip }, "passkey login failed");
-      audit.record({ action: "auth.passkey_login_failed", actor: "passkey", ip: request.ip });
+      recordAudit(audit, { action: "auth.passkey_login_failed", actor: "passkey", ip: request.ip });
       return reply.code(401).send({ error: "패스키로 들어가지 못했습니다.", code: "invalid_passkey", detail: null });
     }
     signIn(request, reply);
-    audit.record({ action: "auth.passkey_login", actor: "passkey", ip: request.ip });
+    recordAudit(audit, { action: "auth.passkey_login", actor: "passkey", ip: request.ip });
     return { authenticated: true };
   });
 
@@ -107,7 +108,7 @@ export async function authRoutes(app: FastifyInstance, { auth, storage, audit }:
     }
     await auth.setAccount(body.username, body.password);
     request.log.warn({ ip: request.ip, username: body.username.trim() }, "login account changed");
-    audit.record({ action: "account.changed", actor: actorOf(request), ip: request.ip, detail: { username: body.username.trim() } });
+    recordAudit(audit, { action: "account.changed", actor: actorOf(request, auth), ip: request.ip, detail: { username: body.username.trim() } });
     signIn(request, reply);
     return { ok: true, username: auth.accountName() };
   });
@@ -115,7 +116,7 @@ export async function authRoutes(app: FastifyInstance, { auth, storage, audit }:
   app.post("/api/sessions/revoke", async (request, reply) => {
     await auth.signOutEverywhere();
     request.log.warn({ ip: request.ip }, "signed out every other session");
-    audit.record({ action: "sessions.revoke_all", actor: actorOf(request), ip: request.ip });
+    recordAudit(audit, { action: "sessions.revoke_all", actor: actorOf(request, auth), ip: request.ip });
     signIn(request, reply);
     return { ok: true };
   });
@@ -128,13 +129,13 @@ export async function authRoutes(app: FastifyInstance, { auth, storage, audit }:
     const ok = await auth.revokeDevice(id);
     if (ok) {
       request.log.warn({ ip: request.ip }, "signed out one device");
-      audit.record({ action: "sessions.revoke_one", actor: actorOf(request), ip: request.ip });
+      recordAudit(audit, { action: "sessions.revoke_one", actor: actorOf(request, auth), ip: request.ip });
     }
     return { ok };
   });
   app.post("/api/logout", async (request, reply) => {
-    await auth.endSession(auth.sessionOf(request.headers));
-    audit.record({ action: "auth.logout", actor: actorOf(request), ip: request.ip });
+    const revoked = await auth.endSession(auth.sessionOf(request.headers));
+    if (revoked) recordAudit(audit, { action: "auth.logout", actor: actorOf(request, auth), ip: request.ip });
     void reply.header("set-cookie", sessionCookie(request, "", 0));
     return { authenticated: false };
   });

@@ -15,10 +15,11 @@ import { AuditLog } from "./audit.js";
 import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
 import { openStorage } from "./storage.js";
-import { readiness } from "./health.js";
+import { registerReadyzRoute } from "./health.js";
 import { createShutdown } from "./lifecycle.js";
-import { metrics } from "./metrics.js";
 import { metricsRoutes } from "./routes/metrics.js";
+import { reconcileHostMetrics, trackHostMetrics, forgetHostMetrics } from "./hostMetrics.js";
+import { registerApiAuth, registerHttpMetrics, registerSecurityHeaders, requestIdOf } from "./http.js";
 import { HostStore } from "./store.js";
 import { authRoutes } from "./routes/auth.js";
 import { hostsRoutes } from "./routes/hosts.js";
@@ -45,10 +46,17 @@ import { RecordStore } from "./records.js";
 import { recordsRoutes } from "./routes/records.js";
 import { automationRoutes } from "./routes/automation.js";
 import { auditRoutes } from "./routes/audit.js";
+import { HubSettingsStore } from "./settings.js";
 
 type Any = Record<string, any>;
 
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: config.trustProxy as any, bodyLimit: 8 * 1024 * 1024, forceCloseConnections: true });
+const app = Fastify({
+  logger: { level: process.env.LOG_LEVEL ?? "info" },
+  trustProxy: config.trustProxy as any,
+  bodyLimit: 8 * 1024 * 1024,
+  forceCloseConnections: true,
+  genReqId: (request) => requestIdOf(request.headers["x-request-id"]),
+});
 const storage = await openStorage({
   databaseUrl: config.databaseUrl,
   oracle: config.oracle,
@@ -61,33 +69,21 @@ app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }
 const manager = new HostManager(new HostStore(storage));
 const audit = new AuditLog(storage, (msg, extra) => app.log.warn(extra ?? {}, msg));
 await audit.load();
-const lastHostDrops = new Map<string, number>();
-manager.on("host", (host: Any) => {
-  const id = String(host.id ?? "");
-  if (!id) return;
-  metrics.hostOnline.set(host.status === "online" ? 1 : 0, { host: id });
-  const drops = Number(host.health?.drops ?? 0);
-  const previous = lastHostDrops.get(id) ?? 0;
-  if (drops > previous) metrics.hostDrops.inc({ host: id }, drops - previous);
-  lastHostDrops.set(id, drops);
-});
-manager.on("host_rm", (payload: Any) => {
-  const id = String(payload.hostId ?? "");
-  if (!id) return;
-  metrics.hostOnline.set(0, { host: id });
-  lastHostDrops.delete(id);
-});
+manager.on("host", (host: Any) => trackHostMetrics(host));
+manager.on("host_rm", (payload: Any) => forgetHostMetrics(String(payload.hostId ?? "")));
 const boards = new BoardStore(storage);
 const thumbs = new ThumbStore(storage);
 
 const localUsage = new LocalUsage(() => manager.hosts(), (id) => manager.connection(id));
 localUsage.start();
-const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg), audit);
+const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg), {}, audit);
 const notifier = new Notifier(
   storage,
   (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
   (msg, extra) => app.log.warn(extra ?? {}, msg),
 );
+const settings = new HubSettingsStore(storage, (value) => notifier.setFilter((kind) => value.notify[kind]));
+await settings.load();
 /** Boards changes go to every browser through the same event bus as host updates. */
 const publishBoards = () => manager.emit("boards", boards.get());
 
@@ -105,50 +101,9 @@ if (generated) {
   app.log.info({ tokenFile }, "access token loaded from file");
 }
 
-/** Static files and the login endpoint are public; everything else under /api needs a session. */
-const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout", "/api/version", "/api/passkeys/login/options", "/api/passkeys/login"]);
-// Security headers for every response. The UI is one bundled script and its own styles, talks only to
-// this origin (HTTP and WebSocket), shows images from here or data:/blob: URLs, and is never framed.
-app.addHook("onSend", async (request, reply, payload) => {
-  const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "").split(",")[0].trim();
-  const ws = /^[\w.:[\]-]+$/.test(host) ? ` wss://${host} ws://${host}` : "";
-  // A route that set its own policy (the PDF view) keeps it.
-  if (reply.getHeader("content-security-policy")) return payload;
-  reply.header(
-    "content-security-policy",
-    [
-      "default-src 'self'",
-      "script-src 'self'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
-      "font-src 'self' data:",
-      `connect-src 'self'${ws}`,
-      "worker-src 'self'",
-      "manifest-src 'self'",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-    ].join("; "),
-  );
-  reply.header("x-content-type-options", "nosniff");
-  reply.header("x-frame-options", "DENY");
-  reply.header("referrer-policy", "no-referrer");
-  reply.header("x-request-id", request.id);
-  // Microphone for 말로 입력 on this site only (no other origin, no frames from elsewhere).
-  reply.header("permissions-policy", "camera=(), microphone=(self), geolocation=()");
-  return payload;
-});
-
-app.addHook("onRequest", async (request, reply) => {
-  const url = request.url.split("?")[0];
-  if (!url.startsWith("/api/") || PUBLIC_API.has(url)) return;
-  if (auth.isAuthorized(request.headers)) {
-    auth.seen(auth.sessionOf(request.headers), request.headers["user-agent"], request.ip);
-    return;
-  }
-  return reply.code(401).send({ error: "로그인이 필요합니다.", code: "unauthorized", detail: null });
-});
+// Security headers, /api auth and HTTP response metrics are shared helpers (tested in test/http-hooks.test.ts).
+registerSecurityHeaders(app);
+registerApiAuth(app, auth);
 
 app.setErrorHandler((error: Any, request, reply) => {
   if (error instanceof z.ZodError) {
@@ -160,31 +115,22 @@ app.setErrorHandler((error: Any, request, reply) => {
   void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
 });
 
-// HTTP metrics: route patterns (not raw URLs) keep label cardinality bounded.
-app.addHook("onResponse", async (request, reply) => {
-  const route = String((request as Any).routeOptions?.url ?? "unmatched");
-  const method = request.method;
-  metrics.httpRequests.inc({ method, route, status: String(reply.statusCode) });
-  metrics.httpDuration.observe(reply.elapsedTime / 1000, { method, route });
-});
+registerHttpMetrics(app);
 
 // Timelines and the state are JSON that shrinks 5-10x; compress anything over 1 KB.
 await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ["br", "gzip"], brotliOptions: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } } });
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
 app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
-app.get("/readyz", async (_request, reply) => {
-  const result = await readiness(storage);
-  return reply.code(result.ok ? 200 : 503).send(result);
-});
+await registerReadyzRoute(app, { storage, log: (message, extra) => app.log.warn(extra ?? {}, message) });
 await metricsRoutes(app);
-// 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API above).
+// 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API in server/http.ts).
 await authRoutes(app, { auth, storage, audit });
 
 // ---- routes, by area (server/routes/) ------------------------------------
 const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }));
 await records.load();
-const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records);
+const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records, audit);
 await controller.load();
 controller.start();
 const timelineCache = new TimelineCache(manager, boards);
@@ -202,7 +148,7 @@ const automation = new Automation(storage, manager, {
 });
 await automation.load();
 automation.start();
-const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation, audit };
+const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation, settings, audit };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);
 await backupRoutes(app, ctx);
@@ -244,6 +190,7 @@ manager.on("held", (items) => void storage.set("held", items).catch(() => {}));
 manager.turns.load(await storage.get("turns"));
 manager.on("turns", (items) => void storage.set("turns", items).catch(() => {}));
 await manager.start();
+reconcileHostMetrics(manager.hosts());
 await notifier.start(manager);
 await autoApprover.start();
 const versions = new VersionWatcher(storage, {
@@ -262,6 +209,7 @@ const shutdown = createShutdown({
     { name: "versions", run: () => versions.stop() },
     { name: "http", run: () => app.close() },
     { name: "hosts", run: () => manager.stop() },
+    { name: "host-metrics", run: () => reconcileHostMetrics([]) },
     { name: "audit", run: () => audit.flush() },
     { name: "storage", run: () => storage.close() },
   ],

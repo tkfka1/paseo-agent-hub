@@ -11,6 +11,8 @@ export interface Storage {
   readonly kind: string;
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
+  /** Removes a key so a later get returns undefined. Used by backup rollback and storage tools. */
+  delete(key: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -37,16 +39,104 @@ export class Sealer {
   }
 }
 
+const TEMP_FILE = /\.json\.\d+\.[0-9a-f]+\.tmp$|\.json\.\d+\.tmp$/;
+const STALE_TEMP_MS = 60 * 60 * 1000;
+
+/** Durably flush a directory entry after rename/unlink where the platform and filesystem support it. */
+export async function syncDirectory(dir: string): Promise<void> {
+  let handle: Awaited<ReturnType<typeof fs.open>>;
+  try {
+    handle = await fs.open(dir, "r");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EINVAL" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "EISDIR" || code === "EPERM" || code === "ENOSYS") return;
+    throw error;
+  }
+  try {
+    await handle.sync();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EINVAL" && code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "EISDIR" && code !== "EPERM" && code !== "ENOSYS") throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
 class FileStorage implements Storage {
   readonly kind = "file";
+  /** Writes/deletes to one key run in call order; different keys can proceed in parallel. */
+  private readonly writes = new Map<string, Promise<void>>();
+  private closed = false;
   constructor(
     private readonly dir: string,
     private readonly sealer: Sealer,
   ) {}
+  private ensureOpen(): void {
+    if (this.closed) throw new Error("File storage is closed");
+  }
   private file(key: string) {
     return path.join(this.dir, `${key}.json`);
   }
+  async init(): Promise<void> {
+    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+    // mkdir does not tighten permissions of an existing directory.
+    await fs.chmod(this.dir, 0o700);
+    const now = Date.now();
+    for (const name of await fs.readdir(this.dir)) {
+      if (!TEMP_FILE.test(name)) continue;
+      const full = path.join(this.dir, name);
+      try {
+        const info = await fs.stat(full);
+        if (!info.isFile() || now - info.mtimeMs < STALE_TEMP_MS) continue;
+        await fs.rm(full, { force: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  }
+  private enqueue(key: string, task: () => Promise<void>): Promise<void> {
+    const previous = this.writes.get(key) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(task);
+    this.writes.set(key, run);
+    return run.finally(() => {
+      if (this.writes.get(key) === run) this.writes.delete(key);
+    });
+  }
+  private async writeFile(file: string, body: string): Promise<void> {
+    // A unique temp name per write: concurrent saves must not share a temp file or replace one another.
+    const tmp = `${file}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+    let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
+    let created = false;
+    try {
+      await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+      handle = await fs.open(tmp, "wx", 0o600);
+      created = true;
+      await handle.writeFile(body, "utf8");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.rename(tmp, file);
+      created = false;
+      try {
+        await syncDirectory(this.dir);
+      } catch (error) {
+        // The rename already committed the new value; surface the durability failure without
+        // pretending the write was rolled back (callers must not restore an older in-memory value).
+        throw Object.assign(new Error(`FileStorage.set committed "${file}" but directory sync failed: ${(error as Error).message}`), {
+          cause: error,
+          committed: true,
+        });
+      }
+    } catch (error) {
+      const cleanupErrors: unknown[] = [];
+      if (handle) await handle.close().catch((closeError) => cleanupErrors.push(closeError));
+      if (created) await fs.rm(tmp, { force: true }).catch((removeError) => cleanupErrors.push(removeError));
+      if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], `FileStorage.set failed and temp cleanup also failed: ${(error as Error).message}`);
+      throw error;
+    }
+  }
   async get<T>(key: string): Promise<T | undefined> {
+    this.ensureOpen();
     try {
       return JSON.parse(this.sealer.open((await fs.readFile(this.file(key), "utf8")).trim())) as T;
     } catch (error) {
@@ -55,26 +145,24 @@ class FileStorage implements Storage {
     }
   }
   async set(key: string, value: unknown): Promise<void> {
-    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
-    const body = `${this.sealer.seal(JSON.stringify(value, null, 2))}\n`;
+    this.ensureOpen();
+    // Snapshot and serialize synchronously before any await so callers can reuse/mutate objects.
     const file = this.file(key);
-    // A unique temp name per write: concurrent saves of the same key must not share a temp file.
-    const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-    let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
-    try {
-      handle = await fs.open(tmp, "w", 0o600);
-      await handle.writeFile(body, "utf8");
-      await handle.sync();
-      await handle.close();
-      handle = null;
-      await fs.rename(tmp, file);
-    } catch (error) {
-      if (handle) await handle.close().catch(() => undefined);
-      await fs.rm(tmp, { force: true }).catch(() => undefined);
-      throw error;
-    }
+    const body = `${this.sealer.seal(JSON.stringify(value, null, 2))}\n`;
+    await this.enqueue(key, () => this.writeFile(file, body));
   }
-  async close(): Promise<void> {}
+  async delete(key: string): Promise<void> {
+    this.ensureOpen();
+    const file = this.file(key);
+    await this.enqueue(key, async () => {
+      await fs.rm(file, { force: true });
+      await syncDirectory(this.dir);
+    });
+  }
+  async close(): Promise<void> {
+    this.closed = true;
+    await Promise.allSettled([...this.writes.values()]);
+  }
 }
 
 const TABLE = "agent_hub_kv";
@@ -104,6 +192,9 @@ class SqliteStorage implements Storage {
     this.db
       .prepare(`INSERT INTO ${TABLE} (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
       .run(key, this.sealer.seal(JSON.stringify(value)));
+  }
+  async delete(key: string): Promise<void> {
+    this.db.prepare(`DELETE FROM ${TABLE} WHERE k = ?`).run(key);
   }
   async close(): Promise<void> {
     this.db.close();
@@ -150,6 +241,9 @@ class MySqlStorage implements Storage {
       this.sealer.seal(JSON.stringify(value)),
     ]);
   }
+  async delete(key: string): Promise<void> {
+    await this.pool.query(`DELETE FROM ${TABLE} WHERE k = ?`, [key]);
+  }
   async close(): Promise<void> {
     await this.pool.end();
   }
@@ -176,6 +270,9 @@ class PostgresStorage implements Storage {
       `INSERT INTO ${TABLE} (k, v, updated_at) VALUES ($1, $2, now()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()`,
       [key, this.sealer.seal(JSON.stringify(value))],
     );
+  }
+  async delete(key: string): Promise<void> {
+    await this.pool.query(`DELETE FROM ${TABLE} WHERE k = $1`, [key]);
   }
   async close(): Promise<void> {
     await this.pool.end();
@@ -226,6 +323,9 @@ class SqlServerStorage implements Storage {
          WHEN NOT MATCHED THEN INSERT (k, v) VALUES (@k, @v);`,
       );
   }
+  async delete(key: string): Promise<void> {
+    await this.pool.request().input("k", this.sql.NVarChar(64), key).query(`DELETE FROM ${TABLE} WHERE k = @k`);
+  }
   async close(): Promise<void> {
     await this.pool.close();
   }
@@ -254,6 +354,9 @@ class MongoStorage implements Storage {
   async set(key: string, value: unknown): Promise<void> {
     await this.coll.updateOne({ _id: key }, { $set: { v: this.sealer.seal(JSON.stringify(value)), updatedAt: new Date() } }, { upsert: true });
   }
+  async delete(key: string): Promise<void> {
+    await this.coll.deleteOne({ _id: key });
+  }
   async close(): Promise<void> {
     await this.client.close();
   }
@@ -279,6 +382,9 @@ class RedisStorage implements Storage {
   }
   async set(key: string, value: unknown): Promise<void> {
     await this.client.set(`${TABLE}:${key}`, this.sealer.seal(JSON.stringify(value)));
+  }
+  async delete(key: string): Promise<void> {
+    await this.client.del(`${TABLE}:${key}`);
   }
   async close(): Promise<void> {
     await this.client.quit();
@@ -391,6 +497,12 @@ class OracleStorage implements Storage {
     });
   }
 
+  async delete(key: string): Promise<void> {
+    await this.run(async (c) => {
+      await c.execute(`DELETE FROM ${TABLE} WHERE k = :k`, { k: key }, { autoCommit: true });
+    });
+  }
+
   async close(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
     await this.pool.close(5);
@@ -422,7 +534,11 @@ export async function openStorage(options: {
   const sealer = new Sealer(options.encryptionKey);
   if (options.oracle) return OracleStorage.open(options.oracle, sealer, options.log);
   const url = options.databaseUrl;
-  if (!url) return new FileStorage(options.dataDir, sealer);
+  if (!url) {
+    const storage = new FileStorage(options.dataDir, sealer);
+    await storage.init();
+    return storage;
+  }
   const scheme = url.slice(0, url.indexOf(":")).toLowerCase();
   switch (scheme) {
     case "sqlite":

@@ -134,15 +134,19 @@ export class TokenAuth {
     return true;
   }
 
-  /** Logout: this cookie is done, even if someone kept a copy. */
-  async endSession(value: string | undefined): Promise<void> {
+  /** Logout: this cookie is done, even if someone kept a copy. Returns true only when a session was revoked. */
+  async endSession(value: string | undefined): Promise<boolean> {
     const id = this.idOf(value);
-    if (id && this.checkSession(value)) {
-      const d = this.devices.get(id);
-      if (d) d.revoked = true;
-      else this.devices.set(id, { id, device: "", ip: "", createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), expires: Number(value!.split(".")[1]), epoch: this.epoch(), revoked: true });
-      await this.storage?.set("sessions", [...this.devices.values()]);
+    if (!id || !this.checkSession(value)) return false;
+    const d = this.devices.get(id);
+    if (d) {
+      if (d.revoked) return false;
+      d.revoked = true;
+    } else {
+      this.devices.set(id, { id, device: "", ip: "", createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), expires: Number(value!.split(".")[1]), epoch: this.epoch(), revoked: true });
     }
+    await this.storage?.set("sessions", [...this.devices.values()]);
+    return true;
   }
 
   hasAccount(): boolean {
@@ -254,21 +258,70 @@ export class TokenAuth {
     return version === "v2" && epoch === this.epoch() && !this.devices.get(body.split(".")[3])?.revoked;
   }
 
+  /** Case-insensitive header lookup, including duplicate headers supplied as an array. */
+  private headerOf(headers: Record<string, unknown>, name: string): unknown {
+    if (Object.prototype.hasOwnProperty.call(headers, name)) return readHeader(headers, name);
+    const lower = name.toLowerCase();
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === lower) return readHeader(headers, key);
+    }
+    return undefined;
+  }
+
+  /**
+   * The Bearer token from Authorization, accepting case-insensitive schemes and header arrays.
+   * Conflicting duplicate Bearer credentials are rejected rather than picking one.
+   */
+  private bearerTokenOf(headers: Record<string, unknown>): string | null {
+    const raw = this.headerOf(headers, "authorization");
+    const values = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+    const tokens: string[] = [];
+    for (const value of values) {
+      if (typeof value !== "string") continue;
+      const match = /^Bearer[ \t]+(.+)$/i.exec(value.trim());
+      if (!match) continue;
+      const token = match[1].trim();
+      if (token) tokens.push(token);
+    }
+    if (!tokens.length) return null;
+    if (tokens.some((token) => token !== tokens[0])) return null;
+    return tokens[0];
+  }
+
   /** The session cookie in these headers, when it is valid. */
   sessionOf(headers: Record<string, string | string[] | undefined>): string | undefined {
-    const value = readCookie(headers.cookie, SESSION_COOKIE);
+    const value = this.sessionCookieValue(headers);
     return this.checkSession(value) ? value : undefined;
   }
 
   /** Accepts a session cookie or `Authorization: Bearer <token>` (for scripts). */
   isAuthorized(headers: Record<string, string | string[] | undefined>): boolean {
-    const auth = headers.authorization;
-    if (typeof auth === "string" && auth.startsWith("Bearer ") && this.checkToken(auth.slice(7))) return true;
-    return this.checkSession(readCookie(headers.cookie, SESSION_COOKIE));
+    const bearer = this.bearerTokenOf(headers as Record<string, unknown>);
+    if (bearer !== null && this.checkToken(bearer)) return true;
+    return this.checkSession(this.sessionCookieValue(headers));
+  }
+
+  private sessionCookieValue(headers: Record<string, unknown>): string | undefined {
+    const cookie = this.headerOf(headers, "cookie");
+    return readCookie(Array.isArray(cookie) ? cookie.filter((v): v is string => typeof v === "string") : typeof cookie === "string" ? cookie : undefined, SESSION_COOKIE);
+  }
+
+  /** The actor derived from the credential that actually authenticated the request. */
+  actorOf(headers: Record<string, string | string[] | undefined>): "token" | "session" {
+    const bearer = this.bearerTokenOf(headers as Record<string, unknown>);
+    return bearer !== null && this.checkToken(bearer) ? "token" : "session";
   }
 
   private sign(body: string): string {
     return createHmac("sha256", this.key).update(body).digest("base64url");
+  }
+}
+
+function readHeader(headers: Record<string, unknown>, key: string): unknown {
+  try {
+    return headers[key];
+  } catch {
+    return undefined;
   }
 }
 
@@ -281,7 +334,8 @@ export function readCookie(header: string | string[] | undefined, name: string):
       const value = rest.join("=");
       try {
         return decodeURIComponent(value);
-      } catch {
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
         return value;
       }
     }

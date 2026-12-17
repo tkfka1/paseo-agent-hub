@@ -34,10 +34,14 @@ export class HostConnection {
   readonly agents = new Map<string, AgentView>();
   readonly workspaces = new Map<string, WorkspaceView>();
   private client: ReturnType<typeof createHostClient> | null = null;
+  private readonly closedClients = new WeakSet<object>();
   private releases: Array<() => unknown> = [];
+  private teardownChain: Promise<void> = Promise.resolve();
   private stopped = false;
   private retryTimer: NodeJS.Timeout | null = null;
   private attempt = 0;
+  /** Bumped by start/stop/password teardown so stale async connect/directory work cannot resurrect state. */
+  private epoch = 0;
   private pingTimer: NodeJS.Timeout | null = null;
   private providerTimer: NodeJS.Timeout | null = null;
   /** When providers were last refreshed by the hub, and what was still not ready. */
@@ -109,9 +113,11 @@ export class HostConnection {
     this.stopPings();
     const beat = async () => {
       const c = this.client as Any;
+      const epoch = this.epoch;
       if (!c?.ping || this.status !== "online") return;
       try {
         const r = await c.ping({ timeoutMs: 10_000 });
+        if (!this.isCurrent(epoch, c) || this.status !== "online") return;
         this.pings = [...this.pings, Math.round(r.rttMs)].slice(-10);
         const sorted = [...this.pings].sort((a, b) => a - b);
         this.health.latencyMs = Math.round(r.rttMs);
@@ -138,17 +144,20 @@ export class HostConnection {
   }
   async refreshProviders(): Promise<{ notReady: string[] }> {
     let notReady: string[] = [];
+    const api = this.api;
+    const epoch = this.epoch;
     try {
-      if (!this.api || this.status !== "online") return { notReady };
-      await this.api.providers.refresh();
-      const snap: Any = await (this.api.providers as Any).waitForReady({ timeoutMs: 45_000 }).catch(() => this.api!.providers.snapshot());
+      if (!api || this.status !== "online") return { notReady };
+      await api.providers.refresh();
+      const snap: Any = await (api.providers as Any).waitForReady({ timeoutMs: 45_000 }).catch(() => api.providers.snapshot());
+      if (!this.isCurrent(epoch, this.client) || this.status !== "online") return { notReady };
       notReady = ((snap?.entries ?? []) as Any[]).filter((e) => e.enabled !== false && (e.status === "error" || e.status === "loading")).map((e) => e.provider);
       this.providerRefresh = { at: new Date().toISOString(), notReady };
       this.emit("providers", { hostId: this.saved.id });
     } catch {
       /* try again on the next round */
     } finally {
-      if (this.status === "online") this.scheduleProviderRefresh(notReady.length ? 30 * 60_000 : 6 * 3_600_000);
+      if (this.isCurrent(epoch, this.client) && this.status === "online") this.scheduleProviderRefresh(notReady.length ? 30 * 60_000 : 6 * 3_600_000);
     }
     return { notReady };
   }
@@ -169,14 +178,49 @@ export class HostConnection {
 
   private scheduleRetry(): void {
     if (this.stopped) return;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.attempt, 5));
     this.attempt += 1;
-    this.retryTimer = setTimeout(() => void this.connect(), delay);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.connect();
+    }, delay);
+  }
+
+  private isCurrent(epoch: number, client?: unknown): boolean {
+    return !this.stopped && this.epoch === epoch && (client === undefined || this.client === client);
+  }
+
+  private async closeClient(client: Any | null): Promise<void> {
+    if (!client || this.closedClients.has(client)) return;
+    this.closedClients.add(client);
+    try {
+      await client.close?.();
+    } catch {
+      /* already closed */
+    }
+  }
+
+  private clearDirectory(): void {
+    const hadAgents = this.agents.size > 0;
+    const hadWorkspaces = this.workspaces.size > 0;
+    this.agents.clear();
+    this.workspaces.clear();
+    for (const timer of this.previewQueue.values()) clearTimeout(timer);
+    this.previewQueue.clear();
+    if (hadAgents) this.emit("agents", { hostId: this.saved.id, agents: [] });
+    if (hadWorkspaces) this.emit("workspaces", { hostId: this.saved.id, workspaces: [] });
   }
 
   private async connect(): Promise<void> {
     if (this.stopped) return;
+    const epoch = ++this.epoch;
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     await this.teardown();
+    if (!this.isCurrent(epoch)) return;
     this.setStatus("connecting");
     const client = this.make.client(this.saved.connection, {
       clientId: `agent-hub-web-${this.saved.id}`,
@@ -188,54 +232,83 @@ export class HostConnection {
     try {
       await client.connect();
     } catch (error) {
-      await this.teardown();
+      if (this.client === client) await this.teardown();
+      else await this.closeClient(client);
+      if (!this.isCurrent(epoch)) return;
       const auth = authFailureOf(error);
       this.authFailure = auth;
       this.setStatus(auth ? "error" : "offline", connectionFailureMessage(error));
       if (!auth) this.scheduleRetry();
       return;
     }
-    if (this.stopped || this.client !== client) return;
-    this.attempt = 0;
+    if (!this.isCurrent(epoch, client)) {
+      if (this.client === client) await this.teardown();
+      else await this.closeClient(client);
+      return;
+    }
     this.authFailure = null;
     const info: Any | null = client.getLastServerInfoMessage();
     this.serverId = info?.serverId ?? null;
     this.hostname = info?.hostname ?? null;
     this.version = info?.version ?? info?.daemonVersion ?? null;
     this.api = this.make.api(client as any);
-    this.releases.push(
-      client.subscribeConnectionStatus((state: Any) => {
-        if (this.client !== client) return;
-        if (state.status === "connected") {
-          this.authFailure = null;
-          this.setStatus("online");
+    let ready = false;
+    let disconnectedBeforeReady = false;
+    const unsubscribeStatus = client.subscribeConnectionStatus((state: Any) => {
+      if (!this.isCurrent(epoch, client)) return;
+      if (state.status === "connected") {
+        this.authFailure = null;
+        if (ready) this.setStatus("online");
+      } else if (state.status === "connecting") {
+        if (ready) this.setStatus("connecting");
+      } else if (state.status === "disconnected") {
+        const auth: AuthFailure | null =
+          state.reason === "Password required" ? "password_required" : state.reason === "Incorrect password" ? "incorrect_password" : null;
+        if (auth) {
+          // The password changed on the daemon. Stop retrying and ask for the new one.
+          this.authFailure = auth;
+          this.setStatus("error", connectionFailureMessage({ reason: auth }));
+          this.epoch += 1;
+          void this.teardown();
+        } else {
+          if (!ready) disconnectedBeforeReady = true;
+          this.setStatus("offline", state.reason ? connectionFailureMessage(new Error(state.reason)) : null);
         }
-        else if (state.status === "connecting") this.setStatus("connecting");
-        else if (state.status === "disconnected") {
-          const auth: AuthFailure | null =
-            state.reason === "Password required" ? "password_required" : state.reason === "Incorrect password" ? "incorrect_password" : null;
-          if (auth) {
-            // The password changed on the daemon. Stop retrying and ask for the new one.
-            this.authFailure = auth;
-            this.setStatus("error", connectionFailureMessage({ reason: auth }));
-            void this.teardown();
-          } else {
-            this.setStatus("offline", state.reason ? connectionFailureMessage(new Error(state.reason)) : null);
-          }
-        }
-      }),
-    );
+      }
+    });
+    this.releases.push(unsubscribeStatus);
     try {
-      await this.observeDirectory(this.api);
-      void this.loadProviderFamilies();
-      this.setStatus("online");
+      const directoryReady = await this.observeDirectory(this.api, () => this.isCurrent(epoch, client));
+      if (!directoryReady || disconnectedBeforeReady || !this.isCurrent(epoch, client)) {
+        if (this.client === client) await this.teardown();
+        else await this.closeClient(client);
+        if (this.isCurrent(epoch) && disconnectedBeforeReady) {
+          this.setStatus("offline", this.error ?? null);
+          this.scheduleRetry();
+        }
+        return;
+      }
     } catch (error) {
-      if (this.client !== client) return;
+      if (this.client === client) await this.teardown();
+      else await this.closeClient(client);
+      if (!this.isCurrent(epoch)) return;
+      const auth = authFailureOf(error);
+      this.authFailure = auth;
       // Connected but the first directory read failed (daemon restarting, transient error): start over.
-      this.setStatus("error", error instanceof Error ? error.message : String(error));
-      await this.teardown();
-      this.scheduleRetry();
+      this.setStatus("error", auth ? connectionFailureMessage(error) : error instanceof Error ? error.message : String(error));
+      if (!auth) this.scheduleRetry();
+      return;
     }
+    if (!this.isCurrent(epoch, client)) {
+      if (this.client === client) await this.teardown();
+      else await this.closeClient(client);
+      return;
+    }
+    this.attempt = 0;
+    this.authFailure = null;
+    ready = true;
+    this.setStatus("online");
+    void this.loadProviderFamilies(client, epoch);
   }
 
   private readonly previews = new Map<string, { updatedAt: string; value: AgentView["preview"] }>();
@@ -461,13 +534,14 @@ export class HostConnection {
   }
 
   /** Which providers can steer: built-in ones that can, and configured ones that extend them. */
-  private async loadProviderFamilies(): Promise<void> {
+  private async loadProviderFamilies(client: Any, epoch: number): Promise<void> {
     try {
-      const r = (await this.client?.getDaemonConfig()) as { config?: { providers?: Record<string, { extends?: string }> } } | undefined;
+      const r = (await client.getDaemonConfig()) as { config?: { providers?: Record<string, { extends?: string }> } } | undefined;
+      if (!this.isCurrent(epoch, client)) return;
       this.steerProviders = steerProvidersOf(r?.config?.providers ?? {}, [...new Set([...this.agents.values()].map((a) => a.provider))]);
       this.emit("host", this.view());
     } catch {
-      this.steerProviders = null;
+      if (this.isCurrent(epoch, client)) this.steerProviders = null;
     }
   }
 
@@ -594,14 +668,41 @@ export class HostConnection {
     await this.client.updateAgent(agentId, { name });
   }
 
-  private async observeDirectory(api: PaseoApi): Promise<void> {
+  private async observeDirectory(api: PaseoApi, isCurrent: () => boolean): Promise<boolean> {
     const hostId = this.saved.id;
+    const release = async (subscription: Any | null | undefined) => {
+      if (!subscription?.release) return;
+      try {
+        await subscription.release();
+      } catch {
+        /* subscription already gone */
+      }
+    };
     const agents = await api.agents.list({
       subscribe: {},
       filter: { statuses: ALL_STATUSES } as any,
       page: { limit: 200 },
     } as any);
+    if (!isCurrent()) {
+      await release(agents.subscription);
+      return false;
+    }
+    let workspaces: Any;
+    try {
+      workspaces = await api.workspaces.list({ subscribe: {} } as any);
+    } catch (error) {
+      await release(agents.subscription);
+      throw error;
+    }
+    if (!isCurrent()) {
+      await release(agents.subscription);
+      await release(workspaces.subscription);
+      return false;
+    }
+    // Both directory halves are in hand: apply and subscribe together, with no await in between,
+    // so a stop/password teardown cannot leave half-applied state or a subscription outside releases.
     const applyAgents = (entries: Any[]) => {
+      if (!isCurrent()) return;
       this.agents.clear();
       for (const entry of entries) this.agents.set(entry.agent.id, this.withPreview(toAgentView(hostId, entry.agent)));
       for (const view of this.agents.values()) this.queuePreview(view);
@@ -609,11 +710,10 @@ export class HostConnection {
       this.emit("host", this.view());
     };
     applyAgents(agents.entries);
-    this.queue.resumeHeld();
     agents.subscription.subscribe({
       snapshot: ({ entries }: Any) => applyAgents(entries),
       update: (message: Any) => {
-        if (message.type !== "agent_update") return;
+        if (!isCurrent() || message.type !== "agent_update") return;
         const payload = message.payload;
         if (payload.kind === "upsert") {
           const view = toAgentView(hostId, payload.agent);
@@ -640,8 +740,8 @@ export class HostConnection {
     } as any);
     this.releases.push(() => agents.subscription.release());
 
-    const workspaces = await api.workspaces.list({ subscribe: {} } as any);
     const applyWorkspaces = (entries: Any[]) => {
+      if (!isCurrent()) return;
       this.workspaces.clear();
       for (const ws of entries) this.workspaces.set(ws.id, toWorkspaceView(hostId, ws));
       this.emit("workspaces", { hostId, workspaces: [...this.workspaces.values()] });
@@ -650,7 +750,7 @@ export class HostConnection {
     workspaces.subscription.subscribe({
       snapshot: ({ entries }: Any) => applyWorkspaces(entries),
       update: (message: Any) => {
-        if (message.type !== "workspace_update") return;
+        if (!isCurrent() || message.type !== "workspace_update") return;
         const payload = message.payload;
         if (payload.kind === "upsert") this.workspaces.set(payload.workspace.id, toWorkspaceView(hostId, payload.workspace));
         else if (payload.kind === "remove") this.workspaces.delete(payload.id);
@@ -658,32 +758,46 @@ export class HostConnection {
       },
     } as any);
     this.releases.push(() => workspaces.subscription.release());
+    this.queue.resumeHeld();
+    return true;
   }
 
-  private async teardown(): Promise<void> {
-    for (const release of this.releases.splice(0)) {
-      try {
-        await release();
-      } catch {
-        /* already gone */
-      }
-    }
-    this.queue.reset();
+  private teardown(): Promise<void> {
+    const releases = this.releases.splice(0);
     const client = this.client;
     this.client = null;
     this.api = null;
-    if (client) await client.close().catch(() => undefined);
+    this.queue.reset();
+    this.clearDirectory();
+    const task = this.teardownChain.then(async () => {
+      for (const release of releases) {
+        try {
+          await release();
+        } catch {
+          /* subscription already gone */
+        }
+      }
+      await this.closeClient(client);
+    });
+    this.teardownChain = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.epoch += 1;
     this.stopPings();
-    if (this.providerTimer) clearTimeout(this.providerTimer);
-    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.providerTimer) {
+      clearTimeout(this.providerTimer);
+      this.providerTimer = null;
+    }
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     await this.teardown();
-    const hadAgents = this.agents.size > 0;
-    this.agents.clear();
-    this.workspaces.clear();
-    if (hadAgents) this.emit("agents", { hostId: this.saved.id, agents: [] });
   }
 }

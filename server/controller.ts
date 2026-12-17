@@ -19,6 +19,7 @@ import type { HostManager } from "./hostManager.js";
 import { questionText, quotaOf, type AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
+import { recordAudit, type AuditLog } from "./audit.js";
 
 /** The fields of a pending permission the controller reads. */
 type PermissionLike = { id: string; kind?: string; name?: string; title?: string };
@@ -48,6 +49,8 @@ export class FavoritesController {
   private autoRounds = new Map<string, number>();
   private busy = new Set<string>();
   private last = new Map<string, string>();
+  /** Bumped on reload so in-flight controller work does not mutate restored state. */
+  private generation = 0;
 
   constructor(
     private readonly manager: HostManager,
@@ -55,19 +58,41 @@ export class FavoritesController {
     private readonly onChange: () => void,
     private readonly storage?: Storage,
     private readonly records?: RecordStore,
+    private readonly audit?: AuditLog,
   ) {}
+
+  private async readState(): Promise<void> {
+    if (!this.storage) return;
+    const saved = await this.storage.get<{ pending?: PendingAction[]; log?: LogEntry[] }>(STATE_KEY);
+    const cfg = await this.storage.get<Partial<FavoritesConfig>>(CONFIG_KEY);
+    const pending = saved?.pending ?? [];
+    const log = saved?.log ?? [];
+    const config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
+    config.routes = cfg?.routes ?? [];
+    // Fields of earlier versions.
+    for (const old of ["relays", "notifyKinds"]) delete (config as unknown as Record<string, unknown>)[old];
+    this.pending = pending;
+    this.log = log;
+    this.config = config;
+  }
 
   /** Restores what was waiting and the log (they survive restarts and deploys) and the settings. */
   async load(): Promise<void> {
-    if (!this.storage) return;
-    const saved = await this.storage.get<{ pending?: PendingAction[]; log?: LogEntry[] }>(STATE_KEY);
-    this.pending = saved?.pending ?? [];
-    this.log = saved?.log ?? [];
-    const cfg = await this.storage.get<Partial<FavoritesConfig>>(CONFIG_KEY);
-    this.config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
-    this.config.routes = cfg?.routes ?? [];
-    // Fields of earlier versions.
-    for (const old of ["relays", "notifyKinds"]) delete (this.config as unknown as Record<string, unknown>)[old];
+    await this.readState();
+  }
+
+  /** Re-reads restored state, clears stale transient work, and tells browsers (used after a restore). */
+  async reload(): Promise<void> {
+    this.generation += 1;
+    for (const entry of this.alerts.values()) clearTimeout(entry.timer);
+    this.alerts.clear();
+    this.lastPerms.clear();
+    this.handled.clear();
+    this.autoRounds.clear();
+    this.busy.clear();
+    this.last.clear();
+    await this.readState();
+    this.onChange();
   }
 
   private saveState(): void {
@@ -236,7 +261,7 @@ export class FavoritesController {
     return `${name} 권한 요청 ${op.allow ? "허용" : "거절"}`;
   }
 
-  private async run(op: Op, from?: string): Promise<string> {
+  private async run(op: Op, from?: string, context?: { actor?: string; ip?: string; source?: "user" | "controller-rule" | "controller" }): Promise<string> {
     if (op.op === "status") return this.brief(from ?? null);
     const a = this.resolve(op.agent, from);
     const conn = this.manager.connection(a.hostId);
@@ -265,7 +290,14 @@ export class FavoritesController {
     const req = (a.pendingPermissions as PermissionLike[])[0];
     if (!req) return "대기 중인 권한 요청이 없습니다";
     if (req.kind === "question") return "질문은 허용·거절할 수 없습니다. 사용자가 그 에이전트 화면에서 답해야 합니다";
-    await conn.api!.agents.ref(a.id).respondToPermission({ requestId: req.id, response: { behavior: op.allow ? "allow" : "deny" } } as any);
+    const behavior = op.allow ? "allow" : "deny";
+    await conn.api!.agents.ref(a.id).respondToPermission({ requestId: req.id, response: { behavior } } as any);
+    recordAudit(this.audit, {
+      action: "permission.responded",
+      actor: context?.actor ?? "controller",
+      ...(context?.ip ? { ip: context.ip } : {}),
+      detail: { hostId: a.hostId, agentId: a.id, requestId: req.id, behavior, source: context?.source ?? "controller" },
+    });
     return op.allow ? "허용함" : "거절함";
   }
 
@@ -280,9 +312,11 @@ export class FavoritesController {
   async process(key: string): Promise<void> {
     const ref = this.controllerRef(key);
     if (!ref || this.busy.has(key)) return;
+    const generation = this.generation;
     this.busy.add(key);
     try {
       const { reply, userText, sig } = await this.lastExchange(ref.hostId, ref.agentId);
+      if (generation !== this.generation) return;
       if (!reply || sig === this.handled.get(key)) return;
       this.handled.set(key, sig);
       // Turns the hub started (results, alerts) count toward the automatic-round cap.
@@ -306,10 +340,11 @@ export class FavoritesController {
           if (target && rounds < MAX_AUTO_ROUNDS && ruleAllows(this.config.rules, op.op, `${target.hostId}:${target.id}`, key)) {
             let result: string;
             try {
-              result = await this.run(op, key);
+              result = await this.run(op, key, { actor: "controller", source: "controller-rule" });
             } catch (e) {
               result = `실패: ${(e as Error).message}`;
             }
+            if (generation !== this.generation) return;
             this.log.push({ at: new Date().toISOString(), summary, result, from: key, by: "rule" });
             results.push(`${summary} → ${result} (자동 허용 규칙)`);
           } else {
@@ -324,11 +359,14 @@ export class FavoritesController {
           } catch (e) {
             results.push(`${summary} → 실패: ${(e as Error).message}`);
           }
+          if (generation !== this.generation) return;
         }
       }
+      if (generation !== this.generation) return;
       // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
       const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
       if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) await this.report(key, results);
+      if (generation !== this.generation) return;
       this.changed();
     } finally {
       this.busy.delete(key);
@@ -336,7 +374,8 @@ export class FavoritesController {
   }
 
   /** The user's 실행 / 취소 on a pending action. */
-  async decide(id: string, run: boolean): Promise<string> {
+  async decide(id: string, run: boolean, meta?: { actor?: string; ip?: string }): Promise<string> {
+    const generation = this.generation;
     const at = this.pending.findIndex((p) => p.id === id);
     if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
     const [action] = this.pending.splice(at, 1);
@@ -344,10 +383,11 @@ export class FavoritesController {
     if (!run) result = "사용자가 취소함";
     else
       try {
-        result = await this.run(action.op, action.from);
+        result = await this.run(action.op, action.from, { actor: meta?.actor ?? "controller", ...(meta?.ip ? { ip: meta.ip } : {}), source: "user" });
       } catch (e) {
         result = `실패: ${(e as Error).message}`;
       }
+    if (generation !== this.generation) return result;
     this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from, by: "user" });
     this.changed();
     // Report once that controller's last pending decision is made, so it hears everything together.
@@ -359,9 +399,9 @@ export class FavoritesController {
   }
 
   /** "모두 실행": runs every waiting request (of one controller, or all), in order. */
-  async decideAll(run: boolean, from?: string): Promise<number> {
+  async decideAll(run: boolean, from?: string, meta?: { actor?: string; ip?: string }): Promise<number> {
     const ids = this.pending.filter((p) => !from || p.from === from).map((p) => p.id);
-    for (const id of ids) await this.decide(id, run).catch(() => "");
+    for (const id of ids) await this.decide(id, run, meta).catch(() => "");
     return ids.length;
   }
 
