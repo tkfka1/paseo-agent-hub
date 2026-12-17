@@ -19,11 +19,11 @@
 
 ## 복원 절차
 
-1. **백업 파일 검증(필수)** — 운영 데이터를 건드리지 않고 임시 디렉터리에서 복원 왕복 검증:
+1. **백업 파일 검증(필수)** — 운영 데이터를 건드리지 않고 임시 디렉터리에서 복원 왕복 검증. 최신 백업에는 SHA-256 체크섬이 있어 손상/변조를 복원 전에 거부한다:
    ```sh
    HUB_ENCRYPTION_KEY=... npm run drill:restore -- /path/to/agent-hub-YYYY-MM-DD.json.enc
    ```
-   `restore drill OK: N key(s) restored (...)`가 나와야 한다.
+   `restore drill OK: N key(s) restored (...) in X ms`가 나와야 한다.
 2. 허브를 중지한다(systemd: `sudo systemctl stop agent-hub-web`).
 3. 백업을 복원한다.
    - UI에서 **Settings → Backup → 복원**으로 파일 업로드, 또는 기존에 사용하던 것과 같은 환경 변수로 허브를 띄우고 `/api/backup/restore`를 호출한다.

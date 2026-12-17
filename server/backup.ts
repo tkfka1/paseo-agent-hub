@@ -1,4 +1,5 @@
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Sealer, Storage } from "./storage.js";
 
@@ -12,6 +13,22 @@ interface Backup {
   version: 1;
   createdAt: string;
   data: Partial<Record<(typeof KEYS)[number], unknown>>;
+  /** Optional for old backups; new exports include it to detect corruption or edits. */
+  checksum?: string;
+}
+
+function stable(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) out[key] = stable((value as Record<string, unknown>)[key]);
+    return out;
+  }
+  return value;
+}
+
+export function checksumOf(data: Backup["data"]): string {
+  return createHash("sha256").update(JSON.stringify(stable(data))).digest("hex");
 }
 
 interface S3Target {
@@ -29,7 +46,7 @@ export async function exportBackup(storage: Storage): Promise<Backup> {
     const value = await storage.get(key);
     if (value !== undefined && value !== null) data[key] = value;
   }
-  return { format: FORMAT, version: 1, createdAt: new Date().toISOString(), data };
+  return { format: FORMAT, version: 1, createdAt: new Date().toISOString(), data, checksum: checksumOf(data) };
 }
 
 /** Accepts a parsed backup, or the text of an encrypted one (`enc:v1:…`) when `sealer` holds the key. */
@@ -50,14 +67,29 @@ export async function importBackup(storage: Storage, input: unknown): Promise<st
   if (!backup || backup.format !== FORMAT || backup.version !== 1 || typeof backup.data !== "object" || !backup.data)
     throw Object.assign(new Error("백업 파일이 아닙니다."), { statusCode: 400 });
   const data = backup.data as Record<string, unknown>;
+  if (backup.checksum !== undefined && backup.checksum !== checksumOf(backup.data))
+    throw Object.assign(new Error("백업 내용이 손상되었거나 변조되었습니다."), { statusCode: 400, code: "backup_corrupt" });
   if (data.hosts !== undefined && !Array.isArray(data.hosts)) throw Object.assign(new Error("hosts 형식 오류"), { statusCode: 400 });
   if (data.boards !== undefined && (typeof data.boards !== "object" || !Array.isArray((data.boards as { groups?: unknown }).groups)))
     throw Object.assign(new Error("boards 형식 오류"), { statusCode: 400 });
+  const keys = KEYS.filter((key) => data[key] !== undefined);
+  // Keep old values so a failed write can put back what was already overwritten.
+  const previous = new Map<string, unknown>();
+  for (const key of keys) {
+    const old = await storage.get(key);
+    if (old !== undefined) previous.set(key, old);
+  }
   const written: string[] = [];
-  for (const key of KEYS) {
-    if (data[key] === undefined) continue;
-    await storage.set(key, data[key]);
-    written.push(key);
+  try {
+    for (const key of keys) {
+      await storage.set(key, data[key]);
+      written.push(key);
+    }
+  } catch (error) {
+    for (const key of written.reverse()) {
+      if (previous.has(key)) await storage.set(key, previous.get(key)).catch(() => undefined);
+    }
+    throw error;
   }
   return written;
 }

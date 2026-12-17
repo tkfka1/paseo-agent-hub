@@ -78,6 +78,12 @@ npm run test:e2e                                         # build 후, 전체 화
 - **soak 검증 강화**: SIGTERM 시점에 WebSocket 연결을 하나 열어둔 채로 종료하고, 허브가 exit 0으로 내려오며 연결이 닫히는지 확인(`lingerClosed: true`).
 - **CI**: `static-analysis` 잡에 `npm run audit` 추가.
 
+## 7단계에서 한 일
+
+- **백업 무결성**: `exportBackup`이 정렬된 데이터 기준 SHA-256 `checksum`을 포함하고, `importBackup`은 체크섬 불일치를 쓰기 전에 400 `backup_corrupt`로 거부. 체크섬 없는 구버전 백업은 계속 복원 가능.
+- **복원 롤백(최선 노력)**: 복원 전 기존 키 값을 스냅샷하고, 중간 저장 실패 시 이미 덮어쓴 기존 키를 이전 값으로 되돌림. 기존에 없던 키는 Storage 인터페이스에 삭제 연산이 없어 일부 남을 수 있음(런북·위협 모델에 명시).
+- **테스트**: `test/backup-integrity.test.ts` — 체크섬 변조/키 순서 무관성, 구버전 호환, 중간 실패 롤백, 사전 스냅샷 실패 시 무변경 검증.
+
 ## 다음에 할 일 (선택)
 
 - OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.
