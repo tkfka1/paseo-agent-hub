@@ -11,6 +11,7 @@ import { HostManager } from "./hostManager.js";
 import { BoardStore } from "./boards.js";
 import { LocalUsage } from "./localusage.js";
 import { AutoApprover } from "./autoapprove.js";
+import { AuditLog } from "./audit.js";
 import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
 import { openStorage } from "./storage.js";
@@ -42,6 +43,7 @@ import { Automation } from "./automation.js";
 import { RecordStore } from "./records.js";
 import { recordsRoutes } from "./routes/records.js";
 import { automationRoutes } from "./routes/automation.js";
+import { auditRoutes } from "./routes/audit.js";
 
 type Any = Record<string, any>;
 
@@ -56,6 +58,8 @@ const storage = await openStorage({
 });
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
 const manager = new HostManager(new HostStore(storage));
+const audit = new AuditLog(storage, (msg, extra) => app.log.warn(extra ?? {}, msg));
+await audit.load();
 const lastHostDrops = new Map<string, number>();
 manager.on("host", (host: Any) => {
   const id = String(host.id ?? "");
@@ -77,7 +81,7 @@ const thumbs = new ThumbStore(storage);
 
 const localUsage = new LocalUsage(() => manager.hosts(), (id) => manager.connection(id));
 localUsage.start();
-const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg));
+const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg), audit);
 const notifier = new Notifier(
   storage,
   (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
@@ -174,7 +178,7 @@ app.get("/readyz", async (_request, reply) => {
 });
 await metricsRoutes(app);
 // 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API above).
-await authRoutes(app, { auth, storage });
+await authRoutes(app, { auth, storage, audit });
 
 // ---- routes, by area (server/routes/) ------------------------------------
 const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }));
@@ -197,7 +201,7 @@ const automation = new Automation(storage, manager, {
 });
 await automation.load();
 automation.start();
-const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation };
+const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation, audit };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);
 await backupRoutes(app, ctx);
@@ -211,6 +215,7 @@ await filesRoutes(app, ctx);
 await terminalsRoutes(app, ctx);
 await recordsRoutes(app, ctx);
 await automationRoutes(app, ctx);
+await auditRoutes(app, ctx);
 await liveRoutes(app, ctx);
 await patchnotesRoutes(app);
 
@@ -256,6 +261,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     versions.stop();
     await app.close();
     await manager.stop();
+    await audit.flush();
     await storage.close();
     process.exit(0);
   });

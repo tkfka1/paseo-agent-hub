@@ -3,9 +3,10 @@ import type {  Ctx } from "./ctx.js";
 import { config } from "../config.js";
 import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } from "../backup.js";
 import { Sealer } from "../storage.js";
+import { actorOf } from "../audit.js";
 
 /** Routes: backup. */
-export async function backupRoutes(app: FastifyInstance, { manager, boards, thumbs, storage, notifier, publishBoards, records }: Ctx): Promise<void> {
+export async function backupRoutes(app: FastifyInstance, { manager, boards, thumbs, storage, notifier, publishBoards, records, audit }: Ctx): Promise<void> {
   app.get("/api/backup", async (_request, reply) => {
     reply.header("content-disposition", `attachment; filename="agent-hub-${new Date().toISOString().slice(0, 10)}.json"`);
     reply.header("cache-control", "no-store");
@@ -30,9 +31,11 @@ export async function backupRoutes(app: FastifyInstance, { manager, boards, thum
     encrypted: Boolean(config.encryptionKey),
     last: lastBackup,
   }));
-  app.post("/api/backup/run", async () => {
+  app.post("/api/backup/run", async (request) => {
     if (!backupTargets.dir && !backupTargets.s3) throw Object.assign(new Error("자동 백업 대상이 없습니다."), { statusCode: 400 });
-    return backupNow();
+    const result = await backupNow();
+    audit.record({ action: "backup.run", actor: actorOf(request), ip: request.ip, detail: { name: result.name, targets: result.targets } });
+    return result;
   });
   app.addContentTypeParser("text/plain", { parseAs: "string", bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   app.post("/api/backup/restore", { bodyLimit: 20 * 1024 * 1024 }, async (request) => {
@@ -43,6 +46,7 @@ export async function backupRoutes(app: FastifyInstance, { manager, boards, thum
     await manager.reload();
     await notifier.reload();
     publishBoards();
+    audit.record({ action: "backup.restore", actor: actorOf(request), ip: request.ip, detail: { keys: written } });
     return { ok: true, restored: written };
   });
   if (backupTargets.dir || backupTargets.s3) scheduleBackups(backupNow, (msg, extra) => app.log.warn(extra ?? {}, msg));

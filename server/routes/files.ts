@@ -1,9 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import type { Any, Ctx } from "./ctx.js";
+import { actorOf } from "../audit.js";
 import { z } from "zod";
 
 /** Routes: files in an agent's working folder. */
-export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promise<void> {
+export async function filesRoutes(app: FastifyInstance, { manager, audit }: Ctx): Promise<void> {
   // Relative to the agent's folder only: no "..", no absolute or drive paths.
   const filePath = z
     .string()
@@ -94,6 +95,7 @@ export async function filesRoutes(app: FastifyInstance, { manager }: Ctx): Promi
     if (body.behavior === "allow" && body.updatedPermissions?.length) response.updatedPermissions = body.updatedPermissions;
     if (body.behavior === "allow" && body.updatedInput) response.updatedInput = body.updatedInput;
     await manager.api(hostId).agents.ref(agentId).respondToPermission({ requestId: body.requestId, response } as any);
+    audit?.record({ action: "permission.responded", actor: actorOf(request), ip: request.ip, detail: { hostId, agentId, requestId: body.requestId, behavior: body.behavior } });
     return { ok: true };
   });
 

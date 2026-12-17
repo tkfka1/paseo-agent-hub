@@ -1,0 +1,11 @@
+# Example Prometheus scrape config for Paseo Agent Hub.
+# Put the hub token in a private file and restrict its permissions.
+scrape_configs:
+  - job_name: paseo-agent-hub
+    metrics_path: /api/metrics
+    scheme: https
+    static_configs:
+      - targets: ["hub.example.com"]
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/hub-token

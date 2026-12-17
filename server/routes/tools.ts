@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Ctx } from "./ctx.js";
+import { actorOf } from "../audit.js";
 import { paseoNotes, olderThan } from "../patchnotes.js";
 import { ToolJobs } from "../toolJobs.js";
 import { NpmLatest } from "../toolVersions.js";
@@ -29,7 +30,7 @@ export function versionScript(command: string, windows: boolean): string {
  * Routes: AI 도구. What each host has (Claude Code, Codex, …), whether there is a newer version, and
  * installing or updating one from here. Installs run only the commands written in server/tools.ts.
  */
-export async function toolsRoutes(app: FastifyInstance, { manager }: Ctx): Promise<void> {
+export async function toolsRoutes(app: FastifyInstance, { manager, audit }: Ctx): Promise<void> {
   const jobs = new ToolJobs();
   const npm = new NpmLatest();
   /** The hosts' own answers to "is there a newer version", per host and provider, with when they were asked. */
@@ -171,6 +172,7 @@ export async function toolsRoutes(app: FastifyInstance, { manager }: Ctx): Promi
         } else throw Object.assign(new Error("허브가 업데이트할 수 없는 도구입니다."), { statusCode: 400, code: "not_updatable" });
       }
       request.log.warn({ hostId, tool, kind, ip: request.ip }, "tool install/update started from the hub");
+      audit?.record({ action: `tool.${kind}`, actor: actorOf(request), ip: request.ip, detail: { hostId, tool } });
       const job = jobs.start({ hostId, tool, kind, run });
       checks.get(hostId)?.delete(tool);
       return { job };

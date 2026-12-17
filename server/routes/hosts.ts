@@ -2,9 +2,10 @@ import type { FastifyInstance } from "fastify";
 import type { Ctx } from "./ctx.js";
 import { z } from "zod";
 import { buildDirectConnection, withPassword } from "../probe.js";
+import { actorOf } from "../audit.js";
 
 /** Routes: hosts. */
-export async function hostsRoutes(app: FastifyInstance, { manager, boards, publishBoards }: Ctx): Promise<void> {
+export async function hostsRoutes(app: FastifyInstance, { manager, boards, publishBoards, audit }: Ctx): Promise<void> {
   const directInput = z.object({
     host: z.string().trim().min(1, "호스트를 입력하세요.").max(255),
     port: z.coerce.number().int(),
@@ -25,7 +26,9 @@ export async function hostsRoutes(app: FastifyInstance, { manager, boards, publi
     const body = hostInput.parse(request.body);
     let connection = body.direct ? buildDirectConnection(body.direct) : body.connection!.trim();
     if (!body.direct && body.password) connection = withPassword(connection, body.password);
-    return manager.add({ label: body.label, connection });
+    const host = await manager.add({ label: body.label, connection });
+    audit.record({ action: "host.added", actor: actorOf(request), ip: request.ip, detail: { hostId: host.id, label: host.label } });
+    return host;
   });
   app.patch("/api/hosts/:hostId", async (request) => {
     const { hostId } = request.params as Record<string, string>;
@@ -37,7 +40,9 @@ export async function hostsRoutes(app: FastifyInstance, { manager, boards, publi
         enabled: z.boolean().optional(),
       })
       .parse(request.body);
-    return manager.update(hostId, patch);
+    const host = await manager.update(hostId, patch);
+    audit.record({ action: "host.updated", actor: actorOf(request), ip: request.ip, detail: { hostId, changed: Object.keys(patch) } });
+    return host;
   });
   app.delete("/api/hosts/:hostId", async (request) => {
     const { hostId } = request.params as Record<string, string>;
@@ -46,6 +51,7 @@ export async function hostsRoutes(app: FastifyInstance, { manager, boards, publi
     manager.held.forgetHost(hostId);
     manager.turns.forgetHost(hostId);
     publishBoards();
+    audit.record({ action: "host.removed", actor: actorOf(request), ip: request.ip, detail: { hostId } });
     return { ok: true };
   });
 }

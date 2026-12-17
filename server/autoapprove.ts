@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { HostManager } from "./hostManager.js";
 import type { AgentView } from "./views.js";
 import type { BoardStore } from "./boards.js";
+import type { AuditLog } from "./audit.js";
 import type { Storage } from "./storage.js";
 
 /**
@@ -66,6 +67,7 @@ export class AutoApprover {
     private readonly manager: HostManager,
     private readonly boards: BoardStore,
     private readonly warn: (msg: string, extra?: object) => void,
+    private readonly audit?: AuditLog,
   ) {}
 
   async start(): Promise<void> {
@@ -153,12 +155,22 @@ export class AutoApprover {
       // The permission is still pending, so let a later agent event try again.
       this.handled.delete(key);
       this.warn("auto-approve failed", { error: (error as Error).message });
+      this.audit?.record({
+        action: "auto_approve.failed",
+        actor: "system",
+        detail: { ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, tool: request.name ?? "", error: (error as Error).message },
+      });
       return;
     }
     try {
       const summary = (commandOf(request.input) ?? String(request.input?.file_path ?? request.input?.path ?? request.input?.url ?? "")).slice(0, 200);
       this.log.push({ at: new Date().toISOString(), ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, agentTitle: agent.title, tool: request.name ?? "", summary });
       if (this.log.length > 200) this.log = this.log.slice(-200);
+      this.audit?.record({
+        action: "auto_approve.approved",
+        actor: "system",
+        detail: { ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, tool: request.name ?? "", summary },
+      });
       await this.storage.set("autoApproveLog", this.log);
     } catch (error) {
       // The permission was already approved; keep the handled mark so it is not approved again.

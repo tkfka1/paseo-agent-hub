@@ -65,8 +65,14 @@ npm run test:e2e                                         # build 후, 전체 화
 - **복원 드릴 시간 측정**: `drill:restore`가 복원 소요 시간(ms)을 출력하고 DR 런북 드릴 표에 기록.
 - **모니터링 가이드**: `docs/robustness/MONITORING.md` — 엔드포인트, 메트릭, Prometheus 스크레이프·알림 규칙 예시, soak/load 명령.
 
+## 5단계에서 한 일
+
+- **영구 감사 로그**: `server/audit.ts` + `/api/audit`(인증 보호, 최신순, limit 1~1000). 로그인 성공/실패·패스키·계정 변경·세션 폐기·호스트 추가/수정/삭제·Auto-approve 규칙/자동 승인/실패·백업 실행/복원·권한 응답·도구 설치/업데이트를 기록. 비밀번호/토큰/연결 문자열 등 민감 키는 저장 전 제거하고 긴 값은 잘라내며, 최근 1000개를 유지하고 300ms 디바운스로 저장(종료 시 flush). 저장 실패는 경고만 남기고 서비스 요청을 깨지 않음.
+- **정적 분석 강화**: `.github/workflows/codeql.yml`(JavaScript/TypeScript security-extended, PR/push/주간) 추가.
+- **운영 자산**: `deploy/prometheus.example.yml`·`deploy/alerts.example.yml` 예시, `docs/robustness/GAME-DAY.md` 시나리오 정리.
+
 ## 다음에 할 일 (선택)
 
 - OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.
-- 정기 복원 훈련에서 실제 RTO를 측정해 표에 기록, DAST 결과의 실제 지적 항목 추적.
+- 정기 복원 훈련에서 실제 RTO를 측정해 표에 기록, DAST/CodeQL 결과의 실제 지적 항목 추적.
 - 장시간 soak 결과를 기준으로 임계값 조정 및 누수 회귀 방지.

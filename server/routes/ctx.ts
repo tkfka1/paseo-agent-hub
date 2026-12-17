@@ -1,5 +1,6 @@
 import type { TokenAuth } from "../auth.js";
 import type { AutoApprover } from "../autoapprove.js";
+import type { AuditLog } from "../audit.js";
 import type { BoardStore } from "../boards.js";
 import type { FavoritesController } from "../controller.js";
 import type { RecordStore } from "../records.js";
@@ -35,4 +36,5 @@ export interface Ctx {
   records: RecordStore;
   timelineCache: TimelineCache;
   automation: Automation;
+  audit: AuditLog;
 }

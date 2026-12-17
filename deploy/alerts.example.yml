@@ -1,0 +1,30 @@
+# Example Prometheus alert rules for Paseo Agent Hub.
+groups:
+  - name: agent-hub
+    rules:
+      - alert: AgentHubDown
+        expr: up{job="paseo-agent-hub"} == 0
+        for: 2m
+        labels: { severity: critical }
+      - alert: AgentHubNotReady
+        expr: probe_success{job="blackbox-hub-readyz"} == 0
+        for: 2m
+      - alert: AgentHubHostOffline
+        expr: hub_host_online == 0
+        for: 10m
+      - alert: AgentHubHttp5xx
+        expr: |
+          sum(rate(hub_http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(hub_http_requests_total[5m])), 1e-9) > 0.02
+        for: 5m
+      - alert: AgentHubSlowP95
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(hub_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 2
+        for: 10m
+      - alert: AgentHubUploadFailures
+        expr: increase(hub_uploads_total{result="error"}[15m]) > 0
+      - alert: AgentHubMemoryHigh
+        expr: hub_process_memory_rss_bytes > 1.5e9
+        for: 15m

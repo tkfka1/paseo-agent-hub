@@ -18,6 +18,8 @@
 | 11 | 백그라운드 작업 (`toolJobs.ts`, `automation.ts`, `hostOps.ts`) | 재시작 후 작업 유실, 무한 재시도, 큐 적체 | 설치/예약 작업 미완료 | 낮음 | 호스트별 1개 작업, 타임아웃, 오류 기록 | `test/tools.test.ts`, `test/hostops.test.ts` (2단계 재시작/적체 시나리오) |
 | 12 | 관측성 (`/healthz`, `/readyz`, `/api/metrics`, Fastify 로그) | 장애 원인을 로그에서 구분 불가, 저장소 장애를 헬스 체크가 놓침 | 복구 시간 증가 | 낮음 | 구조화 로그, `/healthz` liveness, `/readyz` 503, 인증된 Prometheus 지표(HTTP/WS/호스트/업로드) | `test/health.test.ts`, `test/metrics.test.ts`, `e2e/robustness.mjs` |
 
+| 13 | 감사 추적 (`audit.ts`, `/api/audit`) | 권한 변경·자동 승인·복원 등 민감 작업의 사후 추적 불가, 감사 저장 실패로 요청 장애 | 침해/오작동 원인 파악 곤란 | 낮음→중간 | 민감 작업 기록(최근 1000개), 민감 필드 제거, 인증된 조회, 저장 실패는 경고만 | `test/audit.test.ts` |
+
 ## 1단계에서 닫은 항목
 
 - #1 auto-approve 셸 우회: 속성 기반 테스트(`fast-check`)로 불변식 고정.
