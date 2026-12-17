@@ -30,16 +30,24 @@ export class TurnStore {
 /** A file the user attached (uploaded to the agent's host): Paseo's `uploaded_file` attachment. */
 export type UploadedFile = { type: "uploaded_file"; id: string; fileName: string; mimeType: string; size: number; path: string };
 /** Pictures and files of a held message, handed to Paseo with it (same shape as a send). */
-export type HeldImages = { images?: Array<{ data: string; mimeType: string }>; files?: UploadedFile[]; messageId: string };
+export type HeldImages = {
+  images?: Array<{ data: string; mimeType: string }>;
+  files?: UploadedFile[];
+  /** Attachments preserved from a Paseo-queued message (uploaded_file and other queue attachment kinds). */
+  attachments?: unknown[];
+  messageId: string;
+};
 type HeldItem = { id: string; text: string; at: string } & Partial<HeldImages>;
 
 /** The Paseo send options for pictures and files (used for sending now and for sending a held message). */
-export function attachmentOptions(attached: Partial<HeldImages> | undefined): { images?: HeldImages["images"]; attachments?: UploadedFile[]; messageId?: string } {
-  if (!attached || (!attached.images?.length && !attached.files?.length)) return {};
+export function attachmentOptions(attached: Partial<HeldImages> | undefined): { images?: HeldImages["images"]; attachments?: unknown[]; messageId?: string } {
+  if (!attached) return {};
+  const attachments = [...(attached.files ?? []), ...(attached.attachments ?? [])];
+  if (!attached.images?.length && !attachments.length) return {};
   return {
-    messageId: attached.messageId,
+    ...(attached.messageId ? { messageId: attached.messageId } : {}),
     ...(attached.images?.length ? { images: attached.images } : {}),
-    ...(attached.files?.length ? { attachments: attached.files } : {}),
+    ...(attachments.length ? { attachments } : {}),
   };
 }
 
@@ -54,9 +62,19 @@ export class HeldStore {
   list(hostId: string, agentId: string) {
     return this.items[this.key(hostId, agentId)] ?? [];
   }
+  private item(text: string, attached?: HeldImages): HeldItem {
+    const kept = attached?.images?.length || attached?.files?.length || attached?.attachments?.length ? attached : undefined;
+    return { id: `h_${Math.random().toString(36).slice(2, 10)}`, text, at: new Date().toISOString(), ...(kept ?? {}) };
+  }
   add(hostId: string, agentId: string, text: string, attached?: HeldImages): void {
     const k = this.key(hostId, agentId);
-    (this.items[k] ??= []).push({ id: `h_${Math.random().toString(36).slice(2, 10)}`, text, at: new Date().toISOString(), ...(attached?.images?.length || attached?.files?.length ? attached : {}) });
+    (this.items[k] ??= []).push(this.item(text, attached));
+    this.save(this.items);
+  }
+  /** Puts a message at the front, used to restore a Paseo queue suffix in front of existing held messages. */
+  prepend(hostId: string, agentId: string, text: string, attached?: HeldImages): void {
+    const k = this.key(hostId, agentId);
+    (this.items[k] ??= []).unshift(this.item(text, attached));
     this.save(this.items);
   }
   remove(hostId: string, agentId: string, id: string): boolean {

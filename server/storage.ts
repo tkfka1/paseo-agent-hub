@@ -66,10 +66,14 @@ class FileStorage implements Storage {
   readonly kind = "file";
   /** Writes/deletes to one key run in call order; different keys can proceed in parallel. */
   private readonly writes = new Map<string, Promise<void>>();
+  private closed = false;
   constructor(
     private readonly dir: string,
     private readonly sealer: Sealer,
   ) {}
+  private ensureOpen(): void {
+    if (this.closed) throw new Error("File storage is closed");
+  }
   private file(key: string) {
     return path.join(this.dir, `${key}.json`);
   }
@@ -132,6 +136,7 @@ class FileStorage implements Storage {
     }
   }
   async get<T>(key: string): Promise<T | undefined> {
+    this.ensureOpen();
     try {
       return JSON.parse(this.sealer.open((await fs.readFile(this.file(key), "utf8")).trim())) as T;
     } catch (error) {
@@ -140,12 +145,14 @@ class FileStorage implements Storage {
     }
   }
   async set(key: string, value: unknown): Promise<void> {
+    this.ensureOpen();
     // Snapshot and serialize synchronously before any await so callers can reuse/mutate objects.
     const file = this.file(key);
     const body = `${this.sealer.seal(JSON.stringify(value, null, 2))}\n`;
     await this.enqueue(key, () => this.writeFile(file, body));
   }
   async delete(key: string): Promise<void> {
+    this.ensureOpen();
     const file = this.file(key);
     await this.enqueue(key, async () => {
       await fs.rm(file, { force: true });
@@ -153,6 +160,7 @@ class FileStorage implements Storage {
     });
   }
   async close(): Promise<void> {
+    this.closed = true;
     await Promise.allSettled([...this.writes.values()]);
   }
 }

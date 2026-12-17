@@ -41,6 +41,8 @@ jobs:
           cp package.json package-lock.json prod-modules/
           (cd prod-modules && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
 
+  # Storage jobs run on the Node 24 major from the test matrix; service image major tags are
+  # intentional (PostgreSQL 17 / MySQL 8.4 / MariaDB 11) and updated deliberately.
   storage-postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -71,7 +73,8 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: node --import tsx --test test/storage-contract.test.ts test/storage.test.ts
+      - name: Storage contract tests (single concurrency for shared fresh database)
+        run: node --import tsx --test --test-concurrency=1 test/storage-contract.test.ts test/storage.test.ts
 
   storage-mysql:
     runs-on: ubuntu-latest
@@ -104,7 +107,8 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: node --import tsx --test test/storage-contract.test.ts test/storage.test.ts
+      - name: Storage contract tests (single concurrency for shared fresh database)
+        run: node --import tsx --test --test-concurrency=1 test/storage-contract.test.ts test/storage.test.ts
 
   storage-mariadb:
     runs-on: ubuntu-latest
@@ -137,7 +141,8 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: node --import tsx --test test/storage-contract.test.ts test/storage.test.ts
+      - name: Storage contract tests (single concurrency for shared fresh database)
+        run: node --import tsx --test --test-concurrency=1 test/storage-contract.test.ts test/storage.test.ts
 
   static-analysis:
     runs-on: ubuntu-latest

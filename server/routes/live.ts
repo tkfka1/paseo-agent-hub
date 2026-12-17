@@ -52,7 +52,7 @@ export async function liveRoutes(app: FastifyInstance, { manager, boards, contro
         watches.get(key)?.();
         watches.delete(key);
       } else if (message.t === "ping") {
-        send({ t: "pong" });
+        send({ t: "pong", ...(typeof message.id === "string" ? { id: message.id } : {}) });
       }
     });
     socket.on("close", () => {

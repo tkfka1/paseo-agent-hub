@@ -66,7 +66,7 @@
     "url": "https://github.com/tkfka1/paseo-agent-hub.git"
   },
   "overrides": {
-    "ws": "^8.23.1",
+    "ws": "$ws",
     "zod": "^4.6.7"
   }
 }

@@ -4,6 +4,7 @@ import { chmod, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStorage } from "../server/storage.ts";
+import { redactDatabaseUrl } from "./dbUrl.ts";
 
 const open = (dataDir: string, encryptionKey: string | null) =>
   openStorage({ databaseUrl: null, oracle: null, dataDir, encryptionKey, log: () => {} });
@@ -26,34 +27,45 @@ test("file storage round-trips values and encrypts at rest", async () => {
 
 // Real databases: set HUB_TEST_DATABASE_URLS to a space-separated list of URLs (see README "Storage").
 for (const url of (process.env.HUB_TEST_DATABASE_URLS ?? "").split(/\s+/).filter(Boolean)) {
-  const label = url.replace(/\/\/[^@/]*@/, "//…@");
+  const label = redactDatabaseUrl(url);
   test(`database storage: ${label}`, async () => {
     const opts = { databaseUrl: url, oracle: null, dataDir: "/nonexistent", log: () => {}, oracleKeepAliveMs: 3_600_000 };
     const key = `test-${Date.now().toString(36)}`;
-    const s = await openStorage({ ...opts, encryptionKey: "k1" });
+    const bigKey = `${key}-big`;
     try {
-      assert.equal(await s.get(`${key}-missing`), undefined);
-      await s.set(key, { a: 1 });
-      await s.set(key, { a: 2, text: "한글 😀 'quotes' \"double\"" });
-      assert.deepEqual(await s.get(key), { a: 2, text: "한글 😀 'quotes' \"double\"" });
-      // Past the 32 KB string-bind limits some drivers have, and past a megabyte.
-      const big = "가나다라😀".repeat(250_000);
-      await s.set(`${key}-big`, { big });
-      assert.equal(((await s.get<{ big: string }>(`${key}-big`))!).big.length, big.length);
+      const s = await openStorage({ ...opts, encryptionKey: "k1" });
+      try {
+        assert.equal(await s.get(`${key}-missing`), undefined);
+        await s.set(key, { a: 1 });
+        await s.set(key, { a: 2, text: "한글 😀 'quotes' \"double\"" });
+        assert.deepEqual(await s.get(key), { a: 2, text: "한글 😀 'quotes' \"double\"" });
+        // Past the 32 KB string-bind limits some drivers have, and past a megabyte.
+        const big = "가나다라😀".repeat(250_000);
+        await s.set(bigKey, { big });
+        assert.equal(((await s.get<{ big: string }>(bigKey))!).big.length, big.length);
+      } finally {
+        await s.close();
+      }
+      const again = await openStorage({ ...opts, encryptionKey: "k1" });
+      try {
+        assert.equal((await again.get<{ a: number }>(key))!.a, 2);
+      } finally {
+        await again.close();
+      }
+      const wrong = await openStorage({ ...opts, encryptionKey: "other" });
+      try {
+        await assert.rejects(async () => wrong.get(key), (error: unknown) => error instanceof Error);
+      } finally {
+        await wrong.close();
+      }
     } finally {
-      await s.close();
-    }
-    const again = await openStorage({ ...opts, encryptionKey: "k1" });
-    try {
-      assert.equal((await again.get<{ a: number }>(key))!.a, 2);
-    } finally {
-      await again.close();
-    }
-    const wrong = await openStorage({ ...opts, encryptionKey: "other" });
-    try {
-      await assert.rejects(async () => wrong.get(key));
-    } finally {
-      await wrong.close();
+      const cleaner = await openStorage({ ...opts, encryptionKey: "k1" });
+      try {
+        await cleaner.delete(key);
+        await cleaner.delete(bigKey);
+      } finally {
+        await cleaner.close();
+      }
     }
   });
 }

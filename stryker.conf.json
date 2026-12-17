@@ -3,7 +3,7 @@
   "packageManager": "npm",
   "testRunner": "command",
   "commandRunner": {
-    "command": "node --import tsx --test test/autoapprove*.test.ts test/hostqueue*.test.ts test/held.test.ts"
+    "command": "node --import tsx --test test/autoapprove*.test.ts test/hostqueue*.test.ts test/held.test.ts test/uploads.test.ts"
   },
   "mutate": ["server/autoapprove.ts", "server/hostQueue.ts", "server/stores.ts"],
   "coverageAnalysis": "off",

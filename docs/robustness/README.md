@@ -1,6 +1,6 @@
 # 강건성 작업 노트
 
-1단계(빠른 성과) 결과와 앞으로의 순서를 정리한다.
+1·2단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
 
 ## 1단계에서 한 일
 
@@ -24,7 +24,7 @@
   - 이전 값 스냅샷 후 실패 시 역순 롤백(신규 키는 `delete`), 롤백 실패도 오류에 포함.
   - HTTP 복원 후 중지→재시작 순서로 모든 상태 서비스를 저장소에서 다시 읽음: boards/records/thumbs, held/turns(이벤트 발행), 설정/알림 필터, notifier(VAPID·구독·`setVapidDetails`), autoApprover(규칙·로그·handled·타이머), automation(config·sent·알림), favorites controller(config·pending·log·알림), manager 재연결.
   - 복원 드릴은 `sqlite::memory:`로 복원해 복호화된 비밀을 디스크에 쓰지 않고, 기대 키/기록 키/재추출 키와 값을 모두 비교. CLI는 `--help`를 stdout으로, 오류는 스택 없이 간결하게 출력하며 테스트에서 CLI를 직접 실행.
-- Stryker mutation testing: `stryker.conf.json`은 테스트 glob, HTML/JSON 리포트(`reports/mutation`), `thresholds.break: 65`를 사용하고 Nightly가 리포트를 artifact로 업로드. 현재 기준선은 813 뮤턴트 중 69.25%(killed 457 + timeout 106, survived 250)이며 자세한 내용은 `docs/robustness/mutation-baseline.md`.
+- Stryker mutation testing: `stryker.conf.json`은 테스트 glob, HTML/JSON 리포트(`reports/mutation`), `thresholds.break: 65`를 사용하고 Nightly가 리포트를 artifact로 업로드. 1단계 `autoapprove.ts` PR 1 리뷰 반영 기준선은 813 뮤턴트 중 69.25%(killed 457 + timeout 106, survived 250)이고, 2단계 3개 파일 확장 측정은 PR 1 병합 전 역사적 값(583 뮤턴트, 73.24%)이다. 현재 트리 기준 재측정은 하지 않았으며 자세한 내용은 `docs/robustness/mutation-baseline.md`.
 - CI/Nightly:
   - CI: Node 22/24 매트릭스에서 `npm ci` → `typecheck`(서버/웹/테스트·스크립트) → `npm test` → `build` → prod 전용 설치 확인. 모든 잡에 timeout/concurrency, 최소 권한(`contents: read`), checkout `persist-credentials: false`.
   - 보안: action/reusable workflow는 검증한 커밋 SHA로 고정, Semgrep은 `1.189.0` 고정 + 저장소 로컬 규칙(`.github/semgrep.yml`, `--metrics=off`, web 포함), OSV reusable workflow는 SHA 고정. `npm run audit`(high/critical)이 실제 게이트이며 CI와 Nightly 모두 동일하게 실행.
@@ -49,6 +49,7 @@ npm audit --audit-level=high
 - Auto-approve 접두어는 인자 샌드박스가 아니다. 접두어 뒤의 옵션/인자는 에이전트가 정할 수 있고, 셸의 별칭·심볼릭 링크 해석까지 막지 않는다. 셸 규칙은 알려진 셸 도구에만 붙고(목록은 서버/웹 공용 `shared/autoApprovePolicy.ts`), 알 수 없는 도구라도 명령 입력이 있으면 접두어 없는 규칙은 매칭하지 않는다. 새 셸 도구를 지원하려면 공용 분류 목록에 추가해야 서버와 UI가 함께 인식한다. 타임아웃된 승인 요청은 결과 미상으로 간주해 자동 재시도하지 않으므로, 사용자가 카드에서 수동으로 답해야 할 수 있다.
 - 타임아웃·`handled` 상한 관련 문서: `handled`는 LRU가 아니라 삽입 순서 Map이며, 상한 초과 시 `approved` 항목만 제거한다. 대기 중인 `failed`/`retry`/`in-flight` 항목은 요청이 스냅샷에서 사라질 때까지 유지되어 주기적 재승인을 막는다.
 - 다운로드한 백업은 평문이다. `HUB_BACKUP_DIR`/S3 자동 백업은 `HUB_ENCRYPTION_KEY`가 있을 때만 암호화된다. 복원 드릴은 dev 의존성(`tsx`)이 필요해 프로덕션 Docker 이미지에는 포함되지 않는다.
+- `/healthz`는 인증 없는 liveness 엔드포인트로 기존처럼 `storage.kind`, Oracle keepalive, timeline cache 통계를 포함한다. `/readyz`는 비인증 상태에서도 상세 저장소 오류와 클라이언트 정보를 노출하지 않고 일반 코드만 반환하며 `Cache-Control: no-store`를 사용한다. 상세 저장소 오류는 서버 로그(`readiness check failed`)에만 남긴다.
 
 ## Nightly
 
@@ -61,14 +62,14 @@ npm audit --audit-level=high
 
 ## 2단계에서 한 일
 
-- **DB 계약 테스트**: `test/storage-contract.test.ts`가 파일/SQLite와 `HUB_TEST_DATABASE_URLS`의 실제 DB에 같은 계약(누락 키, 유니코드/중첩 JSON, 덮어쓰기, 동시 쓰기, 1MB 이상 큰 값, 재열기 후 유지, 다른 암호 키 거부)을 실행. CI에 PostgreSQL 17 / MySQL 8.4 / MariaDB 11 서비스 컨테이너 잡 추가. 로컬은 Docker 권한 거부로 파일·SQLite 계약만 실행했고, DB 잡은 GitHub Actions에서 검증 대상.
-- **데몬 연결/전송 장애**: `test/reconnect-faults.test.ts`. 첫 디렉터리 조회 실패 시 클라이언트를 닫고 1초 백오프로 재시도하도록 `server/hosts.ts` 보강. 전송 실패는 조용히 재전송하지 않고 오류를 그대로 전달하며 SDK 재연결 후 다음 전송이 정상 동작. 업로드 무응답 60초 타임아웃(504) 후 늦게 온 응답이 호스트를 깨지 않는지 검증.
-- **큐 복구**: `test/hostqueue-faults.test.ts`. Paseo 큐 편집 중 withdraw/resend가 실패하면 이미 꺼낸 메시지를 원문 그대로 되돌리도록 `server/hostQueue.ts` 수정. 실패한 held 전달은 held에 남아 재시도되고, in-flight 중 중복 전송 방지 검증.
-- **업로드 실패 주입**: 호스트 업로드 실패 시 슬롯 반환·레지스트리 미등록, 동시 2개 초과 시 429 busy 후 정상 복구, content-length보다 일찍 끝난 본문 400 거부, 스트림 오류를 400으로 정규화(`server/routes/uploads.ts`).
-- **준비 상태/관측**: `/readyz` 추가(`server/health.ts`): 저장소에 작은 읽기를 시도해 실패 시 503과 오류 메시지 반환.
-- **부하 테스트 도구**: `scripts/load-test.mjs` + `npm run test:load` (의존성 외부 도구 없이 인증된 `/api/state`와 `/api/ws` ping/pong RTT 측정). 로컬 5초 기준선(동시 HTTP 4, WS 2): HTTP 744건 오류 0, p50 1.6ms / p95 2.5ms / p99 5.9ms, WS 연결 p50 28ms, ping RTT p50 0.7ms / p95 2.1ms.
-- **E2E 강건성 검사**: `e2e/robustness.mjs`가 `/readyz`와 WebSocket 강제 종료 후 UI가 "다시 연결하는 중" → "실시간 연결됨"으로 복구되는지 확인. 이 환경에서는 전체 e2e의 테스트용 Paseo 데몬이 503으로 떠서 전체 실행은 못 했고, 같은 검사를 실제 허브+Chromium으로 수동 실행해 통과 확인.
-- **Mutation 확장**: Stryker 대상을 `hostQueue.ts`·`stores.ts`까지 늘리고 기준선 갱신(`73.24%`, 571 뮤턴트).
+- **DB 계약 테스트**: `test/storage-contract.test.ts`가 파일/SQLite와 `HUB_TEST_DATABASE_URLS`의 실제 DB에 같은 계약(누락/null/빈 키, 유니코드/중첩 JSON, 덮어쓰기, 64자 경계 키, 동시 쓰기, 멀티MB 유니코드 값, 재열기 후 유지, delete 계약과 재열기 후 삭제 유지, 다른 암호 키 거부, close 후 읽기 거부)을 실행하고, 실패해도 키 정리를 보장한다. DB 테스트 이름은 userinfo·쿼리·fragment를 마스킹한다. CI에 PostgreSQL 17 / MySQL 8.4 / MariaDB 11 서비스 컨테이너 잡을 추가하고 두 테스트 파일을 `--test-concurrency=1`로 실행해 테이블 생성 경쟁을 피한다. 로컬은 Docker 권한 거부로 파일·SQLite 계약만 실행했고, DB 잡은 GitHub Actions 설정만 확인했으며 로컬에서 실행하지 못했다.
+- **데몬 연결/전송 장애**: `test/reconnect-faults.test.ts`. 디렉터리 조회 실패 시 클라이언트를 닫고 지수 백오프(1→2→4→8→16→30초)로 재시도하며, attempt는 디렉터리 성공/online 후에만 초기화한다. connect/디렉터리 await 뒤 세대·stopped·클라이언트를 확인해 중지·비밀번호 변경 중 상태 부활/클라이언트·구독 누수를 막고, 두 디렉터리 목록을 모두 받은 뒤 원자적으로 적용하며 실패/teardown 시 에이전트/워크스페이스를 정리한다. 디렉터리의 인증 오류는 재시도하지 않고 비밀번호를 요청한다. 전송 실패는 조용히 재전송하지 않으며 SDK 재연결 후 다음 전송이 정상 동작한다. 업로드 타임아웃은 `60초 + ceil(bytes/1MB)×4초`(10바이트 64초, 5MB 80초)이며 타임아웃 후 늦은 응답/거부가 호스트 상태를 깨지 않는지 검증한다.
+- **큐 복구**: `test/hostqueue-faults.test.ts`. Paseo 큐 편집은 꼬리부터 역순으로 철회해 부분 실패 시에도 원래 순서를 보존하고, resend/rollback에서 원문·첨부·messageId를 보존한다. 롤백 전송 실패는 원인/statusCode/code를 유지한 집계 오류로 표면화하고, 복구하지 못한 메시지는 held 선두에 원래 순서로 저장한다. 편집/철회/승격은 에이전트별로 직렬화하고(진행 중 편집 뒤의 settle는 완료 후 처리), held 전달은 20초 타임스탬프 추정 대신 실제 in-flight 토큰으로 추적하며 `reset`에서 정리한다. 실패한 held 전달은 held에 남아 다음 settle/재연결에서 재시도된다(배경 타이머 없음).
+- **업로드 실패 주입**: content-type 파서에서 업로드 경로의 busy(동시 2개 초과)를 본문 버퍼링 전에 429로 거부하고 핸들러에서도 재검사한다. 알려진 길이와 청크 업로드 모두 메모리 여유를 검사하고, content-length보다 일찍 끝난 본문·스트림 오류·중단을 400 `upload_aborted`(cause 보존)로 정규화한다. 클라이언트가 본문 파싱 후 중단하면 호스트 완료 결과를 레지스트리에 등록하지 않고 늦은 완료/실패를 로그로 남기며 슬롯을 반환한다. 호스트 업로드 실패 시 슬롯 반환·부분 등록 없음, 502/504 오류 처리기 통과를 테스트한다.
+- **준비 상태/관측**: `/readyz`(`server/health.ts`)는 저장소 읽기를 기본 2초 타임아웃(unref·타이머 정리)과 single-flight로 실행한다. 응답은 `{ok, storage, error?}` 형태의 일반 코드(`storage_unavailable`/`storage_timeout`)만 포함하고 상세 오류는 서버 로그로만 남기며 `Cache-Control: no-store`를 설정한다. HTTP 200/503/타임아웃/마스킹/non-Error/close 후 저장소를 테스트한다. `/healthz`는 기존 liveness 응답을 유지한다.
+- **부하 테스트 도구**: `scripts/load-test.mjs` + `scripts/load-test-lib.mjs` + `npm run test:load` (의존성 외부 도구 없이 인증된 `/api/state`와 `/api/ws` 태그된 ping/pong RTT 측정). 모든 환경 변수를 시작 전에 유한값/정수/범위로 검증해 잘못된 설정은 exit 2로 종료하고, URL의 userinfo·쿼리·fragment를 출력에서 제거하며 trailing slash를 모두 정리한다. 단일 deadline/AbortController로 요청·소켓 종료를 제한하고, 소켓당 ping 하나만 in-flight로 두며 서버 `pong`에 `id`를 echo해 짝을 검증한다. HTTP/WS 샘플 누락, WS 클라이언트 연결/응답 누락, 예상치 못한 close, missed ping, 오류율/p95 초과를 실패로 처리하고 percentile은 nearest-rank로 계산한다. 순수 설정/통계/게이트 로직 단위 테스트가 있다. 수정 후 로컬 3초 확인(동시 HTTP 4, WS 2, ping 500ms): HTTP 447건 오류 0, p50 1.2ms / p95 2.6ms / p99 4.6ms, WS 2/2 연결·2/2 응답, ping 12/12, 연결 p50 25.5ms, ping RTT p50 0.6ms / p95 2.6ms, `elapsedMs` 3004.
+- **E2E 강건성 검사**: `e2e/robustness.mjs`가 `/readyz`(10초 timeout, no-store 확인)와 WebSocket 소켓을 정상 close(1000)한 뒤 UI가 "다시 연결하는 중" → "실시간 연결됨"으로 복구되는지 확인한다. `.conn`은 phone에서 사이드바가 숨겨져 있어 attached/textContent 기준으로 확인하고 MutationObserver로 짧은 off 상태를 놓치지 않게 기록하며, 새 페이지의 pageerror도 수집해 실패로 처리한다. readyz 확인은 실행당 한 번만 수행한다. 전체 `npm run test:e2e`는 이 환경에서 테스트용 Paseo 데몬이 503으로 떠 호스트 등록 단계(`POST /api/hosts` 422 `connect_failed`)에서 중단되어 미검증이다. 대신 빌드된 허브와 Chromium으로 같은 `/readyz`·소켓 재연결 검사를 desktop(1440×900)과 phone(390×844)에서 수동 실행해 통과를 확인했고, 스크립트 문법 검사(`node --check`)도 통과했다.
+- **Mutation 확장**: Stryker 대상을 `hostQueue.ts`·`stores.ts`까지 늘리고 테스트 명령에 `test/uploads.test.ts`를 추가했다. 아래 수치는 PR 1 리뷰 병합 전 역사적 측정이며 현재 트리 기준 재측정은 하지 않았다.
 
 ## 2단계 확인 명령
 
@@ -76,14 +77,15 @@ npm audit --audit-level=high
 npm run typecheck
 npm test
 node --import tsx --test test/storage-contract.test.ts   # DB URL을 주면 실제 DB 계약도 실행
-npm run test:load                                        # 실행 중인 허브에 HUB_URL/HUB_TOKEN 지정
-npm run test:mutation                                    # 3개 파일, 약 5분
+npm run test:load                                        # 실행 중인 허브에 HUB_URL/HUB_TOKEN 지정; 잘못된 환경 변수는 exit 2
+npm run test:mutation                                    # 3개 파일, 약 5–10분(2차 실측 5분 12초)
 npm run test:e2e                                         # build 후, 전체 화면 회귀
 ```
 
 ## 3단계 후보 (아직 미완)
 
-- Testcontainers 기반 로컬 DB 매트릭스(MSSQL/Oracle 포함)와 백업 S3 실패 주입.
+- 현재 트리 기준 Stryker mutation 재측정과 기준선 갱신.
+- Testcontainers 기반 로컬 DB 매트릭스(MSSQL/Oracle 포함)와 다른 백엔드 계약 검증, 백업 S3 실패 주입.
 - k6/장시간 soak(야간)로 메모리·파일 핸들·WebSocket 누수 추적.
 - OpenTelemetry/Prometheus 지표와 요청·호스트·작업 상관 로그 필드.
 - STRIDE 위협 모델, ZAP DAST, 정기 복원 훈련의 RPO/RTO 기록.

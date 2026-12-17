@@ -77,21 +77,15 @@ test("the names of attached files are kept per message, and forgotten with the o
   assert.equal(storage.data.get("files-m1"), null);
 });
 
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 import { Readable } from "node:stream";
-import { MAX_UPLOAD_BYTES, uploadsRoutes } from "../server/routes/uploads.ts";
+import { MAX_UPLOAD_BYTES, readUploadPayload, uploadsRoutes } from "../server/routes/uploads.ts";
 
 const deferred = <T = void,>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => (resolve = res));
-  return { promise, resolve };
-};
-const waitUntil = async (fn: () => boolean) => {
-  for (let i = 0; i < 200; i++) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  throw new Error("timed out waiting for uploads to start");
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
 };
 
 /** The upload route with a stand-in host that stores nothing and says what it was given. */
@@ -147,12 +141,17 @@ test("empty files, unknown agents and files over the limit are refused before th
   assert.equal((await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.alloc(MAX_UPLOAD_BYTES) })).statusCode, 200, "exactly the limit is fine");
 });
 
-async function controlledUploadApp(uploadFile: (bytes: Uint8Array, name: string, mime: string) => Promise<any>) {
+async function controlledUploadApp(
+  uploadFile: (bytes: Uint8Array, name: string, mime: string) => Promise<any>,
+  options: { onRequest?: (request: FastifyRequest) => void; onError?: (error: Error & { statusCode?: number; code?: string }) => void } = {},
+) {
   const registry = new UploadRegistry();
   const app = Fastify();
-  app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
-    void reply.code(error.statusCode ?? 500).send({ error: error.message });
+  app.setErrorHandler((error: Error & { statusCode?: number; code?: string; detail?: unknown }, _req, reply) => {
+    options.onError?.(error);
+    void reply.code(error.statusCode ?? 500).send({ error: error.message, code: error.code ?? null, detail: error.detail ?? null });
   });
+  if (options.onRequest) app.addHook("preHandler", async (request) => options.onRequest!(request));
   await uploadsRoutes(
     app,
     {
@@ -166,6 +165,8 @@ async function controlledUploadApp(uploadFile: (bytes: Uint8Array, name: string,
   return { app, registry };
 }
 
+const uploadGone = (error: Error & { code?: string }) => error.code === "upload_gone" && /찾을 수 없습니다/.test(error.message);
+
 test("a failed host upload releases its slot and never leaves a partial file in the registry", async () => {
   let calls = 0;
   let fail = true;
@@ -174,44 +175,215 @@ test("a failed host upload releases its slot and never leaves a partial file in 
     if (fail) throw new Error("host refused the upload");
     return { type: "uploaded_file", id: "u9", fileName: name, mimeType: mime, size: bytes.byteLength, path: "/u9" };
   });
-  assert.equal((await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("one") })).statusCode, 500);
-  assert.equal((await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("two") })).statusCode, 500);
-  assert.throws(() => registry.resolve("h1", "a1", ["u9"]), /다시 올려/, "nothing was registered for failed uploads");
+  try {
+    const firstFail = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("one") });
+    assert.equal(firstFail.statusCode, 500);
+    assert.match(firstFail.json().error, /host refused the upload/);
+    assert.equal((await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("two") })).statusCode, 500);
+    assert.throws(() => registry.resolve("h1", "a1", ["u9"]), uploadGone, "nothing was registered for failed uploads");
 
-  fail = false;
-  const ok = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("three") });
-  assert.equal(ok.statusCode, 200, "after two failures the next upload still has a free slot");
-  assert.equal(calls, 3);
+    fail = false;
+    const ok = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("three") });
+    assert.equal(ok.statusCode, 200, "after two failures the next upload still has a free slot");
+    assert.equal(calls, 3);
+    assert.deepEqual(registry.resolve("h1", "a1", ["u9"]).map((f) => f.fileName), ["a.csv"]);
+  } finally {
+    await app.close();
+  }
 });
 
-test("more than two simultaneous uploads get 429 busy, and finish cleanly", async () => {
-  const gates: Array<ReturnType<typeof deferred<void>>> = [];
-  const { app } = await controlledUploadApp(async (bytes, name, mime) => {
-    const gate = deferred<void>();
-    gates.push(gate);
-    await gate.promise;
-    return { type: "uploaded_file", id: `u${gates.length}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/u${gates.length}` };
-  });
-  const first = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("a") });
-  const second = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("b") });
-  await waitUntil(() => gates.length === 2);
-  const third = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("c") });
-  assert.equal(third.statusCode, 429);
-  assert.equal(third.json().code, "busy");
-  gates.forEach((g) => g.resolve());
-  assert.equal((await first).statusCode, 200);
-  assert.equal((await second).statusCode, 200);
+test("host upload 502/504 errors pass through the route error handler with stable codes", async () => {
+  for (const [statusCode, code] of [
+    [502, "upload_failed"],
+    [504, "upload_timeout"],
+  ] as const) {
+    const { app } = await controlledUploadApp(async () => {
+      throw Object.assign(new Error(`host error ${code}`), { statusCode, code });
+    });
+    try {
+      const res = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("x") });
+      assert.equal(res.statusCode, statusCode);
+      assert.equal(res.json().code, code);
+      assert.match(res.json().error, new RegExp(code));
+    } finally {
+      await app.close();
+    }
+  }
+});
 
-  const after = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("d") });
-  await waitUntil(() => gates.length === 3);
-  gates.at(-1)!.resolve();
-  assert.equal((await after).statusCode, 200, "slots are released after both finish");
+test("more than two simultaneous uploads get 429 busy before buffering, unique ids register, and slots release", async () => {
+  const gates = Array.from({ length: 4 }, () => deferred<void>());
+  const entered = Array.from({ length: 4 }, () => deferred<void>());
+  let call = 0;
+  let readAttempts = 0;
+  const { app, registry } = await controlledUploadApp(async (bytes, name, mime) => {
+    const index = call++;
+    entered[index].resolve();
+    await gates[index].promise;
+    return { type: "uploaded_file", id: `u${index + 1}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/u${index + 1}` };
+  });
+  try {
+    const first = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("a") });
+    const second = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("b") });
+    await Promise.all([entered[0].promise, entered[1].promise]);
+    assert.equal(call, 2);
+    // The busy check happens in the content-type parser, before the third body is buffered.
+    const stream = new Readable({
+      read() {
+        readAttempts++;
+        this.push(Buffer.from("c"));
+        this.push(null);
+      },
+    });
+    const third = await app.inject({ method: "POST", url: url(), headers: bin, payload: stream });
+    assert.equal(third.statusCode, 429);
+    assert.equal(third.json().code, "busy");
+    assert.equal(readAttempts, 0, "the rejected upload never reads its body");
+    assert.equal(call, 2, "the third upload never reaches the host");
+    gates[0].resolve();
+    gates[1].resolve();
+    const [res1, res2] = await Promise.all([first, second]);
+    assert.equal(res1.statusCode, 200);
+    assert.equal(res2.statusCode, 200);
+    assert.notEqual(res1.json().id, res2.json().id);
+    assert.deepEqual(registry.resolve("h1", "a1", [res1.json().id, res2.json().id]).map((f) => f.id).sort(), ["u1", "u2"]);
+
+    const after = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("d") });
+    await entered[2].promise;
+    gates[2].resolve();
+    assert.equal((await after).statusCode, 200, "slots are released after both finish");
+  } finally {
+    gates.forEach((gate) => gate.resolve());
+    await app.close();
+  }
 });
 
 test("a body that ends before the announced content-length is refused before the host sees it", async () => {
   const { app, given } = await uploadApp();
-  const stream = Readable.from([Buffer.from("abc")]);
-  const res = await app.inject({ method: "POST", url: url(), headers: { ...bin, "content-length": "10" }, payload: stream });
-  assert.equal(res.statusCode, 400);
-  assert.equal(given.length, 0);
+  try {
+    const stream = Readable.from([Buffer.from("abc")]);
+    const res = await app.inject({ method: "POST", url: url(), headers: { ...bin, "content-length": "10" }, payload: stream });
+    assert.equal(res.statusCode, 400);
+    assert.equal(given.length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("readUploadPayload normalizes stream errors with a cause and abort/close events", async () => {
+  const cause = new Error("socket reset");
+  const broken = new Readable({
+    read() {
+      this.destroy(cause);
+    },
+  });
+  await assert.rejects(readUploadPayload(broken, undefined), (error: Error & { statusCode?: number; code?: string; cause?: unknown }) => {
+    assert.equal(error.statusCode, 400);
+    assert.equal(error.code, "upload_aborted");
+    assert.match(error.message, /파일을 받지 못했습니다: socket reset/);
+    assert.equal(error.cause, cause);
+    return true;
+  });
+
+  const aborted = new Readable({ read() {} });
+  const pending = readUploadPayload(aborted, undefined);
+  aborted.emit("aborted");
+  await assert.rejects(pending, (error: Error & { statusCode?: number; code?: string }) => {
+    assert.equal(error.statusCode, 400);
+    assert.equal(error.code, "upload_aborted");
+    assert.match(error.message, /연결이 끊어졌습니다/);
+    return true;
+  });
+
+  const closed = new Readable({ read() {} });
+  const closedPending = readUploadPayload(closed, undefined);
+  closed.emit("close");
+  await assert.rejects(closedPending, /파일을 받지 못했습니다/);
+});
+
+test("readUploadPayload enforces memory room for chunked and known-length bodies", async () => {
+  await assert.rejects(readUploadPayload(Readable.from([Buffer.from("abcd")]), undefined, (bytes) => bytes < 4), (error: Error & { statusCode?: number; code?: string }) => {
+    assert.equal(error.statusCode, 503);
+    assert.equal(error.code, "upload_refused");
+    assert.match(error.message, /메모리가 모자라/);
+    return true;
+  });
+  let read = false;
+  const unread = new Readable({
+    read() {
+      read = true;
+      this.push(Buffer.from("x"));
+      this.push(null);
+    },
+  });
+  await assert.rejects(readUploadPayload(unread, "100", () => false), (error: Error & { statusCode?: number; code?: string }) => {
+    assert.equal(error.statusCode, 503);
+    assert.equal(error.code, "upload_refused");
+    return true;
+  });
+  assert.equal(read, false, "known-length memory refusal happens before reading");
+});
+
+test("a stream error in the route becomes a 400 upload_aborted with the stable message", async () => {
+  const handled: Array<Error & { statusCode?: number; code?: string }> = [];
+  const { app, registry } = await controlledUploadApp(
+    async () => {
+      throw new Error("should not reach host");
+    },
+    { onError: (error) => handled.push(error) },
+  );
+  try {
+    const broken = new Readable({
+      read() {
+        setImmediate(() => this.destroy(new Error("boom")));
+      },
+    });
+    // light-my-request destroys the injected response when its request stream errors; the route's
+    // content-type parser still reports the normalized error to Fastify's error handler.
+    await assert.rejects(app.inject({ method: "POST", url: url(), headers: bin, payload: broken }), /boom/);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(handled.length, 1);
+    assert.equal(handled[0].statusCode, 400);
+    assert.equal(handled[0].code, "upload_aborted");
+    assert.match(handled[0].message, /파일을 받지 못했습니다: boom/);
+    assert.throws(() => registry.resolve("h1", "a1", ["anything"]), uploadGone);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a client abort after the body was parsed does not register the host upload, releases the slot, and logs late completion", async () => {
+  const gate = deferred<void>();
+  const entered = deferred<void>();
+  let call = 0;
+  let raw: FastifyRequest["raw"] | null = null;
+  const { app, registry } = await controlledUploadApp(
+    async (bytes, name, mime) => {
+      const index = ++call;
+      if (index === 1) {
+        entered.resolve();
+        await gate.promise;
+      }
+      return { type: "uploaded_file", id: `late${index}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/late${index}` };
+    },
+    { onRequest: (request) => (raw = request.raw) },
+  );
+  try {
+    const request = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("abc") });
+    await entered.promise;
+    raw!.emit("aborted");
+    const aborted = await request;
+    assert.equal(aborted.statusCode, 400);
+    assert.equal(aborted.json().code, "upload_aborted");
+    gate.resolve();
+    await new Promise((r) => setImmediate(r));
+    assert.throws(() => registry.resolve("h1", "a1", ["late1"]), uploadGone, "late host completion was not registered");
+
+    const next = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("ok") });
+    assert.equal(next.statusCode, 200, "the slot was released after the abort");
+    assert.equal(call, 2);
+  } finally {
+    gate.resolve();
+    await app.close();
+  }
 });
