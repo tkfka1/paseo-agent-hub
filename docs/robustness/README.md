@@ -84,6 +84,11 @@ npm run test:e2e                                         # build 후, 전체 화
 - **복원 롤백(최선 노력)**: 복원 전 기존 키 값을 스냅샷하고, 중간 저장 실패 시 이미 덮어쓴 기존 키를 이전 값으로 되돌림. 기존에 없던 키는 Storage 인터페이스에 삭제 연산이 없어 일부 남을 수 있음(런북·위협 모델에 명시).
 - **테스트**: `test/backup-integrity.test.ts` — 체크섬 변조/키 순서 무관성, 구버전 호환, 중간 실패 롤백, 사전 스냅샷 실패 시 무변경 검증.
 
+## 8단계에서 한 일
+
+- **교차 출처 요청 차단**: `server/origin.ts`의 `isAllowedOrigin`을 모든 요청/WebSocket 업그레이드의 `onRequest` 훅에 적용. `Origin`이 요청 Host/X-Forwarded-Host와 다르면 403 `bad_origin`; `HUB_PUBLIC_URL`이 있으면 그 origin만 허용하고 scheme까지 일치해야 함. Origin 없는 스크립트 요청은 기존 토큰/세션 인증에 맡김.
+- **검증**: `test/origin.test.ts` 단위 테스트, 실제 허브에서 악성 Origin HTTP 403 / WS 403, 같은 Origin 200 / WS open 확인.
+
 ## 다음에 할 일 (선택)
 
 - OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.

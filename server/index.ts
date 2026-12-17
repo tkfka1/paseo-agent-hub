@@ -17,6 +17,7 @@ import { ThumbStore } from "./thumbs.js";
 import { openStorage } from "./storage.js";
 import { readiness } from "./health.js";
 import { createShutdown } from "./lifecycle.js";
+import { isAllowedOrigin } from "./origin.js";
 import { metrics } from "./metrics.js";
 import { metricsRoutes } from "./routes/metrics.js";
 import { HostStore } from "./store.js";
@@ -141,6 +142,10 @@ app.addHook("onSend", async (request, reply, payload) => {
 });
 
 app.addHook("onRequest", async (request, reply) => {
+  // Cross-site browser requests (including WebSocket upgrades) are refused even if a cookie would be sent.
+  if (!isAllowedOrigin(request.headers, config.publicUrl)) {
+    return reply.code(403).send({ error: "허용되지 않은 출처입니다.", code: "bad_origin", detail: null });
+  }
   const url = request.url.split("?")[0];
   if (!url.startsWith("/api/") || PUBLIC_API.has(url)) return;
   if (auth.isAuthorized(request.headers)) {

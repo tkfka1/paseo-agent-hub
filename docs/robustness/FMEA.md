@@ -20,6 +20,8 @@
 
 | 13 | 감사 추적 (`audit.ts`, `/api/audit`) | 권한 변경·자동 승인·복원 등 민감 작업의 사후 추적 불가, 감사 저장 실패로 요청 장애 | 침해/오작동 원인 파악 곤란 | 낮음→중간 | 민감 작업 기록(최근 1000개), 민감 필드 제거, 인증된 조회, 저장 실패는 경고만 | `test/audit.test.ts` |
 
+| 14 | 교차 출처 요청/WS (`origin.ts`) | CSRF·Cross-Site WebSocket Hijacking: 외부 사이트가 쿠키를 실어 API/WS 호출 | 권한 없는 조작/정보 노출 | 중간 | Origin 헤더와 요청 호스트 비교, 불일치 403, `HUB_PUBLIC_URL` 있을 때 해당 origin만 허용 | `test/origin.test.ts` |
+
 ## 1단계에서 닫은 항목
 
 - #1 auto-approve 셸 우회: 속성 기반 테스트(`fast-check`)로 불변식 고정.
