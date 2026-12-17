@@ -3,9 +3,10 @@ import type { Any, Ctx } from "./ctx.js";
 import { z } from "zod";
 import { COLORS } from "../boards.js";
 import { ALERT_PREFIX, RESULT_PREFIX } from "../controller.js";
+import { actorOf } from "../audit.js";
 
 /** Routes: boards (user mapping); favorites and their controller agent. */
-export async function boardsRoutes(app: FastifyInstance, { manager, boards, storage, controller, publishBoards }: Ctx): Promise<void> {
+export async function boardsRoutes(app: FastifyInstance, { manager, boards, storage, controller, publishBoards, auth }: Ctx): Promise<void> {
   app.get("/api/boards", async () => boards.get());
   const colorInput = z.enum(COLORS as [string, ...string[]]);
   app.post("/api/boards/groups", async (request) => {
@@ -92,7 +93,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   /** "모두 실행" / "모두 취소" for one controller's requests (or all). */
   app.post("/api/favorites/actions", async (request) => {
     const { run, from } = z.object({ run: z.boolean(), from: z.string().max(300).optional() }).parse(request.body);
-    return { count: await controller.decideAll(run, from) };
+    return { count: await controller.decideAll(run, from, { actor: actorOf(request, auth), ip: request.ip }) };
   });
 
   /** Alerts, auto-allow rules and per-controller scope. */
@@ -114,7 +115,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   });
   app.post("/api/favorites/actions/:id", async (request) => {
     const { run } = z.object({ run: z.boolean() }).parse(request.body);
-    return { result: await controller.decide((request.params as Record<string, string>).id, run) };
+    return { result: await controller.decide((request.params as Record<string, string>).id, run, { actor: actorOf(request, auth), ip: request.ip }) };
   });
 
   app.put("/api/boards/favorites", async (request) => {
