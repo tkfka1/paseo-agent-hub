@@ -14,7 +14,7 @@ import { AutoApprover } from "./autoapprove.js";
 import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
 import { openStorage } from "./storage.js";
-import { readiness } from "./health.js";
+import { registerReadyzRoute } from "./health.js";
 import { metrics } from "./metrics.js";
 import { metricsRoutes } from "./routes/metrics.js";
 import { HostStore } from "./store.js";
@@ -42,6 +42,7 @@ import { Automation } from "./automation.js";
 import { RecordStore } from "./records.js";
 import { recordsRoutes } from "./routes/records.js";
 import { automationRoutes } from "./routes/automation.js";
+import { HubSettingsStore } from "./settings.js";
 
 type Any = Record<string, any>;
 
@@ -83,6 +84,8 @@ const notifier = new Notifier(
   (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
   (msg, extra) => app.log.warn(extra ?? {}, msg),
 );
+const settings = new HubSettingsStore(storage, (value) => notifier.setFilter((kind) => value.notify[kind]));
+await settings.load();
 /** Boards changes go to every browser through the same event bus as host updates. */
 const publishBoards = () => manager.emit("boards", boards.get());
 
@@ -168,10 +171,7 @@ await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: 
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
 app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
-app.get("/readyz", async (_request, reply) => {
-  const result = await readiness(storage);
-  return reply.code(result.ok ? 200 : 503).send(result);
-});
+await registerReadyzRoute(app, { storage, log: (message, extra) => app.log.warn(extra ?? {}, message) });
 await metricsRoutes(app);
 // 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API above).
 await authRoutes(app, { auth, storage });
@@ -197,7 +197,7 @@ const automation = new Automation(storage, manager, {
 });
 await automation.load();
 automation.start();
-const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation };
+const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation, settings };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);
 await backupRoutes(app, ctx);

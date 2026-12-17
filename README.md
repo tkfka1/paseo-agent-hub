@@ -35,7 +35,7 @@ The UI is in Korean.
 
 **Permissions**
 - Answer tool requests from the card or the pane, deny with a message, apply the provider's "always allow" suggestion, or answer multiple-choice questions.
-- **Hub auto-approve rules** (off until you add one) for a tool, or shell commands with a given prefix, per agent, group, or everywhere. Plans, questions, and mode changes are never auto-approved; shell rules skip commands with `; & | $ > <`, backticks, or parentheses.
+- **Hub auto-approve rules** (off until you add one) for a tool, or shell commands with a given prefix, per agent, group, or everywhere. Plans, questions, and mode changes are never auto-approved. Shell rules apply only to known shell tools, require a prefix, and skip commands with `; & | $ > < ^ % !`, backticks, parentheses, control characters, or `..` path traversal (the server and permission card share the same validation rules); a prefix is not an argument sandbox (options and arguments after it are still allowed). Transient approval failures retry automatically with backoff; a timed-out approval has an unknown outcome and is not retried automatically to avoid approving twice.
 
 **Records**
 - **메모장**: quick notes, pinned first, saved as you type; Markdown preview.
@@ -75,7 +75,7 @@ The UI is in Korean.
 
 ## Quick start
 
-Requirements: Node.js 22 or newer, and network access from the hub to your Paseo daemons.
+Requirements: Node.js 22.18+ or 24.11+, and network access from the hub to your Paseo daemons.
 
 ```sh
 npm ci
@@ -133,7 +133,7 @@ HUB_ENCRYPTION_KEY=… node dist-server/server/copy-storage.js --from ./data --t
 
 `--from` and `--to` take a URL from the table above or a data directory. The copy reads everything before writing and refuses a target that already has saved hosts unless you pass `--force`.
 
-Every backend is tested against a real server: `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`.
+Storage contract tests cover files, SQLite, and (in CI) PostgreSQL, MySQL and MariaDB via `HUB_TEST_DATABASE_URLS="mysql://… postgres://… …" npm test`; other backends share the same interface and can be pointed at with `HUB_TEST_DATABASE_URLS` locally.
 ### Phones
 
 The chat follows the visible area while the on-screen keyboard is open (iOS keeps the page height), inputs are never under 16px on screen whatever the text size (so iOS does not zoom in), taps do not double-tap zoom, and if Safari zoomed in anyway it snaps back to normal size when you leave an input or the page.
@@ -174,9 +174,9 @@ The hub also refreshes each host's providers on its own: shortly after it connec
 - **The hub can control your agents.** Anyone with the token can read timelines, send prompts, approve tool calls, and open terminals on every connected daemon. Treat the token like a root password. Serve the hub over HTTPS, and do not expose it to the internet without another layer in front, such as a VPN or an authenticating reverse proxy.
 - **Behind a reverse proxy**, set `HUB_TRUST_PROXY` to the proxy's address. Then the rate limit uses the real client address and the cookie gets the Secure flag. The proxy must allow WebSocket upgrades on `/api/ws`.
 - Push notifications use Web Push with VAPID keys the hub generates and stores. The notification text includes the agent title and the start of its last message; it passes through the browser vendor's push service, encrypted end to end.
-- Downloaded backups contain daemon passwords in plain text. Store them like the token. Scheduled backups are encrypted when `HUB_ENCRYPTION_KEY` is set; restoring one needs the same key.
+- Downloaded backups contain daemon passwords in plain text. Store them like the token. Scheduled backups are encrypted when `HUB_ENCRYPTION_KEY` is set; restoring one needs the same key. Restore validates every backed-up key's structure before writing (legacy auto-approve rules are accepted structurally and normalized/dropped with a warning on load), rolls back partial writes on failure, and reloads all stateful services so restored settings, rules, logs, favorites controller, held messages, turns, VAPID keys and push subscriptions are live immediately. `npm run drill:restore -- <backup file>` verifies a backup restores into an in-memory database without writing decrypted secrets to disk (it needs dev dependencies/`tsx`, and `HUB_ENCRYPTION_KEY` for `.enc` files).
 - Images you send are kept by the hub as small previews (up to 300 messages), because Paseo does not store inline images in the timeline.
-- Saved hosts, including daemon passwords, are stored in `$HUB_DATA_DIR/hosts.json` with mode 0600, or in the database. Set `HUB_ENCRYPTION_KEY` to encrypt them at rest.
+- Saved hosts, including daemon passwords, are stored in `$HUB_DATA_DIR/hosts.json` with mode 0600, or in the database. File storage also enforces a 0700 data directory and writes atomically via temp file + fsync + rename (plus directory fsync where the platform supports it; a directory-sync failure after the rename is reported as a committed write with `committed: true`). Set `HUB_ENCRYPTION_KEY` to encrypt them at rest.
 - Daemons on other networks can be added with a Paseo pairing link; the hub then connects through the Paseo relay and needs only outbound internet access.
 
 ## Running as a service

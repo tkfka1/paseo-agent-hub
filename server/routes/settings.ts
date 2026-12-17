@@ -3,21 +3,14 @@ import type { Ctx } from "./ctx.js";
 import { z } from "zod";
 
 /** Routes: hub settings (shared by every browser). */
-export async function settingsRoutes(app: FastifyInstance, { manager, storage, localUsage, notifier }: Ctx): Promise<void> {
+export async function settingsRoutes(app: FastifyInstance, { manager, settings, localUsage }: Ctx): Promise<void> {
   const settingsSchema = z.object({
     notify: z.object({ permission: z.boolean(), finished: z.boolean(), error: z.boolean(), updates: z.boolean() }).partial().optional(),
   });
-  type HubSettings = { notify: { permission: boolean; finished: boolean; error: boolean; updates: boolean } };
-  const DEFAULT_SETTINGS: HubSettings = { notify: { permission: true, finished: true, error: true, updates: true } };
-  let settings: HubSettings = { ...DEFAULT_SETTINGS, ...((await storage.get<HubSettings>("settings")) ?? {}) };
-  settings.notify = { ...DEFAULT_SETTINGS.notify, ...(settings.notify ?? {}) };
-  notifier.setFilter((kind) => settings.notify[kind]);
-  app.get("/api/settings", async () => settings);
+  app.get("/api/settings", async () => settings.get());
   app.patch("/api/settings", async (request) => {
     const patch = settingsSchema.parse(request.body);
-    settings = { ...settings, notify: { ...settings.notify, ...(patch.notify ?? {}) } };
-    await storage.set("settings", settings);
-    return settings;
+    return settings.update(patch);
   });
 
   app.get("/api/usage", async (request) => {

@@ -101,6 +101,13 @@ export class RecordStore {
     this.history = (await this.storage.get<Record<string, WikiVersion[]>>(WIKI_HISTORY_KEY)) ?? {};
   }
 
+  /** Re-reads restored records and tells browsers all three kinds changed (used after a restore). */
+  async reload(): Promise<void> {
+    await this.chain;
+    await this.load();
+    for (const kind of Object.keys(RECORD_KEYS) as RecordKind[]) this.changed(kind);
+  }
+
   /** Writes run one at a time, in order. */
   private write<T>(kind: RecordKind, fn: () => T): Promise<T> {
     const run = this.chain.then(async () => {
