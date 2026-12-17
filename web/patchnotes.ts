@@ -12,6 +12,14 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.18.1",
+    date: "2026-12-18",
+    title: "mCodex 계정 사용량은 mCodex로",
+    items: [
+      "사용량에서 mcodex(codex-multi-auth)의 계정들이 'Codex · Account 1'로 나와 호스트의 Codex 로그인과 헷갈렸습니다. 이제 'mCodex · Account 1', 'mCodex · Account 2'처럼 mCodex로 따로 보입니다.",
+    ],
+  },
+  {
     version: "0.18.0",
     date: "2026-12-18",
     title: "PC 위젯 모양 고르기: 탭 상자, 오른쪽 칸",

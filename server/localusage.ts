@@ -162,19 +162,20 @@ function parseOpenCode(text: string, now = Date.now()): LocalProvider | null {
 
 /**
  * codex-multi-auth (mcodex) account pool: `limits --json` lists every account with its 5-hour
- * (primary) and weekly (secondary) windows. One entry per account.
+ * (primary) and weekly (secondary) windows. One entry per account, named mCodex (these are mcodex's
+ * accounts, not the host's own Codex login, which the daemon reports as Codex).
  */
 function parseCodexPool(block: string): LocalProvider[] {
   let data: { accounts?: Array<Record<string, any>> };
   try {
     data = JSON.parse(Buffer.from(block.replace(/\s+/g, ""), "base64").toString("utf8"));
   } catch {
-    return [{ providerId: "codex", displayName: "Codex (mcodex)", status: "error", planLabel: null, windows: [], balances: [], details: [], error: "codex-multi-auth limits 결과를 읽지 못했습니다." }];
+    return [{ providerId: "mcodex", displayName: "mCodex", status: "error", planLabel: null, windows: [], balances: [], details: [], error: "codex-multi-auth limits 결과를 읽지 못했습니다." }];
   }
   return (data.accounts ?? []).map((a) => {
     const label = String(a.label ?? `Account ${Number(a.index ?? 0) + 1}`);
     const who = label.match(/[\w*.+-]+@[\w*.-]+/)?.[0];
-    const name = `${label.match(/^Account \d+/)?.[0] ?? "Codex"}${who ? ` (${who})` : ""}`;
+    const name = `${label.match(/^Account \d+/)?.[0] ?? `Account ${Number(a.index ?? 0) + 1}`}${who ? ` (${who})` : ""}`;
     const q = a.quota ?? {};
     const win = (w: Record<string, any> | undefined, id: string, label: string) =>
       w && Number.isFinite(Number(w.usedPercent))
@@ -182,8 +183,9 @@ function parseCodexPool(block: string): LocalProvider[] {
         : [];
     const ok = q.status === 200 || q.status === undefined;
     return {
-      providerId: "codex",
-      displayName: `Codex · ${name}`,
+      // mcodex's own account pool: its own provider, not the host's Codex login.
+      providerId: "mcodex",
+      displayName: `mCodex · ${name}`,
       status: a.enabled === false ? "disabled" : ok ? "ok" : "error",
       planLabel: [q.planType, a.current ? "사용 중" : null, a.enabled === false ? "꺼짐" : null].filter(Boolean).join(" · ") || null,
       windows: [...win(q.primary, "5h", "5시간"), ...win(q.secondary, "weekly", "주간")],

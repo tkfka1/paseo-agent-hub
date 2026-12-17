@@ -98,7 +98,8 @@ test("codex-multi-auth pool: one entry per account with 5-hour and weekly window
   const b64 = Buffer.from(JSON.stringify(pool)).toString("base64");
   const wrapped = (b64.match(/.{1,50}/g) ?? []).join("\n"); // terminal line wrapping
   const [a, b] = parseProbe(`__MCODEX__\n${wrapped}\n__MCODEX_END__\n__HUB_DONE__`, NOW);
-  assert.equal(a.displayName, "Codex · Account 1 (am***@***.com)");
+  assert.equal(a.displayName, "mCodex · Account 1 (am***@***.com)");
+  assert.equal(a.providerId, "mcodex", "mcodex's accounts are not the host's Codex login");
   assert.equal(a.planLabel, "plus · 사용 중");
   assert.deepEqual(a.windows.map((w) => [w.label, w.usedPct]), [["5시간", 40], ["주간", 51]]);
   assert.equal(b.status, "error");
