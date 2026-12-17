@@ -71,6 +71,13 @@ npm run test:e2e                                         # build 후, 전체 화
 - **정적 분석 강화**: `.github/workflows/codeql.yml`(JavaScript/TypeScript security-extended, PR/push/주간) 추가.
 - **운영 자산**: `deploy/prometheus.example.yml`·`deploy/alerts.example.yml` 예시, `docs/robustness/GAME-DAY.md` 시나리오 정리.
 
+## 6단계에서 한 일
+
+- **정상 종료 오케스트레이션**: `server/lifecycle.ts` — SIGINT/SIGTERM에 대해 단계별 종료(versions → HTTP → hosts → audit flush → storage)를 멱등하게 실행, 단계 실패는 로그만 남기고 계속, `HUB_SHUTDOWN_TIMEOUT_MS`(기본 10초) 초과 시 watchdog이 exit 1. Fastify `forceCloseConnections: true`로 열린 WebSocket이 있어도 종료가 멈추지 않음.
+- **치명 오류 처리**: `unhandledRejection`/`uncaughtException`을 구조화 로그로 남기고 같은 종료 절차로 exit 1.
+- **soak 검증 강화**: SIGTERM 시점에 WebSocket 연결을 하나 열어둔 채로 종료하고, 허브가 exit 0으로 내려오며 연결이 닫히는지 확인(`lingerClosed: true`).
+- **CI**: `static-analysis` 잡에 `npm run audit` 추가.
+
 ## 다음에 할 일 (선택)
 
 - OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.

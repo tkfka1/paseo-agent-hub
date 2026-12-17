@@ -65,6 +65,8 @@ const fdCount = () => {
   }
 };
 
+let linger = null;
+let lingerClosed = false;
 let exitInfo = null;
 let failed = false;
 try {
@@ -154,6 +156,17 @@ try {
   await sleep(500);
   const after = await readMetrics();
   const fdsAfter = fdCount();
+  // Keep one WebSocket open through SIGTERM: graceful shutdown must close connections and still exit 0.
+  linger = new WebSocket(`${base.replace(/^http/, "ws")}/api/ws`, { headers: auth });
+  linger.on("close", () => (lingerClosed = true));
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("linger WebSocket did not open")), 2000);
+    linger.once("open", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    linger.once("error", reject);
+  });
   const heapGrowthMb = (after.heap - before.heap) / 1_048_576;
   const rssGrowthMb = (after.rss - before.rss) / 1_048_576;
   const fdGrowth = fdsBefore === null || fdsAfter === null ? null : fdsAfter - fdsBefore;
@@ -189,9 +202,11 @@ try {
   hub.kill("SIGTERM");
   exitInfo = await Promise.race([exited, sleep(5000).then(() => ({ code: null, signal: "timeout" }))]);
   if (exitInfo.signal === "timeout") hub.kill("SIGKILL");
+  await sleep(300);
+  linger?.terminate();
   rmSync(tmp, { recursive: true, force: true });
 }
 
-console.log(JSON.stringify({ gracefulExit: exitInfo }));
-if (exitInfo.code !== 0 || exitInfo.signal !== null) failed = true;
+console.log(JSON.stringify({ gracefulExit: exitInfo, lingerClosed }));
+if (exitInfo.code !== 0 || exitInfo.signal !== null || !lingerClosed) failed = true;
 process.exit(failed ? 1 : 0);

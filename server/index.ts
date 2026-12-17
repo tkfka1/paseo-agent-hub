@@ -16,6 +16,7 @@ import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
 import { openStorage } from "./storage.js";
 import { readiness } from "./health.js";
+import { createShutdown } from "./lifecycle.js";
 import { metrics } from "./metrics.js";
 import { metricsRoutes } from "./routes/metrics.js";
 import { HostStore } from "./store.js";
@@ -47,7 +48,7 @@ import { auditRoutes } from "./routes/audit.js";
 
 type Any = Record<string, any>;
 
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: config.trustProxy as any, bodyLimit: 8 * 1024 * 1024 });
+const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: config.trustProxy as any, bodyLimit: 8 * 1024 * 1024, forceCloseConnections: true });
 const storage = await openStorage({
   databaseUrl: config.databaseUrl,
   oracle: config.oracle,
@@ -256,13 +257,24 @@ const versions = new VersionWatcher(storage, {
 await versions.start();
 await app.listen({ host: config.host, port: config.port });
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, async () => {
-    versions.stop();
-    await app.close();
-    await manager.stop();
-    await audit.flush();
-    await storage.close();
-    process.exit(0);
-  });
-}
+const shutdown = createShutdown({
+  steps: [
+    { name: "versions", run: () => versions.stop() },
+    { name: "http", run: () => app.close() },
+    { name: "hosts", run: () => manager.stop() },
+    { name: "audit", run: () => audit.flush() },
+    { name: "storage", run: () => storage.close() },
+  ],
+  timeoutMs: Number(process.env.HUB_SHUTDOWN_TIMEOUT_MS ?? 10_000),
+  exit: (code) => process.exit(code),
+  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
+});
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void shutdown(signal, 0));
+process.on("unhandledRejection", (reason) => {
+  app.log.error({ err: reason }, "unhandled rejection");
+  void shutdown("unhandledRejection", 1);
+});
+process.on("uncaughtException", (error) => {
+  app.log.error({ err: error }, "uncaught exception");
+  void shutdown("uncaughtException", 1);
+});

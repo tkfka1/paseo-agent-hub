@@ -126,3 +126,4 @@ jobs:
       - run: pip install semgrep
       - name: Semgrep (server, scripts, tests)
         run: semgrep scan --config auto --severity ERROR --error --exclude node_modules --exclude dist-web --exclude dist-server server scripts test
+      - run: npm run audit

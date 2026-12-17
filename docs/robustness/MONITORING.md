@@ -7,6 +7,7 @@
 | `GET /healthz` | 없음 | liveness (프로세스가 살아 있는지, Docker HEALTHCHECK) |
 | `GET /readyz` | 없음 | readiness (저장소 읽기 성공 시 200, 실패 시 503) |
 | `GET /api/metrics` | 세션 또는 `Authorization: Bearer <HUB_TOKEN>` | Prometheus text (0.0.4) |
+| `GET /api/audit` | 세션 또는 `Authorization: Bearer <HUB_TOKEN>` | 감사 로그 최신순 (`limit` 1~1000, 기본 200) |
 
 `/api/metrics`는 기존 `/api/*` 인증 훅으로 보호되므로 Prometheus 설정에 Bearer 토큰을 넣는다.
 
