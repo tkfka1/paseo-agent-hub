@@ -62,7 +62,7 @@ export function zoned(now: Date, timeZone: string): { date: string; time: string
 
 /** Should this schedule run in the minute `now` (it has not run in this minute yet)? */
 export function isDue(s: Schedule, now: Date, timeZone: string): boolean {
-  if (!s.enabled || !/^\d{2}:\d{2}$/.test(s.time)) return false;
+  if (!s.enabled || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time)) return false;
   const z = zoned(now, timeZone);
   if (z.time !== s.time) return false;
   if (s.once) {
@@ -119,6 +119,12 @@ export class Automation {
     const { enabled, threshold } = { ...DEFAULT_AUTOMATION.usageAlert, ...(saved?.usageAlert ?? {}) };
     this.config.usageAlert = { enabled, threshold };
     this.sent = (await this.storage.get<Record<string, string>>(SENT_KEY)) ?? {};
+  }
+
+  /** Clears in-memory config/sent and re-reads storage, then tells browsers (used after a restore). */
+  async reload(): Promise<void> {
+    await this.load();
+    this.hooks.onChange();
   }
 
   get(): AutomationConfig {

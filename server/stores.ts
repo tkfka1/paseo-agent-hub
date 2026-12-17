@@ -5,8 +5,9 @@
 export class TurnStore {
   private items: Record<string, { startedAt: string; endedAt: string }> = {};
   constructor(private readonly save: (items: TurnStore["items"]) => void) {}
-  load(items: TurnStore["items"] | undefined): void {
+  load(items: TurnStore["items"] | undefined): TurnStore["items"] {
     this.items = items ?? {};
+    return this.items;
   }
   get(hostId: string, agentId: string): { startedAt: string; endedAt: string } | null {
     return this.items[`${hostId}:${agentId}`] ?? null;
@@ -45,8 +46,9 @@ export function attachmentOptions(attached: Partial<HeldImages> | undefined): { 
 export class HeldStore {
   private items: Record<string, HeldItem[]> = {};
   constructor(private readonly save: (items: HeldStore["items"]) => void) {}
-  load(items: HeldStore["items"] | undefined): void {
+  load(items: HeldStore["items"] | undefined): HeldStore["items"] {
     this.items = items ?? {};
+    return this.items;
   }
   private key = (hostId: string, agentId: string) => `${hostId}:${agentId}`;
   list(hostId: string, agentId: string) {

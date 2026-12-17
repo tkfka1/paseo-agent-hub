@@ -18,6 +18,7 @@
     "noUnusedParameters": true
   },
   "include": [
-    "server/**/*.ts"
+    "server/**/*.ts",
+    "shared/**/*.ts"
   ]
 }

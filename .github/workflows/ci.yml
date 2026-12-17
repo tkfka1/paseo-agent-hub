@@ -7,36 +7,83 @@ on:
     branches: [main]
 
 permissions:
-  actions: read
-  security-events: write
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-
-  dependency-scan:
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.0
-    with:
-      scan-args: |-
-        --lockfile=./package-lock.json
+      - run: npm run build
+      - name: Production dependency install
+        run: |
+          rm -rf prod-modules && mkdir prod-modules
+          cp package.json package-lock.json prod-modules/
+          (cd prod-modules && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
 
   static-analysis:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - run: pip install semgrep
-      - name: Semgrep (server, scripts, tests)
-        run: semgrep scan --config auto --severity ERROR --error --exclude node_modules --exclude dist-web --exclude dist-server server scripts test
+      - name: Install pinned Semgrep
+        run: python -m pip install --disable-pip-version-check "semgrep==1.189.0"
+      - name: Semgrep (server, web, scripts, tests) with local rules
+        run: semgrep scan --config .github/semgrep.yml --metrics=off --severity ERROR --error --exclude node_modules --exclude dist-web --exclude dist-server server scripts test web
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - run: npm run audit
+
+  dependency-scan:
+    # Fork pull requests cannot upload SARIF with a read-only token; npm audit still gates them above.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    # OSV reports every severity; known moderate advisories are accepted (docs/robustness/README.md).
+    # High/critical vulnerabilities are gated by the audit job and nightly security job via npm audit.
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+    with:
+      scan-args: |-
+        --lockfile=./package-lock.json
+      fail-on-vuln: false
+      upload-sarif: true
