@@ -1,11 +1,13 @@
 import type { FastifyInstance } from "fastify";
-import type {  Ctx } from "./ctx.js";
+import type { Ctx } from "./ctx.js";
 import { config } from "../config.js";
 import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } from "../backup.js";
+import { reloadAfterRestore } from "../restore.js";
 import { Sealer } from "../storage.js";
 
 /** Routes: backup. */
-export async function backupRoutes(app: FastifyInstance, { manager, boards, thumbs, storage, notifier, publishBoards, records }: Ctx): Promise<void> {
+export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void> {
+  const { storage } = ctx;
   app.get("/api/backup", async (_request, reply) => {
     reply.header("content-disposition", `attachment; filename="agent-hub-${new Date().toISOString().slice(0, 10)}.json"`);
     reply.header("cache-control", "no-store");
@@ -37,12 +39,7 @@ export async function backupRoutes(app: FastifyInstance, { manager, boards, thum
   app.addContentTypeParser("text/plain", { parseAs: "string", bodyLimit: 20 * 1024 * 1024 }, (_req, body, done) => done(null, body));
   app.post("/api/backup/restore", { bodyLimit: 20 * 1024 * 1024 }, async (request) => {
     const written = await importBackup(storage, parseBackup(request.body, sealer));
-    await boards.load();
-    await records.load();
-  await thumbs.load();
-    await manager.reload();
-    await notifier.reload();
-    publishBoards();
+    await reloadAfterRestore(ctx);
     return { ok: true, restored: written };
   });
   if (backupTargets.dir || backupTargets.s3) scheduleBackups(backupNow, (msg, extra) => app.log.warn(extra ?? {}, msg));

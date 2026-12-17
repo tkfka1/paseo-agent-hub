@@ -4,47 +4,58 @@
 
 | 항목 | 목표 | 비고 |
 |---|---|---|
-| **RPO** (허용 데이터 손실) | 자동 백업 기준 최대 24시간, 위험한 변경 전 수동 백업 권장 | `scheduleBackups`가 시작 60초 후 1회, 이후 24시간마다 실행 |
-| **RTO** (복구 목표 시간) | 단일 허브 기준 15분 이내 | 복원 드릴로 실제 시간을 측정해 갱신 |
+| **RPO** (허용 데이터 손실) | 자동 백업 기준 최대 24시간, 위험한 변경 전 수동 백업 권장 | `scheduleBackups`가 시작 60초 후 1회, 이후 24시간마다 실행. 허브가 계속 실행 중이고 예약 실행이 성공한다는 가정이며, 실행 실패는 로그만 남기고 다음 주기까지 재시도하지 않음. 중지 중 놓친 백업도 자동으로 따라잡지 않음 |
+| **RTO** (복구 목표 시간) | 단일 허브 기준 15분 이내 목표(아직 실제 운영 드릴로 검증되지 않음) | 단위/CLI 드릴은 수 초 이내지만 실제 데이터 규모 복구 시간은 미측정. 정기 드릴에서 실측해 갱신 |
 | 백업 보존 | `HUB_BACKUP_KEEP` 기본 14개 | 디렉터리와 S3 각각 적용 |
 
-백업 대상 키는 `server/backup.ts`의 `KEYS`: hosts, boards, vapid, push, autoApprove, settings, held, scratch, turns, records-notes/ideas/wiki/wiki-history, favoritesConfig, controllerState, automation. **토큰·계정(`account`)·패스키·세션은 백업에 포함되지 않는다.**
+백업 대상 키는 `server/backup.ts`의 `KEYS`: hosts, boards, vapid, push, autoApprove, autoApproveLog, settings, held, scratch, turns, records-notes/ideas/wiki/wiki-history, favoritesConfig, controllerState, automation, automation-sent. **토큰·계정(`account`)·세션(`sessions`, `sessionEpoch`)·패스키(`passkeys`, `passkeyUser`)·썸네일/파일 메타(`thumbs-index`, `files-*`)는 백업에 포함되지 않는다.**
+
+백업 파일에는 암호화하지 않은 한 Paseo 데몬 비밀번호와 사용자 데이터가 들어 있다. 다운로드한 파일과 디렉터리/S3 백업물은 비밀로 취급해 권한을 제한하고, 평문 `.json`을 오래 보관하지 않는다.
 
 ## 준비
 
-- 백업 디렉터리(`HUB_BACKUP_DIR`) 또는 S3(`HUB_BACKUP_S3_*`)가 설정되어 있고 최근 파일이 있는지 확인.
-- `HUB_ENCRYPTION_KEY`를 설정했다면 **같은 키**를 복구 환경에서도 사용할 수 있어야 함(키 분실 시 `.enc` 복호화 불가).
-- 저장소가 파일인지 DB인지 확인: `HUB_DATA_DIR` / `HUB_DATABASE_URL`.
-- 복구 전 현재 데이터를 한 번 더 보존(예: `cp -a /var/lib/agent-hub /var/lib/agent-hub.before-restore` 또는 DB 스냅샷).
+- 백업 디렉터리(`HUB_BACKUP_DIR`) 또는 S3(`HUB_BACKUP_S3_*`)가 설정되어 있고 최근 파일이 있는지 확인한다. `HUB_ENCRYPTION_KEY`가 설정된 허브가 만든 자동 백업은 `.json.enc`다.
+- `HUB_ENCRYPTION_KEY`를 설정했다면 **같은 키**를 복구 환경에서도 사용할 수 있어야 한다(키 분실 시 `.enc` 복호화 불가). 키를 명령줄에 직접 쓰면 셸 히스토리에 남으므로 제한된 환경 파일이나 시크릿 저장소에서 불러온다(예: root가 아닌 운영자가 읽을 수 있는 권한으로 환경 파일을 준비하고 `set -a; . /path/to/env; set +a`).
+- 저장소가 파일인지 DB인지 확인한다: `HUB_DATA_DIR` / `HUB_DATABASE_URL`. 파일 저장소를 백업/복사할 때는 쓰기 도중 파일을 복사하지 않도록 허브를 잠시 중지하거나 파일시스템 스냅샷을 사용한다.
+- 복원 드릴(`npm run drill:restore`)은 `tsx` 등 dev 의존성이 필요하며 프로덕션 Docker 이미지에는 포함되지 않는다. 저장소 체크아웃에서 실행하거나 dev 의존성이 있는 운영 도구 환경에서 실행한다.
+- 복구 전 현재 데이터를 한 번 더 보존한다: 파일 저장소는 허브를 잠시 중지한 뒤 `cp -a /var/lib/agent-hub /var/lib/agent-hub.before-restore`(또는 일관된 스냅샷), DB는 스냅샷/덤프. 이 복사본은 백업 복원 자체가 실패했을 때의 되돌림 수단이다.
 
 ## 복원 절차
 
-1. **백업 파일 검증(필수)** — 운영 데이터를 건드리지 않고 임시 디렉터리에서 복원 왕복 검증:
+1. **백업 파일 검증(필수)** — 운영 데이터를 건드리지 않고 임시 SQLite 메모리에서 복원 왕복 검증:
    ```sh
-   HUB_ENCRYPTION_KEY=... npm run drill:restore -- /path/to/agent-hub-YYYY-MM-DD.json.enc
+   # HUB_ENCRYPTION_KEY는 시크릿 저장소/환경 파일에서 export한 뒤 실행
+   npm run drill:restore -- /path/to/agent-hub-YYYY-MM-DD.json.enc
    ```
-   `restore drill OK: N key(s) restored (...)`가 나와야 한다.
-2. 허브를 중지한다(systemd: `sudo systemctl stop agent-hub-web`).
-3. 백업을 복원한다.
-   - UI에서 **Settings → Backup → 복원**으로 파일 업로드, 또는 기존에 사용하던 것과 같은 환경 변수로 허브를 띄우고 `/api/backup/restore`를 호출한다.
-   - 파일 저장소: `HUB_DATA_DIR`의 키 JSON을 덮어쓰는 방식이며, 백업에 없는 키(토큰/계정/세션/썸네일)는 그대로 남는다.
-   - DB 저장소: 같은 `HUB_DATABASE_URL`로 복원한다. 백업에 없는 키는 그대로 남는다.
-4. 허브를 시작하고 확인한다:
-   - `curl -sf http://127.0.0.1:8787/healthz` 및 `/readyz` → `{"ok":true,...}`
-   - 로그인 후 **호스트** 화면에서 각 Paseo 데몬이 `online`인지 확인.
+   `restore drill OK: N key(s) restored (...)`가 나와야 한다. 손상/다른 키/형식 오류는 여기서 거절된다.
+2. 허브가 **실행 중인 상태**에서 UI의 **Settings → Backup → 복원**으로 파일을 업로드하거나, 같은 환경 변수(`HUB_ENCRYPTION_KEY`, 저장소 설정)로 실행 중인 허브의 `/api/backup/restore`를 호출한다. 허브를 중지한 상태에서는 UI/API 복원을 호출할 수 없으므로 중지 후 파일을 직접 덮어쓰는 대신, 아래 온라인 복원을 사용하고 원본 보존용 복사본만 허브를 잠시 중지해 만든다.
+   - API는 `/api/*` 인증 대상이므로 `Authorization: Bearer <HUB_TOKEN>` 또는 세션 쿠키가 필요하다. 암호화 백업 텍스트와 평문 JSON 모두 `Content-Type: text/plain`으로 보낼 수 있고 본문 상한은 20MB다(JSON 객체를 보내면 `application/json`도 가능).
+   ```sh
+   curl -sf -X POST http://127.0.0.1:8787/api/backup/restore \
+     -H "Authorization: Bearer $HUB_TOKEN" \
+     -H "Content-Type: text/plain" \
+     --data-binary @/path/to/agent-hub-YYYY-MM-DD.json.enc
+   ```
+   - 복원 엔드포인트는 별도 Origin/CSRF 토큰 검사를 하지 않고 SameSite=Lax 세션 쿠키/인증 헤더에 의존하므로 신뢰할 수 있는 관리 네트워크에서 호출하고 토큰을 노출하지 않는다.
+   - 복원은 모든 키의 구조를 먼저 검증하고 일부 쓰기 실패 시 이전 값으로 롤백한다. 성공하면 상태 서비스와 호스트 연결을 재로드하므로 실행 중인 허브에 바로 반영된다(호스트 메트릭 시리즈도 현재 호스트 목록에 맞게 조정됨).
+   - 파일 저장소: `HUB_DATA_DIR`의 백업 대상 키 JSON을 덮어쓰며, 백업에 없는 키(토큰/계정/세션/패스키/썸네일)는 그대로 남는다. DB 저장소: 같은 `HUB_DATABASE_URL`에 쓰며 백업에 없는 키는 그대로 남는다.
+3. 복원 후 확인한다:
+   - `curl -sf http://127.0.0.1:8787/healthz` 및 `/readyz` → `{"ok":true,...}` (`/healthz`는 liveness, `/readyz`는 저장소 준비 상태 확인)
+   - 같은 환경이면 기존 토큰/계정/세션으로, **새 환경이면** 첫 시작 시 생성된 새 액세스 토큰(`dataDir/token` 또는 최초 콘솔 출력)으로 로그인한다. 백업에 토큰·계정·패스키·세션이 없으므로 새 환경에서는 계정/패스키를 다시 설정해야 하고 기존 세션은 없다.
+   - 로그인 후 **호스트** 화면에서 각 Paseo 데몬이 `online`인지 확인한다.
    - 대표 데이터 확인: 보드/그룹, 메모장·위키 문서 1개, Auto-approve 규칙과 로그, 즐겨찾기, 자동화 예약.
-   - 필요하면 브라우저에서 한 번 수정해 저장이 반영되는지 확인.
-5. 복구 완료 시각과 실제 소요 시간(RTO), 데이터 마지막 시점(RPO)을 아래 드릴 기록에 남긴다.
+   - 필요하면 브라우저에서 한 번 수정해 저장이 반영되는지 확인한다.
+4. 복구 완료 시각과 실제 소요 시간(RTO), 데이터 마지막 시점(RPO, 마지막 성공 자동 백업 시각 기준)을 아래 드릴 기록에 남긴다.
 
 ## 드릴 기록
 
 | 날짜 | 유형 | 백업 시점 | 복원 대상 | 결과 | 소요 시간 | 비고 |
 |---|---|---|---|---|---|---|
-| 2026-12-17 | 단위 자동화 (`test/backup-drill.test.ts`) | 테스트 생성 직후 | 빈 SQLite + 파일 | 통과 (왕복 데이터 일치, 손상/다른 키 거부) | < 1초 | `npm test`에 포함 |
-| 2026-12-17 | CLI 스모크 (`npm run drill:restore`) | 4키 암호화 백업 | 임시 파일 저장소 | 통과 (`hosts`, `boards`, `settings`, `records-wiki` 복원) | **23 ms** | 야간 워크플로에서도 단위 드릴 실행 |
+| 2026-12-17 | 단위 자동화 (`test/backup-drill.test.ts`) | 테스트 생성 직후 | 빈 SQLite + 파일 | 통과 (왕복 데이터 일치, 손상/다른 키 거부) | < 1초 | `npm test`에 포함, 실제 RTO 아님 |
+| 2026-12-17 | CLI 스모크 (`npm run drill:restore`) | 6키 암호화/평문 백업 (`hosts`, `boards`, `settings`, `records-wiki`, `records-wiki-history`, `automation`) | 임시 SQLite 메모리 | 통과 (평문/암호화 복원, 다른 키/손상 거부, 도움말/오류 종결) | < 5초 | 야간 워크플로에서도 단위 드릴 실행, 실제 RTO 아님 |
 | 2026-12-17 | soak 스모크 (`npm run test:soak`, 8초) | — (허브 임시 기동) | HTTP 1508건 / WS 2클라이언트 | 통과: 오류 0, 종료 후 WS 0, FD +2, 힙 +0.3MB, SIGTERM exit 0 | 8초 | 야간 120초 기본 |
 
-**다음 정기 드릴(예: 분기 1회)**: 실제 운영 백업 파일로 위 절차를 수행하고 소요 시간을 측정한다.
+**다음 정기 드릴(예: 분기 1회)**: 실제 운영 백업 파일로 위 절차를 수행하고 소요 시간을 측정해 RTO 목표를 검증·갱신한다.
 
 ## 장애 대응·사후 분석 템플릿
 

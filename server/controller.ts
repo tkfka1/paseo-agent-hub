@@ -48,6 +48,8 @@ export class FavoritesController {
   private autoRounds = new Map<string, number>();
   private busy = new Set<string>();
   private last = new Map<string, string>();
+  /** Bumped on reload so in-flight controller work does not mutate restored state. */
+  private generation = 0;
 
   constructor(
     private readonly manager: HostManager,
@@ -57,17 +59,38 @@ export class FavoritesController {
     private readonly records?: RecordStore,
   ) {}
 
-  /** Restores what was waiting and the log (they survive restarts and deploys) and the settings. */
-  async load(): Promise<void> {
+  private async readState(): Promise<void> {
     if (!this.storage) return;
     const saved = await this.storage.get<{ pending?: PendingAction[]; log?: LogEntry[] }>(STATE_KEY);
-    this.pending = saved?.pending ?? [];
-    this.log = saved?.log ?? [];
     const cfg = await this.storage.get<Partial<FavoritesConfig>>(CONFIG_KEY);
-    this.config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
-    this.config.routes = cfg?.routes ?? [];
+    const pending = saved?.pending ?? [];
+    const log = saved?.log ?? [];
+    const config = { ...structuredClone(DEFAULT_CONFIG), ...(cfg ?? {}) };
+    config.routes = cfg?.routes ?? [];
     // Fields of earlier versions.
-    for (const old of ["relays", "notifyKinds"]) delete (this.config as unknown as Record<string, unknown>)[old];
+    for (const old of ["relays", "notifyKinds"]) delete (config as unknown as Record<string, unknown>)[old];
+    this.pending = pending;
+    this.log = log;
+    this.config = config;
+  }
+
+  /** Restores what was waiting and the log (they survive restarts and deploys) and the settings. */
+  async load(): Promise<void> {
+    await this.readState();
+  }
+
+  /** Re-reads restored state, clears stale transient work, and tells browsers (used after a restore). */
+  async reload(): Promise<void> {
+    this.generation += 1;
+    for (const entry of this.alerts.values()) clearTimeout(entry.timer);
+    this.alerts.clear();
+    this.lastPerms.clear();
+    this.handled.clear();
+    this.autoRounds.clear();
+    this.busy.clear();
+    this.last.clear();
+    await this.readState();
+    this.onChange();
   }
 
   private saveState(): void {
@@ -280,9 +303,11 @@ export class FavoritesController {
   async process(key: string): Promise<void> {
     const ref = this.controllerRef(key);
     if (!ref || this.busy.has(key)) return;
+    const generation = this.generation;
     this.busy.add(key);
     try {
       const { reply, userText, sig } = await this.lastExchange(ref.hostId, ref.agentId);
+      if (generation !== this.generation) return;
       if (!reply || sig === this.handled.get(key)) return;
       this.handled.set(key, sig);
       // Turns the hub started (results, alerts) count toward the automatic-round cap.
@@ -310,6 +335,7 @@ export class FavoritesController {
             } catch (e) {
               result = `실패: ${(e as Error).message}`;
             }
+            if (generation !== this.generation) return;
             this.log.push({ at: new Date().toISOString(), summary, result, from: key, by: "rule" });
             results.push(`${summary} → ${result} (자동 허용 규칙)`);
           } else {
@@ -324,11 +350,14 @@ export class FavoritesController {
           } catch (e) {
             results.push(`${summary} → 실패: ${(e as Error).message}`);
           }
+          if (generation !== this.generation) return;
         }
       }
+      if (generation !== this.generation) return;
       // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
       const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
       if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) await this.report(key, results);
+      if (generation !== this.generation) return;
       this.changed();
     } finally {
       this.busy.delete(key);
@@ -337,6 +366,7 @@ export class FavoritesController {
 
   /** The user's 실행 / 취소 on a pending action. */
   async decide(id: string, run: boolean): Promise<string> {
+    const generation = this.generation;
     const at = this.pending.findIndex((p) => p.id === id);
     if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
     const [action] = this.pending.splice(at, 1);
@@ -348,6 +378,7 @@ export class FavoritesController {
       } catch (e) {
         result = `실패: ${(e as Error).message}`;
       }
+    if (generation !== this.generation) return result;
     this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from, by: "user" });
     this.changed();
     // Report once that controller's last pending decision is made, so it hears everything together.
