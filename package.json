@@ -18,6 +18,7 @@
     "test:mutation": "stryker run",
     "audit": "npm audit --audit-level=high",
     "test:load": "node scripts/load-test.mjs",
+    "test:soak": "node scripts/soak-test.mjs",
     "drill:restore": "node --import tsx scripts/restore-drill.ts",
     "test:e2e": "node e2e/run.mjs"
   },

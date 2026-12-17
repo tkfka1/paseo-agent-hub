@@ -58,8 +58,15 @@ npm run test:e2e                                         # build 후, 전체 화
 - **DAST 워크플로**: `.github/workflows/dast.yml` — 수동/주간(월 04:00 KST)으로 임시 허브를 띄우고 OWASP ZAP baseline 스캔 리포트를 아티팩트로 업로드. 로컬 Docker 권한 제약으로 이 환경에서는 실행하지 못했고 GitHub Actions에서 검증 대상.
 - **검증**: `/api/metrics` Bearer 인증 동작과 지표 렌더링 단위 테스트 통과, 전체 테스트 통과.
 
+## 4단계에서 한 일
+
+- **soak 테스트**: `scripts/soak-test.mjs` + `npm run test:soak`. `dist-server` 허브를 임시 데이터 디렉터리/포트로 띄워 HTTP `/api/state`와 WebSocket ping/pong 트래픽을 반복하고 `hub_ws_connections`, 힙/RSS, `/proc/<pid>/fd` 증가, SIGTERM 정상 종료를 확인한다. 야간 워크플로에 `soak` 잡(120초) 추가.
+  - 로컬 8초 스모크 기준선: HTTP 1508건 오류 0, WS ping/pong 30/30, 종료 후 WS 0, FD 24→26, 힙 +0.3MB, SIGTERM exit 0.
+- **복원 드릴 시간 측정**: `drill:restore`가 복원 소요 시간(ms)을 출력하고 DR 런북 드릴 표에 기록.
+- **모니터링 가이드**: `docs/robustness/MONITORING.md` — 엔드포인트, 메트릭, Prometheus 스크레이프·알림 규칙 예시, soak/load 명령.
+
 ## 다음에 할 일 (선택)
 
-- 장시간 soak(야간)로 메모리·파일 핸들·WebSocket 누수 추적.
 - OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.
 - 정기 복원 훈련에서 실제 RTO를 측정해 표에 기록, DAST 결과의 실제 지적 항목 추적.
+- 장시간 soak 결과를 기준으로 임계값 조정 및 누수 회귀 방지.

@@ -18,6 +18,7 @@ if (!file || file === "--help" || file === "-h") {
   console.error("usage: npm run drill:restore -- <backup file> (set HUB_ENCRYPTION_KEY for .enc backups)");
   process.exit(file ? 0 : 1);
 }
+const startedAt = performance.now();
 
 const text = await readFile(file, "utf8");
 let input: unknown;
@@ -39,7 +40,7 @@ try {
       assert.deepEqual(restored.data[key as keyof typeof restored.data], expected[key], `restored value differs for "${key}"`);
     }
     assert.equal(await target.get("token"), undefined, "the login token must not be present in a backup");
-    console.log(`restore drill OK: ${written.length} key(s) restored (${written.join(", ")})`);
+    console.log(`restore drill OK: ${written.length} key(s) restored (${written.join(", ")}) in ${Math.round(performance.now() - startedAt)} ms`);
   } finally {
     await target.close();
   }

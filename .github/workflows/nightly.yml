@@ -53,3 +53,18 @@ jobs:
       scan-args: |-
         --lockfile=./package-lock.json
       fail-on-vuln: false
+
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:soak
+        env:
+          SOAK_DURATION_SEC: "120"
