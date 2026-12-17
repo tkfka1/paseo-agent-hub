@@ -43,7 +43,7 @@ export async function uploadsRoutes(app: FastifyInstance, { manager, uploads }: 
       got += chunk.length;
     });
     payload.on("end", () => end(known && got !== length ? refuse(400, "파일이 끝까지 오지 않았습니다.") : null, whole ?? Buffer.concat(parts)));
-    payload.on("error", (error: Error) => end(error));
+    payload.on("error", (error: Error) => end(Object.assign(new Error(`파일을 받지 못했습니다: ${error.message}`), { statusCode: 400, code: "upload_aborted" })));
   });
   app.post("/api/hosts/:hostId/agents/:agentId/upload", async (request, reply) => {
     const { hostId, agentId } = request.params as Record<string, string>;

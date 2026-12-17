@@ -18,12 +18,13 @@ import files from "./files.mjs";
 import boards from "./boards.mjs";
 import chat from "./chat.mjs";
 import favorites from "./favorites.mjs";
+import robustness from "./robustness.mjs";
 
 await import("./login.mjs");
 console.log("hub screens");
 for (const [w, h, label, dark] of [[1440, 900, "desktop", false], [1440, 900, "desktop dark", true], [390, 844, "phone", false]]) {
   const p = await page(w, h, dark);
-  for (const area of [pages, widgets, phone, files, boards, chat, favorites]) await area({ p, w, h, label, dark });
+  for (const area of [pages, widgets, phone, files, boards, chat, favorites, robustness]) await area({ p, w, h, label, dark });
   if (agents.length) assert(!p.errors.length, `page errors: ${p.errors.join(" | ")}`);
   await p.close();
 }

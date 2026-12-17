@@ -187,11 +187,27 @@ export class MessageQueue {
     if (at < 0) throw Object.assign(new Error("이미 전달되었거나 없는 메시지입니다."), { statusCode: 409 });
     const tail = list.slice(at);
     const taken: typeof tail = [];
-    for (const q of tail) {
-      if (await this.withdraw(agentId, q.id)) taken.push(q);
-      else if (q.id === id) throw Object.assign(new Error("이미 전달되기 시작한 메시지입니다."), { statusCode: 409 });
+    // If taking one of them out fails, put back what was already withdrawn, unchanged.
+    try {
+      for (const q of tail) {
+        if (await this.withdraw(agentId, q.id)) taken.push(q);
+        else if (q.id === id) throw Object.assign(new Error("이미 전달되기 시작한 메시지입니다."), { statusCode: 409 });
+      }
+    } catch (error) {
+      for (const q of taken) await this.io.send(agentId, q.text, { activeTurnBehavior: "queue" }).catch(() => undefined);
+      throw error;
     }
-    for (const q of taken) await this.io.send(agentId, q.id === id ? text : q.text, { activeTurnBehavior: "queue" });
+    const sent: typeof tail = [];
+    try {
+      for (const q of taken) {
+        await this.io.send(agentId, q.id === id ? text : q.text, { activeTurnBehavior: "queue" });
+        sent.push(q);
+      }
+    } catch (error) {
+      // Best effort: send back the rest of the withdrawn messages, original text for the edited one.
+      for (const q of taken.slice(sent.length)) await this.io.send(agentId, q.text, { activeTurnBehavior: "queue" }).catch(() => undefined);
+      throw error;
+    }
   }
 
   /** The connection went away: stop following and forget what Paseo held. */

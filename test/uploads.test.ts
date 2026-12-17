@@ -81,6 +81,19 @@ import Fastify from "fastify";
 import { Readable } from "node:stream";
 import { MAX_UPLOAD_BYTES, uploadsRoutes } from "../server/routes/uploads.ts";
 
+const deferred = <T = void,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => (resolve = res));
+  return { promise, resolve };
+};
+const waitUntil = async (fn: () => boolean) => {
+  for (let i = 0; i < 200; i++) {
+    if (fn()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error("timed out waiting for uploads to start");
+};
+
 /** The upload route with a stand-in host that stores nothing and says what it was given. */
 async function uploadApp() {
   const registry = new UploadRegistry();
@@ -132,4 +145,73 @@ test("empty files, unknown agents and files over the limit are refused before th
   assert.match(big.json().message, /90MB/); // (index.ts turns this into {error})
   assert.equal(given.length, 0);
   assert.equal((await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.alloc(MAX_UPLOAD_BYTES) })).statusCode, 200, "exactly the limit is fine");
+});
+
+async function controlledUploadApp(uploadFile: (bytes: Uint8Array, name: string, mime: string) => Promise<any>) {
+  const registry = new UploadRegistry();
+  const app = Fastify();
+  app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
+    void reply.code(error.statusCode ?? 500).send({ error: error.message });
+  });
+  await uploadsRoutes(
+    app,
+    {
+      uploads: registry,
+      manager: {
+        agents: () => [{ hostId: "h1", id: "a1" }],
+        connection: () => ({ uploadFile }),
+      },
+    } as never,
+  );
+  return { app, registry };
+}
+
+test("a failed host upload releases its slot and never leaves a partial file in the registry", async () => {
+  let calls = 0;
+  let fail = true;
+  const { app, registry } = await controlledUploadApp(async (bytes, name, mime) => {
+    calls++;
+    if (fail) throw new Error("host refused the upload");
+    return { type: "uploaded_file", id: "u9", fileName: name, mimeType: mime, size: bytes.byteLength, path: "/u9" };
+  });
+  assert.equal((await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("one") })).statusCode, 500);
+  assert.equal((await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("two") })).statusCode, 500);
+  assert.throws(() => registry.resolve("h1", "a1", ["u9"]), /다시 올려/, "nothing was registered for failed uploads");
+
+  fail = false;
+  const ok = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("three") });
+  assert.equal(ok.statusCode, 200, "after two failures the next upload still has a free slot");
+  assert.equal(calls, 3);
+});
+
+test("more than two simultaneous uploads get 429 busy, and finish cleanly", async () => {
+  const gates: Array<ReturnType<typeof deferred<void>>> = [];
+  const { app } = await controlledUploadApp(async (bytes, name, mime) => {
+    const gate = deferred<void>();
+    gates.push(gate);
+    await gate.promise;
+    return { type: "uploaded_file", id: `u${gates.length}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/u${gates.length}` };
+  });
+  const first = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("a") });
+  const second = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("b") });
+  await waitUntil(() => gates.length === 2);
+  const third = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("c") });
+  assert.equal(third.statusCode, 429);
+  assert.equal(third.json().code, "busy");
+  gates.forEach((g) => g.resolve());
+  assert.equal((await first).statusCode, 200);
+  assert.equal((await second).statusCode, 200);
+
+  const after = app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("d") });
+  await waitUntil(() => gates.length === 3);
+  gates.at(-1)!.resolve();
+  assert.equal((await after).statusCode, 200, "slots are released after both finish");
+});
+
+test("a body that ends before the announced content-length is refused before the host sees it", async () => {
+  const { app, given } = await uploadApp();
+  const stream = Readable.from([Buffer.from("abc")]);
+  const res = await app.inject({ method: "POST", url: url(), headers: { ...bin, "content-length": "10" }, payload: stream });
+  assert.equal(res.statusCode, 400);
+  assert.equal(given.length, 0);
 });

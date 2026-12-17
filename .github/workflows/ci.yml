@@ -24,6 +24,92 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  storage-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: hub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hub -d hub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      HUB_TEST_DATABASE_URLS: postgres://hub:hub@127.0.0.1:5432/hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx --test test/storage-contract.test.ts test/storage.test.ts
+
+  storage-mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_USER: hub
+          MYSQL_PASSWORD: hub
+          MYSQL_DATABASE: hub
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uhub -phub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      HUB_TEST_DATABASE_URLS: mysql://hub:hub@127.0.0.1:3306/hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx --test test/storage-contract.test.ts test/storage.test.ts
+
+  storage-mariadb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_USER: hub
+          MARIADB_PASSWORD: hub
+          MARIADB_DATABASE: hub
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      HUB_TEST_DATABASE_URLS: mariadb://hub:hub@127.0.0.1:3306/hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx --test test/storage-contract.test.ts test/storage.test.ts
+
   dependency-scan:
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.8.0
     with:

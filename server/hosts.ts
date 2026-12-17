@@ -230,7 +230,11 @@ export class HostConnection {
       void this.loadProviderFamilies();
       this.setStatus("online");
     } catch (error) {
+      if (this.client !== client) return;
+      // Connected but the first directory read failed (daemon restarting, transient error): start over.
       this.setStatus("error", error instanceof Error ? error.message : String(error));
+      await this.teardown();
+      this.scheduleRetry();
     }
   }
 

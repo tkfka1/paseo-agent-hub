@@ -27,13 +27,31 @@ npm audit --audit-level=high
 
 2026-12-17 기준 `npm audit`에는 moderate 7건(직접: `@getpaseo/client`, `@getpaseo/protocol`, `@stryker-mutator/core`의 전이 의존성 포함)이 있으며 high/critical은 없다. `@getpaseo` 수정은 `--force`가 필요한 breaking 변경이라 자동 적용하지 않았다.
 
-## 2단계 후보 (아직 미완)
+## 2단계에서 한 일
 
-환경 제약으로 이번 실행에서는 Docker 데몬 접근 권한이 없고 Toxiproxy/k6가 설치되어 있지 않아 아래 통합 검증은 보류했다.
+- **DB 계약 테스트**: `test/storage-contract.test.ts`가 파일/SQLite와 `HUB_TEST_DATABASE_URLS`의 실제 DB에 같은 계약(누락 키, 유니코드/중첩 JSON, 덮어쓰기, 동시 쓰기, 1MB 이상 큰 값, 재열기 후 유지, 다른 암호 키 거부)을 실행. CI에 PostgreSQL 17 / MySQL 8.4 / MariaDB 11 서비스 컨테이너 잡 추가. 로컬은 Docker 권한 거부로 파일·SQLite 계약만 실행했고, DB 잡은 GitHub Actions에서 검증 대상.
+- **데몬 연결/전송 장애**: `test/reconnect-faults.test.ts`. 첫 디렉터리 조회 실패 시 클라이언트를 닫고 1초 백오프로 재시도하도록 `server/hosts.ts` 보강. 전송 실패는 조용히 재전송하지 않고 오류를 그대로 전달하며 SDK 재연결 후 다음 전송이 정상 동작. 업로드 무응답 60초 타임아웃(504) 후 늦게 온 응답이 호스트를 깨지 않는지 검증.
+- **큐 복구**: `test/hostqueue-faults.test.ts`. Paseo 큐 편집 중 withdraw/resend가 실패하면 이미 꺼낸 메시지를 원문 그대로 되돌리도록 `server/hostQueue.ts` 수정. 실패한 held 전달은 held에 남아 재시도되고, in-flight 중 중복 전송 방지 검증.
+- **업로드 실패 주입**: 호스트 업로드 실패 시 슬롯 반환·레지스트리 미등록, 동시 2개 초과 시 429 busy 후 정상 복구, content-length보다 일찍 끝난 본문 400 거부, 스트림 오류를 400으로 정규화(`server/routes/uploads.ts`).
+- **준비 상태/관측**: `/readyz` 추가(`server/health.ts`): 저장소에 작은 읽기를 시도해 실패 시 503과 오류 메시지 반환.
+- **부하 테스트 도구**: `scripts/load-test.mjs` + `npm run test:load` (의존성 외부 도구 없이 인증된 `/api/state`와 `/api/ws` ping/pong RTT 측정). 로컬 5초 기준선(동시 HTTP 4, WS 2): HTTP 744건 오류 0, p50 1.6ms / p95 2.5ms / p99 5.9ms, WS 연결 p50 28ms, ping RTT p50 0.7ms / p95 2.1ms.
+- **E2E 강건성 검사**: `e2e/robustness.mjs`가 `/readyz`와 WebSocket 강제 종료 후 UI가 "다시 연결하는 중" → "실시간 연결됨"으로 복구되는지 확인. 이 환경에서는 전체 e2e의 테스트용 Paseo 데몬이 503으로 떠서 전체 실행은 못 했고, 같은 검사를 실제 허브+Chromium으로 수동 실행해 통과 확인.
+- **Mutation 확장**: Stryker 대상을 `hostQueue.ts`·`stores.ts`까지 늘리고 기준선 갱신(`73.24%`, 571 뮤턴트).
 
-1. `HUB_TEST_DATABASE_URLS` 계약 테스트를 Testcontainers/CI 매트릭스(Postgres/MySQL/MariaDB/MSSQL)로 확장.
-2. Toxiproxy 또는 결정적 테스트 더블로 데몬 WebSocket 지연·절단·재시작 중 명령 전송/중복 테스트.
-3. 업로드 부분 실패·디스크 부족·호스트 무응답 주입 테스트.
-4. Playwright e2e에 오프라인/재연결/업로드 실패 시나리오 추가.
-5. k6 부하·소크 기준선(WebSocket 동시 연결, 업로드, 작업 큐 적체).
-6. Fastify/DB 작업에 요청·호스트·작업 상관 로그 필드와 `/readyz` 정리.
+## 2단계 확인 명령
+
+```sh
+npm run typecheck
+npm test
+node --import tsx --test test/storage-contract.test.ts   # DB URL을 주면 실제 DB 계약도 실행
+npm run test:load                                        # 실행 중인 허브에 HUB_URL/HUB_TOKEN 지정
+npm run test:mutation                                    # 3개 파일, 약 5분
+npm run test:e2e                                         # build 후, 전체 화면 회귀
+```
+
+## 3단계 후보 (아직 미완)
+
+- Testcontainers 기반 로컬 DB 매트릭스(MSSQL/Oracle 포함)와 백업 S3 실패 주입.
+- k6/장시간 soak(야간)로 메모리·파일 핸들·WebSocket 누수 추적.
+- OpenTelemetry/Prometheus 지표와 요청·호스트·작업 상관 로그 필드.
+- STRIDE 위협 모델, ZAP DAST, 정기 복원 훈련의 RPO/RTO 기록.

@@ -14,6 +14,7 @@ import { AutoApprover } from "./autoapprove.js";
 import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
 import { openStorage } from "./storage.js";
+import { readiness } from "./health.js";
 import { HostStore } from "./store.js";
 import { authRoutes } from "./routes/auth.js";
 import { hostsRoutes } from "./routes/hosts.js";
@@ -140,6 +141,10 @@ await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: 
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
 app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
+app.get("/readyz", async (_request, reply) => {
+  const result = await readiness(storage);
+  return reply.code(result.ok ? 200 : 503).send(result);
+});
 // 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API above).
 await authRoutes(app, { auth, storage });
 
