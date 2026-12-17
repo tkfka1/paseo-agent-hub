@@ -36,13 +36,14 @@
      -H "Content-Type: text/plain" \
      --data-binary @/path/to/agent-hub-YYYY-MM-DD.json.enc
    ```
-   - 복원 엔드포인트는 별도 Origin/CSRF 토큰 검사를 하지 않고 SameSite=Lax 세션 쿠키/인증 헤더에 의존하므로 신뢰할 수 있는 관리 네트워크에서 호출하고 토큰을 노출하지 않는다.
+   - 복원 엔드포인트를 포함한 모든 HTTP/WS 요청은 `Origin` 헤더가 있으면 교차 출처 검사를 받는다: 신뢰 프록시 기반 `request.protocol`+`request.host`(또는 `HUB_PUBLIC_URL`의 단일 origin)와 다르거나 http(s) origin-only 형식이 아니면 인증 전에 403 `bad_origin`(`Cache-Control: no-store`)이다. `curl`처럼 `Origin` 헤더가 없는 요청은 허용되어 SameSite=Lax 세션 쿠키/인증 헤더에 의존한다(별도 CSRF 토큰은 없는 잔여 위험). 리버스 프록시 뒤에서 복원 API를 호출할 때 Host(포트 포함)가 보존되지 않거나 `HUB_PUBLIC_URL`이 실제 공개 origin과 다르면 브라우저/도구의 Origin이 403으로 거부될 수 있으므로 복원 전에 같은 Origin(또는 Origin 없는 관리 curl)으로 도달 가능한지 확인하고, 신뢰할 수 있는 관리 네트워크에서 호출하며 토큰을 노출하지 않는다.
    - 복원은 봉투·체크섬(있는 경우)을 키 구조 검사보다 먼저 검증하고 이전 값 스냅샷 후 일부 쓰기 실패 시 이미 덮어쓴 키를 역순으로 롤백한다(신규 키는 삭제, rename 후 fsync 실패 등 `committed: true`로 보고된 쓰기도 롤백 대상). 롤백 자체가 실패하면 `restore_rollback_failed`(원래 statusCode/code 보존)와 `failedKeys`/`rollbackFailed`를 오류·감사 로그에 구조적으로 남기며, 실패한 키의 복구는 보장되지 않으므로 복원 전 보존 사본을 유지한다. 복원은 실행 중 서비스 쓰기와 원자적이지 않다(가져오기~재로드 사이 쓰기와 경합): 가능하면 유지보수 시간에 쓰기를 멈추거나 호스트를 중지한 상태에서 실행하고 복원 중 사용자/자동화 쓰기를 피한다. 성공하면 상태 서비스와 호스트 연결을 재로드하므로 실행 중인 허브에 바로 반영된다(호스트 메트릭 시리즈도 현재 호스트 목록에 맞게 조정됨). 구조/가져오기/재로드가 실패해도 감사 로그에 `backup.restore_failed`가 남고(가져오기가 커밋된 뒤 재로드만 실패한 경우 `keys` 포함), 감사 기록 실패가 복원 요청을 깨지 않는다.
    - 파일 저장소: `HUB_DATA_DIR`의 백업 대상 키 JSON을 덮어쓰며, 백업에 없는 키(토큰/계정/세션/패스키/썸네일)는 그대로 남는다. DB 저장소: 같은 `HUB_DATABASE_URL`에 쓰며 백업에 없는 키는 그대로 남는다.
 3. 복원 후 확인한다:
    - `curl -sf http://127.0.0.1:8787/healthz` 및 `/readyz` → `{"ok":true,...}` (`/healthz`는 liveness, `/readyz`는 저장소 준비 상태 확인)
    - 같은 환경이면 기존 토큰/계정/세션으로, **새 환경이면** 첫 시작 시 생성된 새 액세스 토큰(`dataDir/token` 또는 최초 콘솔 출력)으로 로그인한다. 백업에 토큰·계정·패스키·세션이 없으므로 새 환경에서는 계정/패스키를 다시 설정해야 하고 기존 세션은 없다.
-   - 로그인 후 **호스트** 화면에서 각 Paseo 데몬이 `online`인지 확인한다.
+   - 로그인 후 **호스트** 화면에서 각 Paseo 데몬이 `online`인지 확인한다. 브라우저 페이지와 실시간 WebSocket이 403 `bad_origin` 없이 연결되는지도 확인한다(프록시 Host/포트 불일치·잘못된 `HUB_PUBLIC_URL` 조기 발견).
+   - 교차 출처 보호가 살아 있는지 악성 `Origin`으로 `curl -H "Origin: https://evil.example" -H "X-Forwarded-Host: evil.example" -H "Authorization: Bearer $HUB_TOKEN" http://127.0.0.1:8787/api/backup/restore` 같은 요청이 인증/복원 전에 403 `bad_origin`과 `Cache-Control: no-store`를 반환하는지 확인한다(정상 복원 요청은 Origin 없이 또는 같은 Origin으로 수행).
    - 대표 데이터 확인: 보드/그룹, 메모장·위키 문서 1개, Auto-approve 규칙과 로그, 즐겨찾기, 자동화 예약.
    - 필요하면 브라우저에서 한 번 수정해 저장이 반영되는지 확인한다.
 4. 복구 완료 시각과 실제 소요 시간(RTO), 데이터 마지막 시점(RPO, 마지막 성공 자동 백업 시각 기준)을 아래 드릴 기록에 남긴다.

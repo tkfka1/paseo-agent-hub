@@ -1,5 +1,6 @@
 import path from "node:path";
 import { parseShutdownTimeoutMs } from "./lifecycle.js";
+import { parsePublicUrl } from "./origin.js";
 
 function list(value: string | undefined): string[] {
   return (value ?? "")
@@ -58,10 +59,12 @@ export const config = {
   /** Reverse proxies to trust for the client address and protocol. Off by default. */
   trustProxy: trustProxy(process.env.HUB_TRUST_PROXY),
   /**
-   * The hub's address as browsers see it (https://hub.example.com). Passkeys are bound to it. Without it
-   * passkeys work only on localhost (and 127.0.0.1), where the browser's own address can be trusted.
+   * The hub's address as browsers see it (https://hub.example.com), validated and normalized once at
+   * startup (http/https origin only, no path/query/credentials/hash; invalid values fail fast). Passkeys
+   * are bound to it and cross-origin Origin checks accept only this origin. Without it passkeys work only
+   * on localhost (and 127.0.0.1), where the browser's own address can be trusted.
    */
-  publicUrl: process.env.HUB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null,
+  publicUrl: parsePublicUrl(process.env.HUB_PUBLIC_URL),
   /** Graceful shutdown watchdog in milliseconds; invalid values fail startup with a clear message. */
   shutdownTimeoutMs: parseShutdownTimeoutMs(process.env.HUB_SHUTDOWN_TIMEOUT_MS),
 };

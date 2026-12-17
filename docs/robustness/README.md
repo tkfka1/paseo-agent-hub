@@ -143,8 +143,11 @@ npm run drill:restore -- --help
 
 ## 8단계에서 한 일
 
-- **교차 출처 요청 차단**: `server/origin.ts`의 `isAllowedOrigin`을 모든 요청/WebSocket 업그레이드의 `onRequest` 훅에 적용. `Origin`이 요청 Host/X-Forwarded-Host와 다르면 403 `bad_origin`; `HUB_PUBLIC_URL`이 있으면 그 origin만 허용하고 scheme까지 일치해야 함. Origin 없는 스크립트 요청은 기존 토큰/세션 인증에 맡김.
-- **검증**: `test/origin.test.ts` 단위 테스트, 실제 허브에서 악성 Origin HTTP 403 / WS 403, 같은 Origin 200 / WS open 확인.
+- **교차 출처 요청 차단**: `server/origin.ts`의 `registerOriginPolicy`를 모든 HTTP 요청과 WebSocket 업그레이드의 `onRequest` 훅에 적용. `Origin` 헤더가 있으면 http/https origin-only(경로·쿼리·해시·자격증명·공백·빈 값·배열/다중 값·비정상 scheme 거부)로 파싱·정규화(대소문자, 기본 포트 제거, IDN/punycode, 후행 점, IPv6)하고 신뢰 프록시 기반 `request.protocol` + `request.host`와 비교한다. 불일치는 `/api` 인증 전에 403 `bad_origin` + `Cache-Control: no-store`이며 공통 보안 헤더·`x-request-id`는 유지하고 CORS 헤더는 보내지 않는다. `Origin` 없는 스크립트 요청은 기존 토큰/세션 인증에 맡기며, 쿠키 인증 상태 변경 요청의 잔여 위험으로 문서화한다.
+- **프록시 신뢰 경계**: `X-Forwarded-Host`/`X-Forwarded-Proto`는 `HUB_TRUST_PROXY`로 신뢰한 피어에서만 Fastify의 마지막 comma 항목 의미로 사용한다. 미신뢰 피어의 스푸핑 헤더는 무시하고 (예: `Origin: evil` + `X-Forwarded-Host: evil`, 신뢰 프록시의 `evil, hub`에서 `Origin: evil`은 거부), 신뢰 프록시가 보낸 빈 XFH는 Host로 폴백한다. WebSocket 플러그인을 차단 훅보다 먼저 등록해 거부된 업그레이드의 raw 소켓도 정리한다.
+- **`HUB_PUBLIC_URL` 검증·정규화**: config 시작 시 `parsePublicUrl`로 1회 검증한다(http/https origin only, no path/query/credentials/hash; 주변 공백·단일 후행 슬래시·기본 포트·후행 점 정규화, 무효 값은 명확한 메시지로 fail-fast). 설정 시 해당 단일 공개 origin만 허용하며 scheme 불일치도 거부한다. 여러 origin/와일드카드는 지원하지 않는다.
+- **CSP 정렬**: `registerSecurityHeaders`의 `connect-src` WebSocket host도 raw XFH 대신 trust-aware `request.host`를 사용한다.
+- **검증**: `test/origin.test.ts` 단위 테스트(정규화·scheme·포트·후행 점·IPv6·IDN·빈/배열/다중 Origin·HUB_PUBLIC_URL 파싱/오류), `test/origin-integration.test.ts` Fastify inject 통합(정적/health/404/API, 403 헤더·`x-request-id`·메트릭·no CORS, same-origin/no-Origin 허용, `/api` 401, trustProxy 미신뢰/신뢰·스푸핑·빈 XFH·public URL)과 실제 TCP 기반 WebSocket 업그레이드(악성 Origin 403 `bad_origin`, same-origin/Origin 없는 인증 업그레이드 101, 인증 없는 same-origin 401), `test/http-hooks.test.ts` CSP, `test/index-lifecycle.test.ts` 무효 `HUB_PUBLIC_URL` fail-fast. 전체 허브 프로세스를 띄운 브라우저 수동 확인은 자동 테스트 범위 밖이다.
 
 ## 다음에 할 일 (선택)
 

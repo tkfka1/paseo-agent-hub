@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { TokenAuth } from "./auth.js";
 import { metrics } from "./metrics.js";
+import { requestHostOf } from "./origin.js";
 
 /** Public routes: static files, the login/session endpoints, health probes and versions. Everything else under /api needs auth. */
 export const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout", "/api/version", "/api/passkeys/login/options", "/api/passkeys/login"]);
@@ -22,7 +23,8 @@ export function registerSecurityHeaders(app: FastifyInstance): void {
     reply.header("x-request-id", String(request.id));
     if (!reply.hasHeader("permissions-policy")) reply.header("permissions-policy", "camera=(), microphone=(self), geolocation=()");
     if (reply.hasHeader("content-security-policy")) return payload;
-    const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "").split(",")[0].trim();
+    // request.host is trust-proxy aware (X-Forwarded-Host only from trusted peers, last entry).
+    const host = requestHostOf(request).trim();
     const ws = /^[\w.:[\]-]+$/.test(host) ? ` wss://${host} ws://${host}` : "";
     reply.header(
       "content-security-policy",

@@ -45,6 +45,24 @@ test("deploy alerts stay in sync with MONITORING canonical rules and use bounded
   assert.match(canonical, /hub_host_online\{job="paseo-agent-hub"\} == 0/);
 });
 
+test("deploy env example and docs cover HUB_PUBLIC_URL, reverse-proxy Host preservation and the Vite proxy Host requirement", () => {
+  const env = read("deploy/env.example");
+  const readme = read("README.md");
+  const vite = read("vite.config.ts");
+  assert.match(env, /^#HUB_PUBLIC_URL=https:\/\/hub\.example\.com$/m);
+  assert.match(env, /HUB_PUBLIC_URL/);
+  assert.match(env, /preserve the browser Host header including non-default port/i);
+  assert.match(readme, /\| `HUB_PUBLIC_URL` \|/);
+  assert.match(readme, /Cross-origin requests/);
+  assert.match(readme, /changeOrigin/);
+  const viteCode = vite
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+  assert.match(viteCode, /proxy:\s*\{\s*"\/api":\s*\{\s*target:\s*"http:\/\/127\.0\.0\.1:7070",\s*ws:\s*true\s*\}\s*\}/);
+  assert.doesNotMatch(viteCode, /changeOrigin\s*:/, "Vite proxy must preserve Host for same-origin API/WS checks");
+});
+
 test("deploy prometheus example includes the blackbox prerequisite and token handling guidance", () => {
   const prometheus = read("deploy/prometheus.example.yml");
   const monitoring = read("docs/robustness/MONITORING.md");

@@ -106,6 +106,22 @@ test("server fails fast on invalid HUB_SHUTDOWN_TIMEOUT_MS before listening", as
   }
 });
 
+test("server fails fast on invalid HUB_PUBLIC_URL before listening", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hub-index-public-url-"));
+  try {
+    const result = spawnSync(process.execPath, ["--import", "tsx", "server/index.ts"], {
+      cwd: root,
+      env: serverEnv(await freePort(), join(dir, "data"), { HUB_PUBLIC_URL: "https://hub.example.com/path" }),
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    assert.notEqual(result.status, 0, "invalid HUB_PUBLIC_URL must fail startup");
+    assert.match(`${result.stderr}\n${result.stdout}`, /HUB_PUBLIC_URL must be an http\(s\) origin only/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("server handles SIGTERM gracefully and ignores repeated signals while shutting down", async () => {
   const dir = await mkdtemp(join(tmpdir(), "hub-index-sigterm-"));
   const port = await freePort();

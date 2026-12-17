@@ -83,6 +83,53 @@ test("security headers and x-request-id apply to normal and custom-CSP/PDF respo
   }
 });
 
+test("CSP connect-src follows the trust-proxy-aware request host instead of raw X-Forwarded-Host", async () => {
+  const untrusted = Fastify({ trustProxy: false });
+  const trusted = Fastify({ trustProxy: true });
+  try {
+    for (const app of [untrusted, trusted]) {
+      registerSecurityHeaders(app);
+      app.get("/", async () => "ok");
+    }
+
+    const untrustedSpoof = await untrusted.inject({
+      method: "GET",
+      url: "/",
+      headers: { host: "hub.example.com", "x-forwarded-host": "evil.example" },
+    });
+    assert.equal(untrustedSpoof.statusCode, 200);
+    assert.match(String(untrustedSpoof.headers["content-security-policy"]), /connect-src 'self' wss:\/\/hub\.example\.com ws:\/\/hub\.example\.com/);
+    assert.doesNotMatch(String(untrustedSpoof.headers["content-security-policy"]), /evil\.example/);
+
+    const trustedLast = await trusted.inject({
+      method: "GET",
+      url: "/",
+      headers: { host: "internal:8787", "x-forwarded-host": "evil.example, hub.example.com" },
+    });
+    assert.equal(trustedLast.statusCode, 200);
+    assert.match(String(trustedLast.headers["content-security-policy"]), /connect-src 'self' wss:\/\/hub\.example\.com ws:\/\/hub\.example\.com/);
+    assert.doesNotMatch(String(trustedLast.headers["content-security-policy"]), /evil\.example|internal/);
+
+    const trustedBlank = await trusted.inject({
+      method: "GET",
+      url: "/",
+      headers: { host: "hub.example.com", "x-forwarded-host": "   " },
+    });
+    assert.equal(trustedBlank.statusCode, 200);
+    assert.match(String(trustedBlank.headers["content-security-policy"]), /connect-src 'self' wss:\/\/hub\.example\.com ws:\/\/hub\.example\.com/);
+
+    const invalidHost = await untrusted.inject({
+      method: "GET",
+      url: "/",
+      headers: { host: "evil.example;script-src *" },
+    });
+    assert.equal(invalidHost.statusCode, 200);
+    assert.match(String(invalidHost.headers["content-security-policy"]), /connect-src 'self';/);
+  } finally {
+    await Promise.all([untrusted.close(), trusted.close()]);
+  }
+});
+
 test("/api auth rejects malformed cookies with 401 (not 500), keeps metrics protected, and records HTTP metrics", async () => {
   resetMetrics();
   assert.equal(PUBLIC_API.has("/api/metrics"), false, "/api/metrics must not be public");

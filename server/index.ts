@@ -17,7 +17,7 @@ import { ThumbStore } from "./thumbs.js";
 import { openStorage, type Storage } from "./storage.js";
 import { registerReadyzRoute } from "./health.js";
 import { createShutdown, createShutdownSignalHandler } from "./lifecycle.js";
-import { isAllowedOrigin } from "./origin.js";
+import { registerOriginPolicy } from "./origin.js";
 import { metricsRoutes } from "./routes/metrics.js";
 import { reconcileHostMetrics, trackHostMetrics, forgetHostMetrics } from "./hostMetrics.js";
 import { registerApiAuth, registerHttpMetrics, registerSecurityHeaders, requestIdOf } from "./http.js";
@@ -199,14 +199,14 @@ try {
     app.log.info({ tokenFile }, "access token loaded from file");
   }
 
+  // Register WebSocket support before the request hooks so rejected upgrades are still marked
+  // as WebSocket requests and have their raw upgrade socket cleaned up by the plugin's onResponse hook.
+  await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
+
   // Security headers, same-origin/origin policy, /api auth and HTTP response metrics are shared helpers.
   registerSecurityHeaders(app);
-  app.addHook("onRequest", async (request, reply) => {
-    // Cross-site browser requests (including WebSocket upgrades) are refused even if a cookie would be sent.
-    if (!isAllowedOrigin(request.headers, config.publicUrl)) {
-      return reply.code(403).send({ error: "허용되지 않은 출처입니다.", code: "bad_origin", detail: null });
-    }
-  });
+  // Cross-site browser requests (including WebSocket upgrades) are refused even if a cookie would be sent.
+  registerOriginPolicy(app, config.publicUrl);
   registerApiAuth(app, auth);
 
   app.setErrorHandler((error: Any, request, reply) => {
@@ -223,7 +223,6 @@ try {
 
   // Timelines and the state are JSON that shrinks 5-10x; compress anything over 1 KB.
   await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ["br", "gzip"], brotliOptions: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } } });
-  await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
 
   app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
   await registerReadyzRoute(app, { storage, log: (message, extra) => app.log.warn(extra ?? {}, message) });
