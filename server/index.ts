@@ -128,7 +128,7 @@ await authRoutes(app, { auth, storage, audit });
 // ---- routes, by area (server/routes/) ------------------------------------
 const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }));
 await records.load();
-const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records);
+const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records, audit);
 await controller.load();
 controller.start();
 const timelineCache = new TimelineCache(manager, boards);
@@ -202,14 +202,33 @@ const versions = new VersionWatcher(storage, {
 await versions.start();
 await app.listen({ host: config.host, port: config.port });
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, async () => {
+let shuttingDown = false;
+const shutdown = async (): Promise<void> => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  let exitCode = 0;
+  try {
     versions.stop();
     await app.close();
     await manager.stop();
-    await audit.flush();
+  } catch (error) {
+    exitCode = 1;
+    app.log.error({ err: error }, "shutdown: server components failed to stop cleanly");
+  } finally {
+    try {
+      await audit.flush();
+    } catch (error) {
+      exitCode = 1;
+      app.log.error({ err: error }, "shutdown: audit flush failed");
+    }
     reconcileHostMetrics([]);
-    await storage.close();
-    process.exit(0);
-  });
-}
+    try {
+      await storage.close();
+    } catch (error) {
+      exitCode = 1;
+      app.log.error({ err: error }, "shutdown: storage close failed");
+    }
+    process.exit(exitCode);
+  }
+};
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void shutdown());

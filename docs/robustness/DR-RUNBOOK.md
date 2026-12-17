@@ -8,7 +8,7 @@
 | **RTO** (복구 목표 시간) | 단일 허브 기준 15분 이내 목표(아직 실제 운영 드릴로 검증되지 않음) | 단위/CLI 인메모리 드릴은 수 초 이내지만 이는 파싱·복호화·인메모리 SQLite 복원·비교·재추출 시간일 뿐 실제 서비스 복구 시간이 아니다. 실제 데이터 규모 복구 시간은 미측정이며 정기 드릴에서 실측해 갱신 |
 | 백업 보존 | `HUB_BACKUP_KEEP` 기본 14개 | 디렉터리와 S3 각각 적용 |
 
-백업 대상 키는 `server/backup.ts`의 `KEYS`: hosts, boards, vapid, push, autoApprove, autoApproveLog, settings, held, scratch, turns, records-notes/ideas/wiki/wiki-history, favoritesConfig, controllerState, automation, automation-sent. **토큰·계정(`account`)·세션(`sessions`, `sessionEpoch`)·패스키(`passkeys`, `passkeyUser`)·썸네일/파일 메타(`thumbs-index`, `files-*`)는 백업에 포함되지 않는다.**
+백업 대상 키는 `server/backup.ts`의 `KEYS`: hosts, boards, vapid, push, autoApprove, autoApproveLog, settings, held, scratch, turns, records-notes/ideas/wiki/wiki-history, favoritesConfig, controllerState, automation, automation-sent. **토큰(`token`)·계정(`account`)·세션(`sessions`, `sessionEpoch`)·패스키(`passkeys`, `passkeyUser`)·썸네일/파일 메타(`thumbs-index`, `files-*`)·감사 로그(`auditLog`)는 백업에 포함되지 않는다.** 감사 로그는 복원 시 현재 로그를 유지하고 복원 시도 결과(`backup.restore`/`backup.restore_failed`)를 새로 기록한다. 저장소 마이그레이션용 `copy-storage`는 `auditLog`를 포함해 복사한다.
 
 백업 파일에는 암호화하지 않은 한 Paseo 데몬 비밀번호와 사용자 데이터가 들어 있다. 다운로드한 파일과 디렉터리/S3 백업물은 비밀로 취급해 권한을 제한하고, 평문 `.json`을 오래 보관하지 않는다.
 
@@ -37,7 +37,7 @@
      --data-binary @/path/to/agent-hub-YYYY-MM-DD.json.enc
    ```
    - 복원 엔드포인트는 별도 Origin/CSRF 토큰 검사를 하지 않고 SameSite=Lax 세션 쿠키/인증 헤더에 의존하므로 신뢰할 수 있는 관리 네트워크에서 호출하고 토큰을 노출하지 않는다.
-   - 복원은 모든 키의 구조를 먼저 검증하고 일부 쓰기 실패 시 이전 값으로 롤백한다. 성공하면 상태 서비스와 호스트 연결을 재로드하므로 실행 중인 허브에 바로 반영된다(호스트 메트릭 시리즈도 현재 호스트 목록에 맞게 조정됨).
+   - 복원은 모든 키의 구조를 먼저 검증하고 일부 쓰기 실패 시 이전 값으로 롤백한다. 성공하면 상태 서비스와 호스트 연결을 재로드하므로 실행 중인 허브에 바로 반영된다(호스트 메트릭 시리즈도 현재 호스트 목록에 맞게 조정됨). 구조/가져오기/재로드가 실패해도 감사 로그에 `backup.restore_failed`가 남고(가져오기가 커밋된 뒤 재로드만 실패한 경우 `keys` 포함), 감사 기록 실패가 복원 요청을 깨지 않는다.
    - 파일 저장소: `HUB_DATA_DIR`의 백업 대상 키 JSON을 덮어쓰며, 백업에 없는 키(토큰/계정/세션/패스키/썸네일)는 그대로 남는다. DB 저장소: 같은 `HUB_DATABASE_URL`에 쓰며 백업에 없는 키는 그대로 남는다.
 3. 복원 후 확인한다:
    - `curl -sf http://127.0.0.1:8787/healthz` 및 `/readyz` → `{"ok":true,...}` (`/healthz`는 liveness, `/readyz`는 저장소 준비 상태 확인)

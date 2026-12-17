@@ -163,9 +163,11 @@ test("copy-storage moves every key, thumbnails included, and refuses to overwrit
     await from.set("records-notes", [{ id: "n1" }]);
     await from.set("thumbs-index", ["m1"]);
     await from.set("thumb-m1", ["data:image/png;base64,AA"]);
+    await from.set("auditLog", [{ id: "a_1", at: "2026-12-17T00:00:00.000Z", action: "host.added", actor: "token" }]);
     const to = await openStorage({ databaseUrl: `sqlite://${join(dir, "hub.db")}`, oracle: null, dataDir: dir, encryptionKey: "k", log: () => {} });
-    assert.deepEqual(await copyStorage(from, to), { keys: 4 });
+    assert.deepEqual(await copyStorage(from, to), { keys: 5 });
     assert.deepEqual(await to.get("thumb-m1"), ["data:image/png;base64,AA"]);
+    assert.deepEqual((await to.get("auditLog") as Array<{ action: string }>).map((entry) => entry.action), ["host.added"], "audit history migrates with state");
     await assert.rejects(copyStorage(from, to), /already has saved hosts/);
     await to.close();
   } finally {

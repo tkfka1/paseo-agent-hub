@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { SESSION_COOKIE, TokenAuth } from "../server/auth.ts";
+import { AuditLog } from "../server/audit.ts";
 import { PUBLIC_API, registerApiAuth, registerHttpMetrics, registerSecurityHeaders, requestIdOf } from "../server/http.ts";
 import { metrics, renderMetrics, resetMetrics } from "../server/metrics.ts";
 import { metricsRoutes } from "../server/routes/metrics.ts";
@@ -148,7 +149,9 @@ test("passkey login attempts consume the shared login rate limit", async () => {
   await auth.loadAccount(storage);
   const app = Fastify();
   try {
-    await authRoutes(app, { auth, storage });
+    const audit = new AuditLog(storage);
+    await audit.load();
+    await authRoutes(app, { auth, storage, audit });
     let last = { statusCode: 0, code: "" };
     for (let i = 0; i < 11; i++) {
       const res = await app.inject({ method: "POST", url: "/api/passkeys/login", payload: { response: {} } });
@@ -156,6 +159,7 @@ test("passkey login attempts consume the shared login rate limit", async () => {
     }
     assert.equal(last.statusCode, 429);
     assert.equal(last.code, "rate_limited");
+    await audit.flush();
   } finally {
     await app.close();
   }

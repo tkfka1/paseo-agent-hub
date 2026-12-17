@@ -466,7 +466,8 @@ export class AutoApprover {
     });
   }
 
-  async update(id: string, patch: { enabled?: boolean }): Promise<void> {
+  /** Returns true only when the stored rule actually changed (no-op updates do not write/audit). */
+  async update(id: string, patch: { enabled?: boolean }): Promise<boolean> {
     return this.mutateRules(async () => {
       const generation = this.generation;
       this.assertCurrentGeneration(generation);
@@ -476,7 +477,8 @@ export class AutoApprover {
       const index = this.rules.findIndex((rule) => rule.id === id);
       if (index < 0) throw Object.assign(new Error("규칙이 없습니다."), { statusCode: 404 });
       const current = this.rules[index];
-      const nextRule = parsed.data.enabled === undefined ? current : { ...current, enabled: parsed.data.enabled };
+      if (parsed.data.enabled === undefined || parsed.data.enabled === current.enabled) return false;
+      const nextRule = { ...current, enabled: parsed.data.enabled };
       const nextRules = this.rules.map((rule, i) => (i === index ? nextRule : rule));
       this.assertCurrentGeneration(generation);
       await this.storage.set("autoApprove", cloneRules(nextRules));
@@ -484,22 +486,25 @@ export class AutoApprover {
       this.rules = nextRules;
       this.cancelRetries();
       if (this.rules.some((rule) => rule.enabled)) this.checkAll();
+      return true;
     });
   }
 
-  async remove(id: string): Promise<void> {
+  /** Returns true only when an existing rule was removed. */
+  async remove(id: string): Promise<boolean> {
     return this.mutateRules(async () => {
       const generation = this.generation;
       this.assertCurrentGeneration(generation);
       if (typeof id !== "string" || !id) throw badRequest("규칙 id가 올바르지 않습니다.");
       const nextRules = this.rules.filter((rule) => rule.id !== id);
-      if (nextRules.length === this.rules.length) return;
+      if (nextRules.length === this.rules.length) return false;
       this.assertCurrentGeneration(generation);
       await this.storage.set("autoApprove", cloneRules(nextRules));
       this.assertCurrentGeneration(generation);
       this.rules = nextRules;
       this.cancelRetries();
       if (this.rules.some((rule) => rule.enabled)) this.checkAll();
+      return true;
     });
   }
 
@@ -630,6 +635,14 @@ export class AutoApprover {
     });
   }
 
+  private auditSafe(input: { action: string; actor?: string; detail?: Record<string, unknown> }): void {
+    try {
+      this.audit?.record(input);
+    } catch (error) {
+      this.warnSafe("auto-approve audit failed", { action: input.action, error: formatError(error) });
+    }
+  }
+
   private async respond(agent: AgentView, request: Request): Promise<void> {
     await this.manager
       .api(agent.hostId)
@@ -655,6 +668,12 @@ export class AutoApprover {
     entry.state = "approved";
     entry.nextAttemptAt = 0;
     this.ensureHandledCapacity();
+    // The permission is already approved; audit is isolated so it can neither skip the log save nor break the response flow.
+    this.auditSafe({
+      action: "auto_approve.approved",
+      actor: "system",
+      detail: { ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, agentTitle: agent.title, requestId: request.id, tool: request.name ?? "" },
+    });
     try {
       const vector = request.input?.file_path ?? request.input?.path ?? request.input?.url ?? "";
       const summary = (commandOf(request.input) ?? String(vector)).slice(0, 200);
@@ -669,11 +688,6 @@ export class AutoApprover {
       };
       this.log = [...this.log, line];
       if (this.log.length > LOG_LIMIT) this.log = this.log.slice(-LOG_LIMIT);
-      this.audit?.record({
-        action: "auto_approve.approved",
-        actor: "system",
-        detail: { ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, tool: request.name ?? "", summary },
-      });
       await this.saveLog(generation);
     } catch (error) {
       if (!this.isCurrentAttempt(key, entry, generation)) return;
@@ -753,15 +767,27 @@ export class AutoApprover {
       ...(timedOut ? { outcomeUnknown: true } : {}),
       error: formatError(error),
     };
-    this.audit?.record({
-      action: "auto_approve.failed",
-      actor: "system",
-      detail: { ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, tool: request.name ?? "", error: formatError(error), attempt: entry.attempts, permanent },
-    });
     if (permanent || exhausted || !ruleActive) {
       entry.state = "failed";
       entry.nextAttemptAt = 0;
       this.warnSafe("auto-approve failed", context);
+      // Audit only the terminal outcome once, with context; transient retries are not failures yet.
+      this.auditSafe({
+        action: "auto_approve.failed",
+        actor: "system",
+        detail: {
+          ruleId: rule.id,
+          hostId: agent.hostId,
+          agentId: agent.id,
+          agentTitle: agent.title,
+          requestId: request.id,
+          tool: request.name ?? "",
+          attempt: entry.attempts,
+          maxAttempts: this.maxAttempts,
+          permanent,
+          ...(timedOut ? { outcomeUnknown: true } : {}),
+        },
+      });
     } else {
       const delay = Math.min(this.retryMaxMs, this.retryBaseMs * 2 ** (entry.attempts - 1));
       entry.state = "retry";

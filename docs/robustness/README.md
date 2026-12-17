@@ -4,7 +4,7 @@
 
 ## 1단계에서 한 일
 
-- `docs/robustness/FMEA.md`: 핵심 흐름 12개의 실패 모드·영향·완화·증거와 남은 한계 정리.
+- `docs/robustness/FMEA.md`: 핵심 흐름 13개의 실패 모드·영향·완화·증거와 남은 한계 정리.
 - `fast-check` 도입(고정 기본 시드, `FAST_CHECK_SEED`로 변경 가능):
   - `test/autoapprove.property.test.ts`: 셸 메타/제어 문자(플랫폼 문자 `^ % !` 포함), 단어/디렉터리 경계, `..` 경로 우회 거부, 알 수 없는 셸 도구/명령 입력 기본 거부, 활성 비셸 규칙의 정상 매칭.
   - `test/automation.property.test.ts`: 여러 시간대, 인접 분, 형식 오류(`24:00` 등), 요일/once 규칙.
@@ -116,9 +116,13 @@ npm run drill:restore -- --help
 
 ## 5단계에서 한 일
 
-- **영구 감사 로그**: `server/audit.ts` + `/api/audit`(인증 보호, 최신순, limit 1~1000). 로그인 성공/실패·패스키·계정 변경·세션 폐기·호스트 추가/수정/삭제·Auto-approve 규칙/자동 승인/실패·백업 실행/복원·권한 응답·도구 설치/업데이트를 기록. 비밀번호/토큰/연결 문자열 등 민감 키는 저장 전 제거하고 긴 값은 잘라내며, 최근 1000개를 유지하고 300ms 디바운스로 저장(종료 시 flush). 저장 실패는 경고만 남기고 서비스 요청을 깨지 않음.
-- **정적 분석 강화**: `.github/workflows/codeql.yml`(JavaScript/TypeScript security-extended, PR/push/주간) 추가.
-- **운영 자산**: `deploy/prometheus.example.yml`·`deploy/alerts.example.yml` 예시, `docs/robustness/GAME-DAY.md` 시나리오 정리.
+- **영구 감사 로그**: `server/audit.ts` + `/api/audit`(인증 보호, 최신순, limit 1~1000, `Cache-Control: no-store`, 복사본 반환).
+  - 기록 범위: 로그인 성공/실패·패스키 등록/삭제/로그인·계정 변경·세션 폐기(실제 세션이 폐기된 로그아웃만)·호스트 추가/수정/삭제·Auto-approve 규칙 추가/실제 변경/실제 삭제·자동 승인·자동 승인 **최종** 실패(일시 재시도는 기록하지 않고 `requestId`/`agentTitle`/`outcomeUnknown` 등 문맥 포함)·수동/예약 백업 성공/실패·복원 성공/실패(가져오기·서버 재로드 실패 포함)·직접/즐겨찾기 컨트롤러(사용자 결정·자동 규칙) 권한 응답·도구 설치/업데이트(작업 시작 성공 후).
+  - 안전성: 저장된 감사 값은 로드 시 검증해 비배열/잘못된 항목을 경고와 함께 버리고 최신 1000개로 자른다. `record()`는 getter/proxy/순환 참조/BigInt/함수/비평문 객체를 안전하게 정규화하고 민감 키 이름과 값 패턴(URL/DSN userinfo, Bearer/Basic, `key=value`, 일반 토큰 형태)을 마스킹하며 `defineProperty`로 `__proto__` 오염을 피한다. 감사 호출은 auto-approve 로그 저장/재시도 흐름과 분리되어 있고 `record()`는 예외를 밖으로 던지지 않는다. 300ms 디바운스 저장, 종료 시 flush, 저장 실패는 경고만 남기고 다음 기록/flush에서 재시도한다.
+  - 전달/운영: `auditLog`는 백업에서 제외하되 복원 시 현재 로그를 유지하고(복원 성공/실패도 기록), `copy-storage`는 마이그레이션 시 `auditLog`를 함께 복사한다.
+  - 한계: 300ms 디바운스 구간에 프로세스가 갑자기 죽으면 마지막 변경이 유실될 수 있고(정상 SIGTERM은 flush), 저장 실패는 자동 재시도 타이머 없이 다음 기록/flush에서 재시도하며, 페이지네이션·외부 변조 방지/불변 보관은 없다. 클라이언트 IP는 `HUB_TRUST_PROXY` 설정에 따라 저장되므로 운영 환경에서 신뢰 프록시를 정확히 설정해야 한다.
+- **정적 분석 강화**: `.github/workflows/codeql.yml`(JavaScript/TypeScript security-extended, PR/push/주간). checkout과 codeql-action init/analyze를 검증한 업스트림 커밋 SHA로 고정하고 `persist-credentials: false`, 작업 범위 최소 권한(`actions: read`, `contents: read`, `security-events: write`), concurrency를 적용했다. 포크 PR은 읽기 전용 토큰이라 SARIF 업로드가 제한될 수 있다.
+- **운영 자산**: `deploy/prometheus.example.yml`·`deploy/alerts.example.yml`은 `docs/robustness/MONITORING.md`와 같은 알림 규칙/토큰 보안 지침을 따르며 blackbox `readyz` 스크레이프 잡을 포함한다. 업로드 실패 알림은 `result!="ok"`+`for:5m`, 모든 허브 지표 알림은 `job="paseo-agent-hub"`/`severity` 라벨을 사용하고 비활성 호스트는 `hub_host_online`에서 제외된다. `docs/robustness/GAME-DAY.md`의 업로드 중단·저장소 순단·백업 복원·감사 지속/복원·격리/정리 절차를 실제 동작에 맞게 수정했다.
 
 ## 다음에 할 일 (선택)
 

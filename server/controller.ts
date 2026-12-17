@@ -19,6 +19,7 @@ import type { HostManager } from "./hostManager.js";
 import { questionText, quotaOf, type AgentView } from "./views.js";
 import type { Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
+import { recordAudit, type AuditLog } from "./audit.js";
 
 /** The fields of a pending permission the controller reads. */
 type PermissionLike = { id: string; kind?: string; name?: string; title?: string };
@@ -57,6 +58,7 @@ export class FavoritesController {
     private readonly onChange: () => void,
     private readonly storage?: Storage,
     private readonly records?: RecordStore,
+    private readonly audit?: AuditLog,
   ) {}
 
   private async readState(): Promise<void> {
@@ -259,7 +261,7 @@ export class FavoritesController {
     return `${name} 권한 요청 ${op.allow ? "허용" : "거절"}`;
   }
 
-  private async run(op: Op, from?: string): Promise<string> {
+  private async run(op: Op, from?: string, context?: { actor?: string; ip?: string; source?: "user" | "controller-rule" | "controller" }): Promise<string> {
     if (op.op === "status") return this.brief(from ?? null);
     const a = this.resolve(op.agent, from);
     const conn = this.manager.connection(a.hostId);
@@ -288,7 +290,14 @@ export class FavoritesController {
     const req = (a.pendingPermissions as PermissionLike[])[0];
     if (!req) return "대기 중인 권한 요청이 없습니다";
     if (req.kind === "question") return "질문은 허용·거절할 수 없습니다. 사용자가 그 에이전트 화면에서 답해야 합니다";
-    await conn.api!.agents.ref(a.id).respondToPermission({ requestId: req.id, response: { behavior: op.allow ? "allow" : "deny" } } as any);
+    const behavior = op.allow ? "allow" : "deny";
+    await conn.api!.agents.ref(a.id).respondToPermission({ requestId: req.id, response: { behavior } } as any);
+    recordAudit(this.audit, {
+      action: "permission.responded",
+      actor: context?.actor ?? "controller",
+      ...(context?.ip ? { ip: context.ip } : {}),
+      detail: { hostId: a.hostId, agentId: a.id, requestId: req.id, behavior, source: context?.source ?? "controller" },
+    });
     return op.allow ? "허용함" : "거절함";
   }
 
@@ -331,7 +340,7 @@ export class FavoritesController {
           if (target && rounds < MAX_AUTO_ROUNDS && ruleAllows(this.config.rules, op.op, `${target.hostId}:${target.id}`, key)) {
             let result: string;
             try {
-              result = await this.run(op, key);
+              result = await this.run(op, key, { actor: "controller", source: "controller-rule" });
             } catch (e) {
               result = `실패: ${(e as Error).message}`;
             }
@@ -365,7 +374,7 @@ export class FavoritesController {
   }
 
   /** The user's 실행 / 취소 on a pending action. */
-  async decide(id: string, run: boolean): Promise<string> {
+  async decide(id: string, run: boolean, meta?: { actor?: string; ip?: string }): Promise<string> {
     const generation = this.generation;
     const at = this.pending.findIndex((p) => p.id === id);
     if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
@@ -374,7 +383,7 @@ export class FavoritesController {
     if (!run) result = "사용자가 취소함";
     else
       try {
-        result = await this.run(action.op, action.from);
+        result = await this.run(action.op, action.from, { actor: meta?.actor ?? "controller", ...(meta?.ip ? { ip: meta.ip } : {}), source: "user" });
       } catch (e) {
         result = `실패: ${(e as Error).message}`;
       }
@@ -390,9 +399,9 @@ export class FavoritesController {
   }
 
   /** "모두 실행": runs every waiting request (of one controller, or all), in order. */
-  async decideAll(run: boolean, from?: string): Promise<number> {
+  async decideAll(run: boolean, from?: string, meta?: { actor?: string; ip?: string }): Promise<number> {
     const ids = this.pending.filter((p) => !from || p.from === from).map((p) => p.id);
-    for (const id of ids) await this.decide(id, run).catch(() => "");
+    for (const id of ids) await this.decide(id, run, meta).catch(() => "");
     return ids.length;
   }
 

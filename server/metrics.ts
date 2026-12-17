@@ -159,7 +159,7 @@ export function renderMetrics(): string {
     ...metrics.httpRequests.render("hub_http_requests_total", "HTTP responses by method, route and status"),
     ...metrics.httpDuration.render("hub_http_request_duration_seconds", "HTTP response time in seconds"),
     ...metrics.wsConnections.render("hub_ws_connections", "Open live-update WebSocket connections (/api/ws)"),
-    ...metrics.hostOnline.render("hub_host_online", "1 while a host connection is online, otherwise 0"),
+    ...metrics.hostOnline.render("hub_host_online", "1 while a host connection is online, otherwise 0 (disabled hosts are not exported)"),
     ...metrics.hostDrops.render("hub_host_drops_total", "Observed drops of a host connection"),
     ...metrics.uploads.render("hub_uploads_total", "Chat file uploads by result"),
     "# HELP hub_process_uptime_seconds Process uptime in seconds",

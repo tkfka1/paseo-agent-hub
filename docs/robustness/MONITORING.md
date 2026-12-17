@@ -15,7 +15,7 @@
 - `hub_http_requests_total{method,route,status}` — 라우트 패턴 기준(원시 URL 아님, 미매칭은 `unmatched`) 완료 HTTP 응답 수
 - `hub_http_request_duration_seconds` — 히스토그램 (`le` 버킷, `_sum`, `_count`)
 - `hub_ws_connections` — 현재 열린 브라우저 WebSocket 수 (`/api/ws`; 클라이언트가 없으면 sample line이 없을 수 있음)
-- `hub_host_online{host}` — 호스트별 온라인 1/오프라인 0
+- `hub_host_online{host}` — 호스트별 온라인 1/비온라인 0. **비활성화(`disabled`) 호스트는 시리즈를 내보내지 않으므로** 오프라인 알림이 오발화하지 않는다(다시 활성화하면 connecting/offline 상태로 0이 다시 나타남)
 - `hub_host_drops_total{host}` — **온라인 상태였던 호스트 연결이 비온라인으로 바뀐 횟수**의 누적. 초기 연결 실패나 재연결 시도 자체는 세지 않으며, `disabled` 전환도 드롭으로 세지 않는다. 호스트 제거·중지·복원 시 시리즈가 정리되고, 연결이 새로 만들어지면 드롭 카운터도 새 연결 기준으로 초기화된다
 - `hub_uploads_total{result}` — 채팅 파일 업로드 결과. `result`는 경계 라벨 `ok`, `aborted`, `too_large`, `no_memory`, `busy`, `invalid`, `not_found`, `unsupported`, `host_error` 중 하나이며 모든 결과를 정확히 1회 계측한다
 - `hub_process_uptime_seconds`, `hub_process_memory_rss_bytes`, `hub_process_memory_heap_used_bytes`
@@ -23,6 +23,8 @@
 모든 HTTP 응답에는 `x-request-id`가 붙고, Fastify 로그의 `reqId`와 같은 값이다. 업로드 로그에는 `hostId`, `agentId`(성공 시 `size`, 중단 후 완료 시 `uploadId` 등)가 남고, 도구 설치/업데이트 시작 로그에는 `hostId`, `tool`, `kind`, `ip`가 남는다(`agentId`는 없음). 상세 오류는 서버 로그에만 남는다.
 
 ## Prometheus 스크레이프 예시
+
+예시 파일 `deploy/prometheus.example.yml`도 같은 내용을 포함한다(blackbox 잡 포함).
 
 ```yaml
 scrape_configs:
@@ -34,6 +36,19 @@ scrape_configs:
     authorization:
       type: Bearer
       credentials_file: /etc/prometheus/hub-token
+  - job_name: blackbox-hub-readyz
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["https://hub.example.com/readyz"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
 ```
 
 - `/etc/prometheus/hub-token`은 Prometheus 프로세스만 읽을 수 있게 `0600` 권한과 최소 소유자로 두고, 토큰을 `prometheus.yml`이나 명령줄·버전 관리에 직접 적지 않는다.
@@ -74,11 +89,12 @@ scrape_configs:
         replacement: blackbox-exporter:9115
 ```
 
-`/readyz`는 비인증이므로 exporter가 별도 토큰 없이 호출할 수 있다. 이 잡이 없으면 `AgentHubNotReady`는 평가할 시리즈가 없어 발화하지 않는다.
+`/readyz`는 비인증이므로 exporter가 별도 토큰 없이 호출할 수 있다. 이 잡이 없으면 `AgentHubNotReady`는 평가할 시리즈가 없어 발화하지 않는다. `deploy/prometheus.example.yml`에도 이 잡이 포함되어 있지만, blackbox exporter와 `http_2xx` 모듈은 별도로 준비해야 한다.
 
 ## 알림 규칙 예시
 
 ```yaml
+# Canonical source; deploy/alerts.example.yml mirrors this block.
 groups:
   - name: agent-hub
     rules:
@@ -89,29 +105,37 @@ groups:
       - alert: AgentHubNotReady
         expr: probe_success{job="blackbox-hub-readyz"} == 0
         for: 2m
+        labels: { severity: critical }
       - alert: AgentHubHostOffline
-        expr: hub_host_online == 0
+        # Disabled hosts are omitted from hub_host_online, so they do not page as offline.
+        expr: hub_host_online{job="paseo-agent-hub"} == 0
         for: 10m
+        labels: { severity: warning }
       - alert: AgentHubHttp5xx
         expr: |
-          sum(rate(hub_http_requests_total{status=~"5.."}[5m]))
-          / clamp_min(sum(rate(hub_http_requests_total[5m])), 1e-9) > 0.02
+          sum(rate(hub_http_requests_total{job="paseo-agent-hub",status=~"5.."}[5m]))
+          / clamp_min(sum(rate(hub_http_requests_total{job="paseo-agent-hub"}[5m])), 1e-9) > 0.02
         for: 5m
+        labels: { severity: warning }
       - alert: AgentHubSlowP95
         expr: |
           histogram_quantile(0.95,
-            sum(rate(hub_http_request_duration_seconds_bucket[5m])) by (le)
+            sum(rate(hub_http_request_duration_seconds_bucket{job="paseo-agent-hub"}[5m])) by (le)
           ) > 2
         for: 10m
+        labels: { severity: warning }
       - alert: AgentHubUploadFailures
-        expr: increase(hub_uploads_total{result!="ok"}[15m]) > 0
+        # result is one of ok/aborted/too_large/no_memory/busy/invalid/not_found/unsupported/host_error.
+        expr: increase(hub_uploads_total{job="paseo-agent-hub",result!="ok"}[15m]) > 0
         for: 5m
+        labels: { severity: warning }
       - alert: AgentHubMemoryHigh
-        expr: hub_process_memory_rss_bytes > 1.5e9
+        expr: hub_process_memory_rss_bytes{job="paseo-agent-hub"} > 1.5e9
         for: 15m
+        labels: { severity: warning }
 ```
 
-`hub_uploads_total{result!="ok"}`는 `ok`가 아닌 모든 경계 라벨(`aborted`, `too_large`, `no_memory`, `busy`, `invalid`, `not_found`, `unsupported`, `host_error`)을 포함한다. 특정 원인만 보고 싶으면 `result="host_error"`처럼 명시 라벨을 선택한다.
+`hub_uploads_total{result!="ok"}`는 `ok`가 아닌 모든 경계 라벨(`aborted`, `too_large`, `no_memory`, `busy`, `invalid`, `not_found`, `unsupported`, `host_error`)을 포함한다. 특정 원인만 보고 싶으면 `result="host_error"`처럼 명시 라벨을 선택한다. 모든 허브 지표 알림은 `job="paseo-agent-hub"`로 한정하고, `AgentHubNotReady`는 `job="blackbox-hub-readyz"` 잡이 있어야 평가된다. 알림마다 `severity` 라벨을 붙였고, 비활성 호스트는 `hub_host_online`에서 제외된다.
 
 ## 로그·부하 확인
 

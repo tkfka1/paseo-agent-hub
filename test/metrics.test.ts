@@ -221,6 +221,11 @@ test("host metric series track drops, disappear on removal, and reconcile with t
     assert.match(reconciled, /o\{host="new"\} 1/);
     assert.doesNotMatch(reconciled, /d\{host="old"\}/);
 
+    trackHostMetrics({ id: "disabled", status: "disabled", health: { drops: 0 } });
+    assert.doesNotMatch(metrics.hostOnline.render("o", "h").join("\n"), /host="disabled"/, "disabled hosts are not exported as offline");
+    trackHostMetrics({ id: "disabled", status: "connecting", health: { drops: 0 } });
+    assert.equal(metrics.hostOnline.get({ host: "disabled" }), 0, "re-enabled host reports non-online status again");
+
     reconcileHostMetrics([]);
     assert.doesNotMatch(metrics.hostOnline.render("o", "h").join("\n"), /host="new"/);
   } finally {

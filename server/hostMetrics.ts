@@ -19,7 +19,8 @@ export function trackHostMetrics(host: HostMetricHost): void {
   const id = typeof host.id === "string" ? host.id : "";
   if (!id) return;
   knownHosts.add(id);
-  metrics.hostOnline.set(host.status === "online" ? 1 : 0, { host: id });
+  if (host.status === "disabled") metrics.hostOnline.remove({ host: id });
+  else metrics.hostOnline.set(host.status === "online" ? 1 : 0, { host: id });
   const drops = host.health?.drops ?? 0;
   const previous = lastDrops.get(id);
   if (previous === undefined) {
