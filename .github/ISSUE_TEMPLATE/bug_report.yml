@@ -1,0 +1,62 @@
+name: 버그 신고
+description: 예상과 다르게 동작하거나 오류가 발생했을 때
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        재현 방법과 로그를 적어 주시면 원인 파악이 빨라집니다.
+        비밀번호·토큰·개인정보는 가려서 올려 주세요.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 무슨 일이 일어났나요?
+      description: 실제 동작과 기대한 동작을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 방법
+      placeholder: |
+        1. 호스트 화면에서 ...
+        2. 에이전트를 열고 ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 관련 영역
+      options:
+        - 에이전트 / 대화 / 터미널
+        - 호스트 / Paseo 연결
+        - 기록 (메모장 · 아이디어 · 위키)
+        - 자동화 / Auto-approve
+        - 백업 / 저장소
+        - 로그인 / 패스키
+        - UI / 휴대폰 화면
+        - 기타
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 허브 버전
+      description: Settings → 정보나 package.json의 version
+      placeholder: 0.17.0
+  - type: input
+    id: environment
+    attributes:
+      label: 실행 환경
+      placeholder: Docker / systemd, Node 22, 브라우저·OS, 저장소 종류
+  - type: textarea
+    id: logs
+    attributes:
+      label: 로그 / 화면 캡처
+      render: shell
+      description: 서버 로그, 브라우저 콘솔, 오류 메시지 등
+  - type: textarea
+    id: extra
+    attributes:
+      label: 추가 정보

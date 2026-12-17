@@ -143,18 +143,26 @@ export class AutoApprover {
   }
 
   private async approve(agent: AgentView, request: Request, rule: AutoRule): Promise<void> {
+    const key = `${agent.hostId}:${agent.id}:${request.id}`;
     try {
       await this.manager
         .api(agent.hostId)
         .agents.ref(agent.id)
         .respondToPermission({ requestId: request.id, response: { behavior: "allow" } } as never);
+    } catch (error) {
+      // The permission is still pending, so let a later agent event try again.
+      this.handled.delete(key);
+      this.warn("auto-approve failed", { error: (error as Error).message });
+      return;
+    }
+    try {
       const summary = (commandOf(request.input) ?? String(request.input?.file_path ?? request.input?.path ?? request.input?.url ?? "")).slice(0, 200);
       this.log.push({ at: new Date().toISOString(), ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, agentTitle: agent.title, tool: request.name ?? "", summary });
       if (this.log.length > 200) this.log = this.log.slice(-200);
       await this.storage.set("autoApproveLog", this.log);
     } catch (error) {
-      this.handled.delete(`${agent.hostId}:${agent.id}:${request.id}`);
-      this.warn("auto-approve failed", { error: (error as Error).message });
+      // The permission was already approved; keep the handled mark so it is not approved again.
+      this.warn("auto-approve log could not be saved", { error: (error as Error).message });
     }
   }
 }

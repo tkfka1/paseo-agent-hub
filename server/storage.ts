@@ -56,9 +56,23 @@ class FileStorage implements Storage {
   }
   async set(key: string, value: unknown): Promise<void> {
     await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
-    const tmp = `${this.file(key)}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, `${this.sealer.seal(JSON.stringify(value, null, 2))}\n`, { mode: 0o600 });
-    await fs.rename(tmp, this.file(key));
+    const body = `${this.sealer.seal(JSON.stringify(value, null, 2))}\n`;
+    const file = this.file(key);
+    // A unique temp name per write: concurrent saves of the same key must not share a temp file.
+    const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
+    try {
+      handle = await fs.open(tmp, "w", 0o600);
+      await handle.writeFile(body, "utf8");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fs.rename(tmp, file);
+    } catch (error) {
+      if (handle) await handle.close().catch(() => undefined);
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
   async close(): Promise<void> {}
 }

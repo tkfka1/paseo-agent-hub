@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStorage } from "../server/storage.ts";
@@ -77,6 +77,20 @@ test("sqlite storage in a file, and URL forms", async () => {
     await again.close();
     assert.doesNotMatch(await readFile(join(dir, "sub", "hub.db"), "latin1"), /pw@host/);
     await assert.rejects(openStorage({ databaseUrl: "nosuch://x", oracle: null, dataDir: dir, encryptionKey: null, log: () => {} }), /must start with/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("file storage keeps concurrent writes whole and leaves no temp files behind", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hub-concurrent-"));
+  try {
+    const storage = await open(dir, "secret-key");
+    const values = Array.from({ length: 40 }, (_, i) => ({ i, text: Array.from({ length: 500 }, (_, j) => `${i}:${j}`).join(",") }));
+    await Promise.all(values.map((value) => storage.set("hosts", value)));
+    const got = await storage.get("hosts");
+    assert.ok(values.some((value) => JSON.stringify(value) === JSON.stringify(got)), "the final value is one complete write, never a mix");
+    assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith(".tmp")), [], "temporary files are renamed or cleaned up");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -49,6 +49,7 @@ test("a held message shows on the agent's view, and goes to Paseo only when the 
   q.settle(agents.get("a1")!);
   await flush();
   assert.equal(sent.length, 1, "nothing left to send");
+  q.reset();
 });
 
 test("a held message waits for permissions and for Paseo's own queue to empty, and is not sent twice at once", async () => {
@@ -63,6 +64,7 @@ test("a held message waits for permissions and for Paseo's own queue to empty, a
   q.settle(agents.get("a1")!);
   await flush();
   assert.deepEqual(sent.map((s) => s.text), ["one"], "one at a time, and not again before the 20 s guard");
+  q.reset();
 });
 
 test("files and pictures of a held message go with it", async () => {
@@ -73,6 +75,7 @@ test("files and pictures of a held message go with it", async () => {
   q.resumeHeld();
   await flush();
   assert.deepEqual(sent[0].options, { activeTurnBehavior: "queue", messageId: "m1", attachments: [file] });
+  q.reset();
 });
 
 test("Paseo's queue is followed while the agent is busy and shown before the held ones", () => {
@@ -125,6 +128,7 @@ test("editing one of Paseo's own queued messages takes it and the ones behind it
   assert.deepEqual(withdrawn, ["p2", "p3"]);
   assert.deepEqual(sent.map((s) => s.text), ["second, edited", "third"]);
   await assert.rejects(q.edit("a1", "gone", "x"), /이미 전달되었거나/);
+  q.reset();
 });
 
 test("without a connection, queue actions say so", async () => {
