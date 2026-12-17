@@ -304,6 +304,7 @@ export class AutoApprover {
   /** Bumped on reload so completions from before a restore cannot mutate restored state/logs. */
   private generation = 0;
   private started = false;
+  private detach: (() => void) | null = null;
   private rulesQueue: Promise<void> = Promise.resolve();
   private logQueue: Promise<void> = Promise.resolve();
   private readonly maxAttempts: number;
@@ -408,11 +409,31 @@ export class AutoApprover {
   async start(): Promise<void> {
     if (!this.started) {
       this.started = true;
-      this.manager.on("agent", (agent: AgentView) => this.check(agent));
-      this.manager.on("agents", ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.check(a)));
-      this.manager.on("boards", () => this.checkAll());
+      const onAgent = (agent: AgentView) => this.check(agent);
+      const onAgents = ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.check(a));
+      const onBoards = () => this.checkAll();
+      this.manager.on("agent", onAgent);
+      this.manager.on("agents", onAgents);
+      this.manager.on("boards", onBoards);
+      this.detach = () => {
+        if (typeof this.manager.off === "function") {
+          this.manager.off("agent", onAgent);
+          this.manager.off("agents", onAgents);
+          this.manager.off("boards", onBoards);
+        }
+      };
     }
     await this.reload();
+  }
+
+  /** Stops listeners/retries and waits for in-flight rule/log writes before storage closes. */
+  async stop(): Promise<void> {
+    this.detach?.();
+    this.detach = null;
+    this.started = false;
+    this.cancelRetries();
+    this.clearAllRetryTimers();
+    await Promise.all([this.rulesQueue, this.logQueue]);
   }
 
   /** Reloads rules/log from storage and clears handled marks and retry timers (used after a restore). */

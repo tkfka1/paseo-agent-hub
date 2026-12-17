@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:net";
 import { WebSocket } from "ws";
-import { ConfigError, buildChildEnv, evaluateSoak, parseConfig, parseMetrics } from "./soak-test-lib.mjs";
+import { ConfigError, buildChildEnv, evaluateSoak, parseConfig, parseMetrics, watchLingerSocket } from "./soak-test-lib.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const TOKEN = "soak-token-0123456789-abcdef";
@@ -141,6 +141,7 @@ function startHub(port) {
   let stderr = "";
   let spawnError = null;
   let exitInfo = null;
+  let exitedAt = null;
   let resolveExit;
   const exitPromise = new Promise((resolve) => {
     resolveExit = resolve;
@@ -148,6 +149,7 @@ function startHub(port) {
   const settle = (info) => {
     if (exitInfo) return;
     exitInfo = info;
+    exitedAt = Date.now();
     resolveExit(info);
   };
   child.stdout?.on("data", (chunk) => {
@@ -166,6 +168,7 @@ function startHub(port) {
     base: `http://127.0.0.1:${port}`,
     exitPromise,
     getExitInfo: () => exitInfo,
+    getExitedAt: () => exitedAt,
     getSpawnError: () => spawnError,
     logs: () => ({ stdout, stderr }),
   };
@@ -409,7 +412,7 @@ async function readStableMetrics(base, allowAbsentWs, signal) {
 let completedResult = null;
 let linger = null;
 let lingerExpected = false;
-let lingerClosed = false;
+let lingerClose = null;
 try {
   let readyHandle = null;
   for (let attempt = 1; attempt <= MAX_START_ATTEMPTS; attempt++) {
@@ -790,23 +793,14 @@ try {
     sampling: { count: samples.length, errors: samplerErrors, errorSamples: samplingErrorSamples },
     errorSamples,
   };
-  // Keep one WebSocket open through SIGTERM: graceful shutdown must close connections and still exit 0.
-  linger = new WebSocket(`${base.replace(/^http/, "ws")}/api/ws`, { headers: auth });
-  linger.on("close", () => {
-    lingerClosed = true;
-  });
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("linger WebSocket did not open")), 2_000);
-    linger.once("open", () => {
-      clearTimeout(timer);
-      lingerExpected = true;
-      resolve();
-    });
-    linger.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-  });
+  // Keep one WebSocket open through SIGTERM when WS traffic is enabled: graceful shutdown must close it.
+  // HTTP-only runs (SOAK_WS_CLIENTS=0) skip this check to preserve the no-WebSocket contract.
+  if (config.wsClients > 0) {
+    const lingerSocket = new WebSocket(`${base.replace(/^http/, "ws")}/api/ws`, { headers: auth });
+    linger = watchLingerSocket(lingerSocket, { timeoutMs: WS_CONNECT_TIMEOUT_MS });
+    await linger.opened;
+    lingerExpected = true;
+  }
 } catch (error) {
   fatalReasons.push(`soak failed: ${errorMessage(error)}`);
   recordError(errorSamples, "fatal", error);
@@ -817,11 +811,23 @@ if (!runAbort.signal.aborted) runAbort.abort(new Error("soak finished"));
 for (const control of socketControls) control.close();
 await cleanup();
 if (linger) {
-  const lingerDeadline = Date.now() + 1_000;
-  while (!lingerClosed && linger.readyState !== WebSocket.CLOSED && Date.now() < lingerDeadline) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  if (!lingerClosed) linger.terminate();
+  if (lingerExpected && !linger.closeInfo) await linger.waitClosed(WS_CLOSE_TIMEOUT_MS);
+  if (!linger.closeInfo) linger.terminate();
+  const close = linger.closeInfo;
+  const hubExitedAt = hubHandle?.getExitedAt?.() ?? null;
+  lingerClose = {
+    closed: Boolean(close),
+    opened: lingerExpected,
+    code: close?.code ?? null,
+    reason: close?.reason ?? "",
+    clean: close?.clean ?? false,
+    afterOpenMs: close?.afterOpenMs ?? null,
+    closedAt: close?.at ?? null,
+    closedBeforeHubExit: close && hubExitedAt !== null ? close.at <= hubExitedAt : null,
+    error: linger.error,
+    terminateError: linger.terminateError,
+  };
+  linger.detach();
 }
 if (watchdogTimer) {
   clearTimeout(watchdogTimer);
@@ -835,8 +841,9 @@ if (signalReceived) {
   // The signal handler owns cleanup and process exit code (130/143).
 } else {
   const reasons = [];
+  const lingerClosed = config.wsClients > 0 && lingerExpected ? Boolean(lingerClose?.closed) : null;
   if (completedResult) {
-    reasons.push(...evaluateSoak(completedResult, config).reasons);
+    reasons.push(...evaluateSoak({ ...completedResult, lingerClosed, lingerClose }, config).reasons);
     reasons.push(...fatalReasons);
   } else {
     reasons.push(...fatalReasons);
@@ -855,7 +862,6 @@ if (signalReceived) {
     }
   }
   for (const cleanupError of cleanupErrors) reasons.push(`cleanup: ${cleanupError}`);
-  if (lingerExpected && !lingerClosed) reasons.push("linger WebSocket was not closed by graceful shutdown");
 
   const hubLogs = hubHandle ? hubHandle.logs() : { stdout: "", stderr: "" };
   const gracefulExit = hubStop
@@ -875,12 +881,13 @@ if (signalReceived) {
     samplingErrorSamples,
   };
   const output = completedResult
-    ? { ...completedResult, gracefulExit, lingerClosed: lingerExpected ? lingerClosed : null, diagnostics, failures: reasons }
+    ? { ...completedResult, gracefulExit, lingerClosed, lingerClose, diagnostics, failures: reasons }
     : {
         durationSec: config.durationSec,
         elapsedMs: null,
         gracefulExit,
-        lingerClosed: lingerExpected ? lingerClosed : null,
+        lingerClosed,
+        lingerClose,
         diagnostics,
         errorSamples,
         failures: reasons,

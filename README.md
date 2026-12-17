@@ -105,7 +105,7 @@ All settings are environment variables.
 | `HUB_BACKUP_DIR` | unset | Write a daily JSON backup here (hosts with passwords, groups, memos). Keep the directory private. |
 | `HUB_BACKUP_S3_BUCKET` | unset | Also upload the daily backup to an S3-compatible bucket (AWS S3, OCI Object Storage, MinIO, R2). Set `HUB_BACKUP_S3_ACCESS_KEY` and `HUB_BACKUP_S3_SECRET_KEY`, and for non-AWS stores `HUB_BACKUP_S3_ENDPOINT` and `HUB_BACKUP_S3_REGION`. Objects go under `HUB_BACKUP_S3_PREFIX` (default `agent-hub/`). |
 | `HUB_BACKUP_KEEP` | `14` | Number of daily backups to keep in each target |
-| `HUB_SHUTDOWN_TIMEOUT_MS` | `10000` | Graceful shutdown watchdog before forcing exit on SIGINT/SIGTERM |
+| `HUB_SHUTDOWN_TIMEOUT_MS` | `10000` | Graceful shutdown watchdog in milliseconds (positive integer 1–86400000). Invalid values fail startup. Applies to SIGINT/SIGTERM and fatal `unhandledRejection`/`uncaughtException` shutdowns; repeated signals are logged and ignored while the watchdog remains active. |
 
 
 ### Storage

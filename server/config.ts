@@ -1,4 +1,5 @@
 import path from "node:path";
+import { parseShutdownTimeoutMs } from "./lifecycle.js";
 
 function list(value: string | undefined): string[] {
   return (value ?? "")
@@ -61,4 +62,6 @@ export const config = {
    * passkeys work only on localhost (and 127.0.0.1), where the browser's own address can be trusted.
    */
   publicUrl: process.env.HUB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null,
+  /** Graceful shutdown watchdog in milliseconds; invalid values fail startup with a clear message. */
+  shutdownTimeoutMs: parseShutdownTimeoutMs(process.env.HUB_SHUTDOWN_TIMEOUT_MS),
 };

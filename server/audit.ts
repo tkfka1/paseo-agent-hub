@@ -363,23 +363,32 @@ export class AuditLog {
     timer.unref?.();
   }
 
-  private save(): Promise<void> {
-    if (this.revision === this.savedRevision) return this.saving;
+  private clearSaveTimer(): void {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+  }
+
+  private beginSave(): Promise<{ ok: true } | { ok: false; error: unknown }> {
+    if (this.revision === this.savedRevision) return this.saving.then(() => ({ ok: true as const }));
     const revision = this.revision;
     let snapshot: AuditEntry[];
     try {
       snapshot = this.entries.map(cloneEntry);
     } catch (error) {
       this.warnSafe("audit log save failed", { error: safeErrorText(error) });
-      return this.saving;
+      return Promise.resolve({ ok: false as const, error });
     }
-    const run = this.saving.then(async () => {
+    const run = this.saving.then(async (): Promise<{ ok: true } | { ok: false; error: unknown }> => {
       try {
         await this.storage.set(AUDIT_KEY, snapshot);
         if (revision > this.savedRevision) this.savedRevision = revision;
+        return { ok: true as const };
       } catch (error) {
         // Keep savedRevision unchanged so a later record/flush retries the snapshot.
         this.warnSafe("audit log save failed", { error: safeErrorText(error) });
+        return { ok: false as const, error };
       }
     });
     this.saving = run.then(
@@ -388,15 +397,57 @@ export class AuditLog {
         this.warnSafe("audit log save failed", { error: safeErrorText(error) });
       },
     );
+    return run;
+  }
+
+  private save(): Promise<void> {
+    if (this.revision === this.savedRevision) return this.saving;
+    void this.beginSave().then(
+      () => undefined,
+      (error) => {
+        this.warnSafe("audit log save failed", { error: safeErrorText(error) });
+      },
+    );
     return this.saving;
   }
 
-  /** Writes pending entries now (used on shutdown and in tests). */
-  async flush(): Promise<void> {
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
+  /**
+   * Strict shutdown flush: loops (bounded) until the latest revision is persisted, including records
+   * added while an earlier save was in flight, and throws if persistence fails. Runtime record() and
+   * the default non-strict flush remain non-throwing.
+   */
+  async flushStrict(maxAttempts = 3): Promise<void> {
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) throw new RangeError("maxAttempts must be a positive integer");
+    this.clearSaveTimer();
+    let lastError: unknown = new Error("pending audit entries were not persisted");
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (this.revision === this.savedRevision) {
+        this.clearSaveTimer();
+        return;
+      }
+      const result = await this.beginSave();
+      if (!result.ok) {
+        lastError = result.error;
+      } else if (this.revision !== this.savedRevision) {
+        lastError = new Error("audit entries changed while saving; retrying latest snapshot");
+      }
     }
+    if (this.revision === this.savedRevision) {
+      this.clearSaveTimer();
+      return;
+    }
+    throw new Error(`audit log flush failed after ${maxAttempts} attempt(s): ${safeErrorText(lastError)}`, {
+      cause: lastError instanceof Error ? lastError : undefined,
+    });
+  }
+
+  /**
+   * Writes pending entries now (used by tests and non-critical paths). By default save failures warn
+   * and resolve; pass `{ strict: true }` for shutdown to retry the latest revision and surface failure.
+   */
+  async flush(options: { strict?: boolean; maxAttempts?: number } = {}): Promise<void> {
+    if (options.strict) return this.flushStrict(options.maxAttempts);
+    this.clearSaveTimer();
     await this.save();
   }
 }

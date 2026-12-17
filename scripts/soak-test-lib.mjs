@@ -220,6 +220,152 @@ export function parseMetrics(text, { allowAbsentWs = false } = {}) {
   return { rss, heap, ws };
 }
 
+/**
+ * Watches one WebSocket held open across graceful shutdown. Handles errors continuously (never
+ * leaving an unhandled error after open), settles the open promise once, records close code/reason
+ * and timing, and makes timeout cleanup removable/terminable without throwing.
+ */
+export function watchLingerSocket(ws, { timeoutMs, now = () => Date.now() } = {}) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError("timeoutMs must be a positive finite number");
+  const errorText = (error) => {
+    try {
+      return error instanceof Error ? error.message : typeof error === "string" ? error : String(error);
+    } catch {
+      return "unprintable error";
+    }
+  };
+  let openedAt = null;
+  let closeInfo = null;
+  let socketError = null;
+  let terminateError = null;
+  let openSettled = false;
+  let openTimer = null;
+  let resolveOpen;
+  let rejectOpen;
+  let resolveClosed;
+  const opened = new Promise((resolve, reject) => {
+    resolveOpen = resolve;
+    rejectOpen = reject;
+  });
+  const closed = new Promise((resolve) => {
+    resolveClosed = resolve;
+  });
+  const removeListener = typeof ws.removeListener === "function" ? ws.removeListener.bind(ws) : typeof ws.off === "function" ? ws.off.bind(ws) : null;
+  let detached = false;
+  const detach = () => {
+    if (detached) return;
+    detached = true;
+    if (openTimer) clearTimeout(openTimer);
+    openTimer = null;
+    if (removeListener) {
+      removeListener("open", onOpen);
+      removeListener("error", onError);
+      removeListener("close", onClose);
+    }
+  };
+  function terminate() {
+    try {
+      ws.terminate();
+      return true;
+    } catch (error) {
+      terminateError = terminateError ?? errorText(error);
+      return false;
+    }
+  }
+  function onOpen() {
+    if (openSettled) return;
+    openSettled = true;
+    if (openTimer) clearTimeout(openTimer);
+    openTimer = null;
+    openedAt = now();
+    resolveOpen({ openedAt });
+  }
+  function onError(error) {
+    const text = errorText(error);
+    if (!openSettled) {
+      openSettled = true;
+      if (openTimer) clearTimeout(openTimer);
+      openTimer = null;
+      detach();
+      terminate();
+      rejectOpen(new Error(`linger WebSocket error before open: ${text}`));
+      return;
+    }
+    if (!closeInfo) socketError = socketError ?? text;
+  }
+  function onClose(code, reason) {
+    const at = now();
+    if (!closeInfo) {
+      const numericCode = Number.isInteger(code) ? code : null;
+      let reasonText = "";
+      try {
+        reasonText = reason == null ? "" : String(reason);
+      } catch {
+        reasonText = "unprintable reason";
+      }
+      closeInfo = {
+        at,
+        code: numericCode,
+        reason: reasonText.slice(0, 200),
+        clean: numericCode === 1000 || numericCode === 1001,
+        afterOpen: openedAt !== null,
+        ...(openedAt !== null ? { afterOpenMs: at - openedAt } : {}),
+      };
+    }
+    if (!openSettled) {
+      openSettled = true;
+      if (openTimer) clearTimeout(openTimer);
+      openTimer = null;
+      rejectOpen(new Error(`linger WebSocket closed before open (code=${String(code)})`));
+    }
+    resolveClosed(closeInfo);
+  }
+  ws.on("open", onOpen);
+  ws.on("error", onError);
+  ws.on("close", onClose);
+  openTimer = setTimeout(() => {
+    openTimer = null;
+    if (openSettled) return;
+    openSettled = true;
+    detach();
+    terminate();
+    rejectOpen(new Error(`linger WebSocket did not open within ${timeoutMs}ms`));
+  }, timeoutMs);
+  return {
+    opened,
+    waitClosed(waitMs) {
+      if (!Number.isFinite(waitMs) || waitMs < 0) return Promise.reject(new RangeError("waitMs must be a non-negative finite number"));
+      if (closeInfo) return Promise.resolve(closeInfo);
+      let timer = null;
+      return Promise.race([
+        closed,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(null), waitMs);
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    },
+    terminate,
+    detach,
+    get openedAt() {
+      return openedAt;
+    },
+    get closeInfo() {
+      return closeInfo;
+    },
+    get error() {
+      return socketError;
+    },
+    get terminateError() {
+      return terminateError;
+    },
+    get detached() {
+      return detached;
+    },
+  };
+}
+
 /** Returns whether a measured soak result meets the configured gates, with explicit reasons. */
 export function evaluateSoak(result, config) {
   const reasons = [];
@@ -271,6 +417,14 @@ export function evaluateSoak(result, config) {
     if (traffic.wsMissedPings > 0) reasons.push(`${traffic.wsMissedPings} WebSocket ping(s) were not answered`);
     if (traffic.wsConnectTimeouts > 0) reasons.push(`${traffic.wsConnectTimeouts} WebSocket connection timeout(s)`);
     if (traffic.wsCloseTimeouts > 0) reasons.push(`${traffic.wsCloseTimeouts} WebSocket close timeout(s)`);
+    if (result.lingerClosed !== true) reasons.push("linger WebSocket was not closed by graceful shutdown");
+    if (result.lingerClose) {
+      if (result.lingerClose.closed !== true) reasons.push("linger WebSocket close details report it was not closed");
+      if (result.lingerClose.error) reasons.push(`linger WebSocket reported error: ${result.lingerClose.error}`);
+      if (result.lingerClose.terminateError) reasons.push(`linger WebSocket terminate failed: ${result.lingerClose.terminateError}`);
+    }
+  } else if (result.lingerClosed !== null && result.lingerClosed !== undefined) {
+    reasons.push("linger WebSocket check must be skipped during HTTP-only soak (SOAK_WS_CLIENTS=0)");
   }
   if (result.sampling.errors > 0) reasons.push(`${result.sampling.errors} metrics sample request(s) failed`);
   if (result.sampling.count <= 0) reasons.push("no metrics samples were collected during the soak");

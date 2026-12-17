@@ -72,6 +72,9 @@ export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void
     }
   });
   if (backupTargets.dir || backupTargets.s3) {
-    scheduleBackups(() => backupNow({ trigger: "scheduled", actor: "system" }), (msg, extra) => app.log.warn(extra ?? {}, msg));
+    const stopBackups = scheduleBackups(() => backupNow({ trigger: "scheduled", actor: "system" }), (msg, extra) => app.log.warn(extra ?? {}, msg));
+    app.addHook("onClose", async () => {
+      await stopBackups();
+    });
   }
 }

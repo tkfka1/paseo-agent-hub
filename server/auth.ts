@@ -59,6 +59,7 @@ export class TokenAuth {
   private account: Account | null = null;
   private devices = new Map<string, DeviceSession>();
   private saveTimer: NodeJS.Timeout | null = null;
+  private pendingDeviceWrite: Promise<void> | null = null;
   private storage: Storage | null = null;
   /** Bumped by "다른 기기 모두 로그아웃" (and with the account): sessions carry it. */
   private sessionEpoch = 0;
@@ -82,17 +83,44 @@ export class TokenAuth {
     return parts?.[0] === "v2" && parts.length === 5 ? parts[3] : null;
   }
 
+  private persistDevices(): Promise<void> {
+    if (!this.storage) return Promise.resolve();
+    const now = Date.now();
+    const epoch = this.epoch();
+    for (const [id, d] of this.devices) if (d.expires <= now || d.epoch !== epoch) this.devices.delete(id);
+    return this.storage.set("sessions", [...this.devices.values()].slice(-200));
+  }
+
   /** Writes the device list a few seconds after it changes (lastSeenAt moves often). */
   private saveDevices(): void {
     if (!this.storage || this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      const now = Date.now();
-      const epoch = this.epoch();
-      for (const [id, d] of this.devices) if (d.expires <= now || d.epoch !== epoch) this.devices.delete(id);
-      void this.storage?.set("sessions", [...this.devices.values()].slice(-200)).catch(() => {});
+      const write = this.persistDevices();
+      this.pendingDeviceWrite = write;
+      void write
+        .catch((error) => {
+          try {
+            console.error(`[auth] session save failed: ${error instanceof Error ? error.message : String(error)}`);
+          } catch {
+            // Last-resort reporting failed; auth requests must continue.
+          }
+        })
+        .finally(() => {
+          if (this.pendingDeviceWrite === write) this.pendingDeviceWrite = null;
+        });
     }, 3000);
     this.saveTimer.unref?.();
+  }
+
+  /** Flushes a pending device-list debounce and waits for in-flight writes before storage closes. */
+  async stop(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      await this.persistDevices();
+    }
+    if (this.pendingDeviceWrite) await this.pendingDeviceWrite;
   }
 
   /** Called on each signed-in request with a cookie: notes the device and when it was last here. */

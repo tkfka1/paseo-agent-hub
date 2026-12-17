@@ -343,12 +343,29 @@ async function runBackupOnce(
   return { name, targets: done };
 }
 
-/** Daily backup, first run a minute after start. */
-export function scheduleBackups(run: () => Promise<unknown>, log: (msg: string, extra?: object) => void): () => void {
-  const tick = () => run().catch((error) => log("backup failed", { error: (error as Error).message }));
+/** Daily backup, first run a minute after start. Cleanup stops timers and waits for an in-flight backup. */
+export function scheduleBackups(run: () => Promise<unknown>, log: (msg: string, extra?: object) => void): () => Promise<void> {
+  let inFlight: Promise<void> | null = null;
+  const tick = () => {
+    if (inFlight) return;
+    const current = Promise.resolve()
+      .then(run)
+      .then(
+        () => undefined,
+        (error) => log("backup failed", { error: (error as Error).message }),
+      )
+      .finally(() => {
+        if (inFlight === current) inFlight = null;
+      });
+    inFlight = current;
+  };
   const first = setTimeout(tick, 60_000);
   const timer = setInterval(tick, 24 * 3600 * 1000);
   first.unref();
   timer.unref();
-  return () => (clearTimeout(first), clearInterval(timer));
+  return async () => {
+    clearTimeout(first);
+    clearInterval(timer);
+    if (inFlight) await inFlight;
+  };
 }

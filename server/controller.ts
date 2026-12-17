@@ -49,6 +49,8 @@ export class FavoritesController {
   private autoRounds = new Map<string, number>();
   private busy = new Set<string>();
   private last = new Map<string, string>();
+  private detach: (() => void) | null = null;
+  private stopped = false;
   /** Bumped on reload so in-flight controller work does not mutate restored state. */
   private generation = 0;
 
@@ -115,7 +117,10 @@ export class FavoritesController {
   }
 
   start(): void {
-    this.manager.on("agent", (view: AgentView) => {
+    this.stopped = false;
+    this.detach?.();
+    const onAgent = (view: AgentView) => {
+      if (this.stopped) return;
       const key = `${view.hostId}:${view.id}`;
       const before = this.last.get(key);
       this.last.set(key, view.status);
@@ -142,8 +147,23 @@ export class FavoritesController {
         void this.lastExchange(view.hostId, view.id)
           .then((x) => x.reply.trim())
           .catch(() => view.preview?.text ?? "")
-          .then((reply) => this.queueAlert(view, "finished", `${name} 작업 끝남${reply ? `. 마지막 답: ${clip(reply.replace(/\s+/g, " "), 300)}` : ""}`));
-    });
+          .then((reply) => {
+            if (!this.stopped) this.queueAlert(view, "finished", `${name} 작업 끝남${reply ? `. 마지막 답: ${clip(reply.replace(/\s+/g, " "), 300)}` : ""}`);
+          });
+    };
+    this.manager.on("agent", onAgent);
+    this.detach = () => {
+      if (typeof this.manager.off === "function") this.manager.off("agent", onAgent);
+    };
+  }
+
+  /** Stops listening for agent updates and cancels pending batched alerts during shutdown. */
+  stop(): void {
+    this.stopped = true;
+    this.detach?.();
+    this.detach = null;
+    for (const entry of this.alerts.values()) clearTimeout(entry.timer);
+    this.alerts.clear();
   }
 
   state(): { pending: PendingAction[]; log: LogEntry[]; config: FavoritesConfig } {
@@ -167,6 +187,7 @@ export class FavoritesController {
   }
 
   private queueAlert(view: AgentView, kind: keyof Route["kinds"], line: string): void {
+    if (this.stopped) return;
     for (const c of new Set(this.routesFrom(`${view.hostId}:${view.id}`).filter((r) => r.kinds[kind]).map((r) => r.to))) {
       const entry = this.alerts.get(c) ?? { lines: [], timer: setTimeout(() => void this.flushAlerts(c), ALERT_BATCH_MS) };
       entry.lines.push(line);

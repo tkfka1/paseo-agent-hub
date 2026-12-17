@@ -30,6 +30,7 @@ export class Notifier {
   private vapid!: Vapid;
   private readonly last = new Map<string, string | null>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private detach: (() => void) | null = null;
   private allow: (kind: AlertKind) => boolean = () => true;
 
   /** Whether this kind of alert is switched on (hub settings). */
@@ -61,8 +62,25 @@ export class Notifier {
   async start(manager: HostManager): Promise<void> {
     await this.reload();
     for (const agent of manager.agents()) this.last.set(`${agent.hostId}:${agent.id}`, attentionOf(agent));
-    manager.on("agent", (agent: AgentView) => this.observe(agent));
-    manager.on("agents", ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.observe(a)));
+    this.detach?.();
+    const onAgent = (agent: AgentView) => this.observe(agent);
+    const onAgents = ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.observe(a));
+    manager.on("agent", onAgent);
+    manager.on("agents", onAgents);
+    this.detach = () => {
+      if (typeof manager.off === "function") {
+        manager.off("agent", onAgent);
+        manager.off("agents", onAgents);
+      }
+    };
+  }
+
+  /** Stops pending alert timers and detaches manager listeners during shutdown. */
+  stop(): void {
+    this.detach?.();
+    this.detach = null;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
   }
 
   /** Reloads VAPID keys and subscriptions and re-applies the keys to web-push (used after a restore). */

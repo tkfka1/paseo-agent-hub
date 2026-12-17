@@ -366,3 +366,56 @@ test("flush writes only changed snapshots and debounced saves persist once", asy
   const saved = storage.data.get(AUDIT_KEY) as Array<{ action: string }>;
   assert.deepEqual(saved.map((e) => e.action), ["a", "b"]);
 });
+
+test("strict flush loops until entries recorded during an in-flight save are persisted", async () => {
+  const storage = memoryStorage();
+  const originalSet = storage.set;
+  let writes = 0;
+  let releaseFirst!: () => void;
+  let firstStarted!: () => void;
+  const firstStartedPromise = new Promise<void>((resolve) => (firstStarted = resolve));
+  const firstGate = new Promise<void>((resolve) => (releaseFirst = resolve));
+  storage.set = async (key, value) => {
+    writes += 1;
+    if (writes === 1) {
+      firstStarted();
+      await firstGate;
+    }
+    await originalSet(key, value);
+  };
+  const audit = new AuditLog(storage);
+  await audit.load();
+  audit.record({ action: "first", actor: "token" });
+  const flushing = audit.flushStrict();
+  await firstStartedPromise;
+  audit.record({ action: "second", actor: "token" });
+  releaseFirst();
+  await flushing;
+  assert.equal(writes, 2, "strict flush writes the newer snapshot after the in-flight save");
+  const saved = storage.data.get(AUDIT_KEY) as Array<{ action: string }>;
+  assert.deepEqual(saved.map((entry) => entry.action), ["first", "second"]);
+  audit.record({ action: "third", actor: "token" });
+  await audit.flush({ strict: true });
+  assert.deepEqual((storage.data.get(AUDIT_KEY) as Array<{ action: string }>).map((entry) => entry.action), ["first", "second", "third"]);
+});
+
+test("strict flush surfaces persistent storage failures while non-strict flush stays non-throwing", async () => {
+  const storage = memoryStorage();
+  let calls = 0;
+  storage.set = async () => {
+    calls += 1;
+    throw new Error("disk full for postgres://u:secret@host/db");
+  };
+  const warnings: string[] = [];
+  const audit = new AuditLog(storage, (msg) => warnings.push(msg));
+  await audit.load();
+  audit.record({ action: "important", actor: "token" });
+  await assert.rejects(
+    () => audit.flushStrict(3),
+    (error: unknown) => error instanceof Error && /audit log flush failed after 3 attempt/.test(error.message) && !/secret@host/.test(error.message),
+  );
+  assert.equal(calls, 3, "strict flush retries are bounded");
+  assert.equal(audit.list()[0].action, "important", "record is preserved in memory");
+  await assert.doesNotReject(() => audit.flush());
+  assert.equal(calls, 4, "non-strict flush still attempts once and resolves");
+});

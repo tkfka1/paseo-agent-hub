@@ -21,6 +21,31 @@ export interface ParseMetricsOptions {
   allowAbsentWs?: boolean;
 }
 
+export interface LingerCloseInfo {
+  closed: boolean;
+  opened: boolean;
+  code: number | null;
+  reason: string;
+  clean: boolean;
+  afterOpenMs: number | null;
+  closedAt: number | null;
+  closedBeforeHubExit: boolean | null;
+  error: string | null;
+  terminateError: string | null;
+}
+
+export interface LingerSocketWatch {
+  opened: Promise<{ openedAt: number }>;
+  waitClosed(waitMs: number): Promise<Record<string, unknown> | null>;
+  terminate(): boolean;
+  detach(): void;
+  readonly openedAt: number | null;
+  readonly closeInfo: { at: number; code: number | null; reason: string; clean: boolean; afterOpen: boolean; afterOpenMs?: number } | null;
+  readonly error: string | null;
+  readonly terminateError: string | null;
+  readonly detached: boolean;
+}
+
 export interface SoakResult {
   durationSec: number;
   elapsedMs: number;
@@ -55,6 +80,9 @@ export interface SoakResult {
   samples: Array<{ atMs: number; heapMb: number; rssMb: number; ws: number }>;
   sampling: { count: number; errors: number; errorSamples: string[] };
   errorSamples: string[];
+  /** True when the shutdown linger WebSocket closed; null/absent for HTTP-only (wsClients=0) runs. */
+  lingerClosed?: boolean | null;
+  lingerClose?: LingerCloseInfo | null;
   failures?: string[];
 }
 
@@ -68,4 +96,13 @@ export function buildChildEnv(options: {
   token: string;
 }): Record<string, string>;
 export function parseMetrics(text: string, options?: ParseMetricsOptions): MetricsSample;
+export function watchLingerSocket(
+  ws: {
+    on(event: string, listener: (...args: any[]) => void): unknown;
+    removeListener?(event: string, listener: (...args: any[]) => void): unknown;
+    off?(event: string, listener: (...args: any[]) => void): unknown;
+    terminate(): void;
+  },
+  options: { timeoutMs: number; now?: () => number },
+): LingerSocketWatch;
 export function evaluateSoak(result: SoakResult, config: SoakConfig): { failed: boolean; reasons: string[] };
