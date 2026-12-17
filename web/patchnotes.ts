@@ -12,6 +12,15 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.19.0",
+    date: "2026-12-18",
+    title: "mCodex 계정 다시 로그인",
+    items: [
+      "AI 도구의 mCodex 줄에 '계정' 버튼이 생겼습니다. 호스트의 mcodex 계정마다 정상인지, 다시 로그인해야 하는지 보여 줍니다.",
+      "'다시 로그인'을 누르면 호스트에서 기기 코드 로그인을 시작하고, 열 주소와 넣을 코드를 화면에 띄웁니다. 휴대폰이든 PC든 그 주소에서 코드를 넣고 로그인하면, 끝나는 대로 계정 상태가 다시 바뀝니다. 코드는 15분 동안 쓸 수 있습니다.",
+    ],
+  },
+  {
     version: "0.18.1",
     date: "2026-12-18",
     title: "mCodex 계정 사용량은 mCodex로",

@@ -131,3 +131,12 @@ ul.note-body li { margin: 2px 0; }
   .tool-confirm > span { text-align: start; max-inline-size: none; flex: 1 1 100%; }
   .tool-row .button { min-block-size: 36px; }
 }
+
+/* AI 도구: mCodex accounts, and the device-code login */
+.mcodex-accounts { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 8px 12px; }
+.mcodex-account { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcodex-name { font-weight: 600; }
+.mcodex-login { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--soft); }
+.mcodex-login a { word-break: break-all; }
+.mcodex-code { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcodex-code b { font-family: ui-monospace, monospace; font-size: 1.25em; letter-spacing: .08em; user-select: all; -webkit-user-select: all; }

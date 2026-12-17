@@ -209,3 +209,22 @@ test("a provider is added to the host's configuration once, and left alone when 
   assert.equal(await ensureProviderConfig(host({ mcodex: { command: ["x"] } }), "mcodex", cfg), false);
   assert.equal(patches.length, 1, "what the user set up is not overwritten");
 });
+
+test("mcodex: its accounts and which need signing in again, the login line, and the link and code it prints", async () => {
+  const { parseMcodexStatus, mcodexLoginScript } = await import("../server/routes/tools.ts");
+  const { deviceLogin } = await import("../web/mcodexLogin.ts");
+  const out = `noise before\n${JSON.stringify({ accounts: [
+    { index: 0, label: "Account 1 (Token account [id:3ccf0f], am***@***.com, id:3ccf0f)", enabled: true, current: false, reason: "token-invalid — re-login needed", subscription: { planLabel: "Plus", automaticBlock: "sign-in required" } },
+    { index: 1, label: "Account 2 (Token account [id:1c3099], li***@***.cc, id:1c3099)", enabled: true, current: true, reason: null, subscription: { planType: "plus" } },
+  ] })}\n`;
+  const accounts = parseMcodexStatus(out);
+  assert.deepEqual(accounts.map((a) => [a.number, a.label, a.needsLogin, a.current, a.plan]), [
+    [1, "Account 1 (am***@***.com)", true, false, "Plus"],
+    [2, "Account 2 (li***@***.cc)", false, true, "plus"],
+  ]);
+  assert.throws(() => parseMcodexStatus("command not found"), /읽지 못했습니다/);
+  assert.equal(mcodexLoginScript(2, false), "CODEX_TUI=1 codex-multi-auth login --device-auth --account 2 2>&1");
+  assert.equal(mcodexLoginScript(1, true), "$env:CODEX_TUI='1'; codex-multi-auth login --device-auth --account 1");
+  assert.equal(deviceLogin("$ CODEX_TUI=1 codex-multi-auth login\nDevice auth login\n"), null, "nothing until both are printed");
+  assert.deepEqual(deviceLogin("Device auth login\n\x1b[1mOpen: https://auth.openai.com/codex/device\x1b[0m\nCode: ABCD-1234\nThis code expires in 15m."), { url: "https://auth.openai.com/codex/device", code: "ABCD-1234" });
+});

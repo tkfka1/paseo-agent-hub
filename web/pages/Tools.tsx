@@ -4,7 +4,9 @@
  * (server/tools.ts); installing asks first.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type HostTools, type ToolJob, type ToolRow, type ToolsView } from "../api";
+import { api, type HostTools, type McodexAccount, type ToolJob, type ToolRow, type ToolsView } from "../api";
+import { copyText } from "../components/Copy";
+import { deviceLogin } from "../mcodexLogin";
 
 type Ask = { key: string; text: string; run: () => void };
 const keyOf = (hostId: string, tool: string) => `${hostId}:${tool}`;
@@ -173,7 +175,7 @@ export function Tools() {
             </div>
           ) : null}
           {host.tools.map((t) => (
-            <ToolLine key={t.id} host={host} tool={t} job={jobs.get(keyOf(host.hostId, t.id)) ?? t.job} ask={ask} setAsk={setAsk} start={start} busy={running || !!bulk} />
+            <ToolLine key={t.id} host={host} tool={t} job={jobs.get(keyOf(host.hostId, t.id)) ?? t.job} ask={ask} setAsk={setAsk} start={start} busy={running || !!bulk} onJob={(j) => merge([j])} />
           ))}
         </section>
       ))}
@@ -197,8 +199,11 @@ function ConfirmLine({ ask, onCancel }: { ask: Ask; onCancel: () => void }) {
   );
 }
 
-function ToolLine({ host, tool: t, job, ask, setAsk, start, busy }: { host: HostTools; tool: ToolRow; job: ToolJob | null; ask: Ask | null; setAsk: (a: Ask | null) => void; start: (hostId: string, tool: string, kind: "install" | "update") => Promise<void>; busy: boolean }) {
+function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob }: { host: HostTools; tool: ToolRow; job: ToolJob | null; ask: Ask | null; setAsk: (a: Ask | null) => void; start: (hostId: string, tool: string, kind: "install" | "update") => Promise<void>; busy: boolean; onJob: (job: ToolJob) => void }) {
   const key = keyOf(host.hostId, t.id);
+  // mCodex: its accounts, to sign one in again.
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const loginJob = job?.kind === "login" ? job : null;
   const doing = job?.status === "running";
   const recent = job && job.status !== "running" && Date.now() - Date.parse(job.finishedAt ?? job.startedAt) < 30 * 60_000 ? job : null;
   const log = useRef<HTMLPreElement>(null);
@@ -225,7 +230,7 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy }: { host: Host
         )}
         <span className="spacer" />
         {!host.online ? null : doing ? (
-          <span className="small tool-doing">{job?.kind === "install" ? "설치하는 중…" : "업데이트하는 중…"}</span>
+          <span className="small tool-doing">{job?.kind === "install" ? "설치하는 중…" : job?.kind === "login" ? "로그인 기다리는 중…" : "업데이트하는 중…"}</span>
         ) : ask?.key === key ? (
           <ConfirmLine ask={ask} onCancel={() => setAsk(null)} />
         ) : !t.installed && t.canInstall ? (
@@ -245,8 +250,14 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy }: { host: Host
         ) : t.installed && t.update === "available" ? (
           <span className="muted small">허브에서 업데이트할 수 없음</span>
         ) : null}
+        {t.id === "mcodex" && t.installed && host.online ? (
+          <button type="button" className={`button small ${accountsOpen ? "on" : ""}`} aria-expanded={accountsOpen} onClick={() => setAccountsOpen(!accountsOpen)}>
+            계정
+          </button>
+        ) : null}
       </div>
-      {doing || (recent && recent.status === "failed") || (recent && recent.output) ? (
+      {t.id === "mcodex" && (accountsOpen || loginJob?.status === "running") ? <McodexAccounts host={host} job={loginJob} busy={busy} onJob={onJob} /> : null}
+      {!loginJob && (doing || (recent && recent.status === "failed") || (recent && recent.output)) ? (
         <details className={`tool-log ${recent?.status === "failed" ? "failed" : ""}`} open={doing || recent?.status === "failed"}>
           <summary className="small">
             {doing ? "진행 상황" : recent?.status === "failed" ? <span className="error">실패: {recent.message}</span> : <span className="ok-text">{recent?.message ?? "끝났습니다"}</span>}
@@ -254,6 +265,79 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy }: { host: Host
           <pre ref={log} className="tool-output">{(job?.output ?? "").trim() || "…"}</pre>
         </details>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * mCodex's accounts on a host, and signing one in again from here: the host starts a device-code
+ * login and the page shows its link and code, to open and enter on any device (this phone too).
+ */
+function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: ToolJob | null; busy: boolean; onJob: (job: ToolJob) => void }) {
+  const [accounts, setAccounts] = useState<McodexAccount[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const running = job?.status === "running";
+  const load = useCallback(() => {
+    setError(null);
+    api.mcodexAccounts(host.hostId).then((r) => setAccounts(r.accounts), (e) => setError((e as Error).message));
+  }, [host.hostId]);
+  useEffect(() => load(), [load]);
+  // When a login ends, read the accounts again.
+  const finished = job && job.status !== "running" ? job.id : null;
+  useEffect(() => {
+    if (finished) load();
+  }, [finished, load]);
+  const login = (n: number) => {
+    setError(null);
+    api.mcodexLogin(host.hostId, n).then((r) => onJob(r.job), (e) => setError((e as Error).message));
+  };
+  const device = running ? deviceLogin(job.output) : null;
+  const recent = job && !running && Date.now() - Date.parse(job.finishedAt ?? job.startedAt) < 10 * 60_000 ? job : null;
+  return (
+    <div className="mcodex-accounts">
+      {running ? (
+        <div className="mcodex-login" role="status">
+          {device ? (
+            <>
+              <div>
+                1. 이 주소를 엽니다:{" "}
+                <a href={device.url} target="_blank" rel="noopener noreferrer">
+                  {device.url}
+                </a>
+              </div>
+              <div className="mcodex-code">
+                2. 이 코드를 넣습니다: <b>{device.code}</b>
+                <button type="button" className="button small" onClick={() => void copyText(device.code).then((ok) => setCopied(ok))}>
+                  {copied ? "복사함" : "복사"}
+                </button>
+              </div>
+              <div className="muted small">로그인을 마치면 여기가 스스로 바뀝니다. 코드는 다른 사람에게 보여 주지 마세요.</div>
+            </>
+          ) : (
+            <span className="muted small">호스트에서 로그인 코드를 받는 중…</span>
+          )}
+        </div>
+      ) : null}
+      {recent ? <div className={`small ${recent.status === "failed" ? "error" : "ok-text"}`}>{recent.message}</div> : null}
+      {error ? <div className="error small">{error}</div> : null}
+      {!accounts && !error ? <div className="muted small">계정을 읽는 중…</div> : null}
+      {accounts?.length === 0 ? <div className="muted small">등록된 계정이 없습니다.</div> : null}
+      {accounts?.map((a) => (
+        <div key={a.number} className="mcodex-account" data-account={a.number}>
+          <span className="mcodex-name">{a.label}</span>
+          {a.plan ? <span className="muted small">{a.plan}</span> : null}
+          {a.current ? <span className="muted small">사용 중</span> : null}
+          {!a.enabled ? <span className="muted small">꺼짐</span> : null}
+          <span className={`small ${a.needsLogin ? "error" : "ok-text"}`} title={a.reason ?? undefined}>
+            {a.needsLogin ? "로그인 필요" : "정상"}
+          </span>
+          <span className="spacer" />
+          <button type="button" className={`button small ${a.needsLogin ? "primary" : ""}`} disabled={busy || running} onClick={() => login(a.number)}>
+            다시 로그인
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

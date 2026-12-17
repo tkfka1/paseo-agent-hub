@@ -25,6 +25,56 @@ export function versionScript(command: string, windows: boolean): string {
   return windows ? `${command} 2>&1 | Select-Object -Last 1` : `${command} 2>&1 | tail -n 1`;
 }
 
+/** One account of mcodex's pool, as the AI 도구 page shows it. */
+export interface McodexAccount {
+  /** 1-based, as `codex-multi-auth login --account` takes it. */
+  number: number;
+  label: string;
+  plan: string | null;
+  enabled: boolean;
+  current: boolean;
+  needsLogin: boolean;
+  reason: string | null;
+}
+
+/** `codex-multi-auth status --json` → the accounts (the JSON is the last {...} block of the output). */
+export function parseMcodexStatus(output: string): McodexAccount[] {
+  const start = output.indexOf("{");
+  const end = output.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("codex-multi-auth status 결과를 읽지 못했습니다.");
+  let data: Any;
+  try {
+    data = JSON.parse(output.slice(start, end + 1));
+  } catch {
+    throw new Error("codex-multi-auth status 결과를 읽지 못했습니다.");
+  }
+  return ((data.accounts ?? []) as Any[]).map((a, i) => {
+    const reason = typeof a.reason === "string" && a.reason ? a.reason : null;
+    const block = typeof a.subscription?.automaticBlock === "string" ? a.subscription.automaticBlock : "";
+    const label = String(a.label ?? "");
+    const who = label.match(/[\w*.+-]+@[\w*.-]+/)?.[0];
+    return {
+      number: Number.isInteger(a.index) ? a.index + 1 : i + 1,
+      label: `Account ${Number.isInteger(a.index) ? a.index + 1 : i + 1}${who ? ` (${who})` : ""}`,
+      plan: a.subscription?.planLabel ?? a.subscription?.planType ?? null,
+      enabled: a.enabled !== false,
+      current: a.current === true,
+      needsLogin: /re-?login|sign-?in required|token-invalid|needs login/i.test(`${reason ?? ""} ${block}`),
+      reason,
+    };
+  });
+}
+
+/**
+ * Signs one account of mcodex's pool in again with the device code (a link and a code to enter on
+ * any device): `login --device-auth --account N` updates that account. CODEX_TUI=1 makes it not ask
+ * "add another account?" at the end, so it exits by itself.
+ */
+export function mcodexLoginScript(account: number, windows: boolean): string {
+  const line = `codex-multi-auth login --device-auth --account ${account}`;
+  return windows ? `$env:CODEX_TUI='1'; ${line}` : `CODEX_TUI=1 ${line} 2>&1`;
+}
+
 /**
  * Routes: AI 도구. What each host has (Claude Code, Codex, …), whether there is a newer version, and
  * installing or updating one from here. Installs run only the commands written in server/tools.ts.
@@ -175,6 +225,39 @@ export async function toolsRoutes(app: FastifyInstance, { manager }: Ctx): Promi
       checks.get(hostId)?.delete(tool);
       return { job };
     };
+  /** mcodex's accounts on a host, and which ones need signing in again. */
+  app.get("/api/hosts/:hostId/mcodex/accounts", async (request) => {
+    const { hostId } = request.params as Record<string, string>;
+    const host = manager.hosts().find((h) => h.id === hostId);
+    if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
+    const conn = manager.connection(hostId);
+    const r = await conn.runScript(conn.isWindows ? "codex-multi-auth status --json" : "codex-multi-auth status --json 2>/dev/null", { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 60_000, onOutput: () => undefined });
+    if (r.code !== 0) throw Object.assign(new Error(r.code === null ? "codex-multi-auth가 응답하지 않습니다." : "이 호스트에서 codex-multi-auth를 실행하지 못했습니다."), { statusCode: 502 });
+    return { accounts: parseMcodexStatus(r.output) };
+  });
+
+  /** Signs one mcodex account in again (device code); the page shows the link and code from the job's output. */
+  app.post("/api/hosts/:hostId/mcodex/login", async (request) => {
+    const { hostId } = request.params as Record<string, string>;
+    const { account } = z.object({ account: z.number().int().min(1).max(50) }).parse(request.body ?? {});
+    const host = manager.hosts().find((h) => h.id === hostId);
+    if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
+    const conn = manager.connection(hostId);
+    const script = mcodexLoginScript(account, conn.isWindows);
+    request.log.warn({ hostId, account, ip: request.ip }, "mcodex login started from the hub");
+    const job = jobs.start({
+      hostId,
+      tool: "mcodex",
+      kind: "login",
+      run: async (output) => {
+        const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 20 * 60_000, onOutput: output });
+        if (r.code !== 0) throw new Error(r.code === null ? "로그인을 기다리다 시간이 지났습니다. 다시 해 주세요." : `로그인하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
+        return `Account ${account}에 다시 로그인했습니다.`;
+      },
+    });
+    return { job };
+  });
+
   app.post("/api/hosts/:hostId/tools/:tool/install", action("install"));
   app.post("/api/hosts/:hostId/tools/:tool/update", action("update"));
 }

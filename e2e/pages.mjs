@@ -95,6 +95,49 @@ export default async function ({ p, w, h, label, dark }) {
     });
   }
   if (agents.length) {
+    if (!dark) await check(`${label}: AI 도구: mCodex's accounts, and signing one in again shows the link and code from the host`, async () => {
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+      const row = { id: "mcodex", label: "mCodex", installed: true, version: "2.28.0", latest: "2.28.0", update: "current", updateVia: "npm", canInstall: false, note: null, installLine: "npm install -g codex-multi-auth", updateLine: "npm install -g codex-multi-auth@latest", docs: null, job: null };
+      const view = { checkedAt: new Date().toISOString(), hosts: [{ hostId: "h_x", label: "서버1", online: true, paseo: null, error: null, tools: [row] }] };
+      let job = null;
+      let loggedIn = false;
+      const accounts = () => [
+        { number: 1, label: "Account 1 (am***@***.com)", plan: "Plus", enabled: true, current: false, needsLogin: !loggedIn, reason: loggedIn ? null : "token-invalid — re-login needed" },
+        { number: 2, label: "Account 2 (li***@***.cc)", plan: "Plus", enabled: true, current: true, needsLogin: false, reason: null },
+      ];
+      let asked = null;
+      await v.route("**/api/tools", (r) => r.fulfill({ json: view }));
+      await v.route("**/api/tools/check", (r) => r.fulfill({ json: view }));
+      await v.route("**/api/hosts/h_x/mcodex/accounts", (r) => r.fulfill({ json: { accounts: accounts() } }));
+      await v.route("**/api/hosts/h_x/mcodex/login", (r) => {
+        asked = JSON.parse(r.request().postData() || "{}");
+        job = { id: "jl", hostId: "h_x", tool: "mcodex", kind: "login", status: "running", output: "Device auth login\n", message: null, startedAt: new Date().toISOString(), finishedAt: null };
+        r.fulfill({ json: { job } });
+      });
+      await v.route("**/api/tool-jobs", (r) => r.fulfill({ json: { jobs: job ? [job] : [] } }));
+      await v.goto(B + "/#/tools");
+      await v.locator('[data-tool="mcodex"] button', { hasText: "계정" }).click();
+      await v.waitForSelector(".mcodex-account");
+      const first = await v.locator('.mcodex-account[data-account="1"]').innerText();
+      assert(/Account 1/.test(first) && /로그인 필요/.test(first), first);
+      assert(/정상/.test(await v.locator('.mcodex-account[data-account="2"]').innerText()), "account 2 is fine");
+      await v.locator('.mcodex-account[data-account="1"] button', { hasText: "다시 로그인" }).click();
+      await v.waitForSelector(".mcodex-login");
+      assert(asked?.account === 1, `asked for ${JSON.stringify(asked)}`);
+      // The host prints the link and the code: the page shows them.
+      job = { ...job, output: "Device auth login\nOpen: https://auth.openai.com/codex/device\nCode: ABCD-1234\nThis code expires in 15m.\n" };
+      await v.waitForSelector(".mcodex-code b:text('ABCD-1234')", { timeout: 10_000 });
+      assert((await v.locator(".mcodex-login a").getAttribute("href")) === "https://auth.openai.com/codex/device", "the link");
+      assert(await v.locator('.mcodex-account[data-account="2"] button', { hasText: "다시 로그인" }).isDisabled(), "one login at a time");
+      if (process.env.E2E_SHOTS) await v.screenshot({ path: `${process.env.E2E_SHOTS}/mcodex-login-${label.replace(/\s/g, "-")}.png` });
+      // Signed in on the other device: the job ends, the accounts are read again.
+      loggedIn = true;
+      job = { ...job, status: "succeeded", message: "Account 1에 다시 로그인했습니다.", finishedAt: new Date().toISOString() };
+      await v.waitForSelector(".mcodex-accounts .ok-text:text('Account 1에 다시 로그인했습니다.')", { timeout: 10_000 });
+      await v.waitForFunction(() => /정상/.test(document.querySelector('.mcodex-account[data-account="1"]')?.textContent || ""), null, { timeout: 10_000 });
+      assert(!(await v.locator(".mcodex-login").count()), "the link and code are gone after the login");
+      await v.close();
+    });
     if (w > 900 && !dark) await check(`${label}: AI 도구 lists each host's tools, asks before installing, follows the job to its end and then shows the tool as installed`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       const host = { hostId: "h_x", label: "서버1", online: true, paseo: { version: "0.20.2", latest: "0.21.5", behind: true }, error: null };

@@ -73,7 +73,7 @@ export interface JobView {
   id: string;
   hostId: string;
   tool: string;
-  kind: "install" | "update";
+  kind: "install" | "update" | "login";
   status: "running" | "succeeded" | "failed";
   /** The last of what the install printed. */
   output: string;
