@@ -1,0 +1,22 @@
+rules:
+  - id: no-eval
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Do not evaluate strings as code with eval/new Function.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+  - id: no-weak-hash
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Use SHA-256 or stronger instead of MD5/SHA-1.
+    patterns:
+      - pattern: $CRYPTO.createHash($ALGO, ...)
+      - metavariable-regex:
+          metavariable: $ALGO
+          regex: (?i)^["'](md5|sha1)["']$
+  - id: no-shell-option
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Do not pass shell:true to a process spawn/exec call.
+    pattern: '$FUNC(..., {..., shell: true, ...}, ...)'
