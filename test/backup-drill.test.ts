@@ -127,11 +127,15 @@ test("restore-drill CLI restores plain and encrypted backups from an in-memory t
     const plain = await runCli([plainPath], { HUB_ENCRYPTION_KEY: "" });
     assert.equal(plain.code, 0, plain.stderr);
     assert.match(plain.stdout, /restore drill OK: 6 key\(s\) restored/);
+    assert.match(plain.stdout, /\([^)]*\) in \d+ ms/);
+    assert.ok(Number(plain.stdout.match(/ in (\d+) ms/)![1]) >= 0, "plain drill timing is a non-negative millisecond value");
     assert.equal(plain.stderr, "");
 
     const enc = await runCli([encPath], { HUB_ENCRYPTION_KEY: "cli-key" });
     assert.equal(enc.code, 0, enc.stderr);
     assert.match(enc.stdout, /restore drill OK: 6 key\(s\) restored/);
+    assert.match(enc.stdout, /\([^)]*\) in \d+ ms/);
+    assert.ok(Number.isFinite(Number(enc.stdout.match(/ in (\d+) ms/)![1])), "encrypted drill timing is a finite millisecond value");
 
     const wrong = await runCli([encPath], { HUB_ENCRYPTION_KEY: "other-key" });
     assert.equal(wrong.code, 1);

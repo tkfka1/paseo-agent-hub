@@ -35,6 +35,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Short soak smoke (Linux /proc)
+        run: npm run test:soak
+        env:
+          SOAK_DURATION_SEC: "2"
       - name: Production dependency install
         run: |
           rm -rf prod-modules && mkdir prod-modules

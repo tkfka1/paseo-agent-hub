@@ -5,7 +5,7 @@
 | 항목 | 목표 | 비고 |
 |---|---|---|
 | **RPO** (허용 데이터 손실) | 자동 백업 기준 최대 24시간, 위험한 변경 전 수동 백업 권장 | `scheduleBackups`가 시작 60초 후 1회, 이후 24시간마다 실행. 허브가 계속 실행 중이고 예약 실행이 성공한다는 가정이며, 실행 실패는 로그만 남기고 다음 주기까지 재시도하지 않음. 중지 중 놓친 백업도 자동으로 따라잡지 않음 |
-| **RTO** (복구 목표 시간) | 단일 허브 기준 15분 이내 목표(아직 실제 운영 드릴로 검증되지 않음) | 단위/CLI 드릴은 수 초 이내지만 실제 데이터 규모 복구 시간은 미측정. 정기 드릴에서 실측해 갱신 |
+| **RTO** (복구 목표 시간) | 단일 허브 기준 15분 이내 목표(아직 실제 운영 드릴로 검증되지 않음) | 단위/CLI 인메모리 드릴은 수 초 이내지만 이는 파싱·복호화·인메모리 SQLite 복원·비교·재추출 시간일 뿐 실제 서비스 복구 시간이 아니다. 실제 데이터 규모 복구 시간은 미측정이며 정기 드릴에서 실측해 갱신 |
 | 백업 보존 | `HUB_BACKUP_KEEP` 기본 14개 | 디렉터리와 S3 각각 적용 |
 
 백업 대상 키는 `server/backup.ts`의 `KEYS`: hosts, boards, vapid, push, autoApprove, autoApproveLog, settings, held, scratch, turns, records-notes/ideas/wiki/wiki-history, favoritesConfig, controllerState, automation, automation-sent. **토큰·계정(`account`)·세션(`sessions`, `sessionEpoch`)·패스키(`passkeys`, `passkeyUser`)·썸네일/파일 메타(`thumbs-index`, `files-*`)는 백업에 포함되지 않는다.**
@@ -27,7 +27,7 @@
    # HUB_ENCRYPTION_KEY는 시크릿 저장소/환경 파일에서 export한 뒤 실행
    npm run drill:restore -- /path/to/agent-hub-YYYY-MM-DD.json.enc
    ```
-   `restore drill OK: N key(s) restored (...)`가 나와야 한다. 손상/다른 키/형식 오류는 여기서 거절된다.
+   `restore drill OK: N key(s) restored (<keys>) in <N> ms`가 나와야 한다. 손상/다른 키/형식 오류는 여기서 거절된다. 뒤의 `in N ms`는 파일 읽기·파싱/복호화·인메모리 SQLite 열기·가져오기·검증·재추출까지의 드릴 소요 시간이며, 서비스 재시작과 UI/호스트 재연결을 포함한 실제 복구 RTO가 아니다.
 2. 허브가 **실행 중인 상태**에서 UI의 **Settings → Backup → 복원**으로 파일을 업로드하거나, 같은 환경 변수(`HUB_ENCRYPTION_KEY`, 저장소 설정)로 실행 중인 허브의 `/api/backup/restore`를 호출한다. 허브를 중지한 상태에서는 UI/API 복원을 호출할 수 없으므로 중지 후 파일을 직접 덮어쓰는 대신, 아래 온라인 복원을 사용하고 원본 보존용 복사본만 허브를 잠시 중지해 만든다.
    - API는 `/api/*` 인증 대상이므로 `Authorization: Bearer <HUB_TOKEN>` 또는 세션 쿠키가 필요하다. 암호화 백업 텍스트와 평문 JSON 모두 `Content-Type: text/plain`으로 보낼 수 있고 본문 상한은 20MB다(JSON 객체를 보내면 `application/json`도 가능).
    ```sh
@@ -52,14 +52,21 @@
 | 날짜 | 유형 | 백업 시점 | 복원 대상 | 결과 | 소요 시간 | 비고 |
 |---|---|---|---|---|---|---|
 | 2026-12-17 | 단위 자동화 (`test/backup-drill.test.ts`) | 테스트 생성 직후 | 빈 SQLite + 파일 | 통과 (왕복 데이터 일치, 손상/다른 키 거부) | < 1초 | `npm test`에 포함, 실제 RTO 아님 |
-| 2026-12-17 | CLI 스모크 (`npm run drill:restore`) | 6키 암호화/평문 백업 (`hosts`, `boards`, `settings`, `records-wiki`, `records-wiki-history`, `automation`) | 임시 SQLite 메모리 | 통과 (평문/암호화 복원, 다른 키/손상 거부, 도움말/오류 종결) | < 5초 | 야간 워크플로에서도 단위 드릴 실행, 실제 RTO 아님 |
-| 2026-12-17 | soak 스모크 (`npm run test:soak`, 8초) | — (허브 임시 기동) | HTTP 1508건 / WS 2클라이언트 | 통과: 오류 0, 종료 후 WS 0, FD +2, 힙 +0.3MB, SIGTERM exit 0 | 8초 | 야간 120초 기본 |
+| 2026-12-17 | CLI 스모크 (`npm run drill:restore`) | 6키 암호화/평문 백업 (`hosts`, `boards`, `settings`, `records-wiki`, `records-wiki-history`, `automation`) | 임시 SQLite 메모리 | 통과 (평문/암호화 복원, 다른 키/손상 거부, 도움말/오류 종결, 출력 끝 `in N ms` 확인) | 출력된 `in N ms` (수 초 이내) | 야간 워크플로에서도 단위 드릴 실행. 타이밍은 인메모리 드릴 소요 시간이며 실제 RTO 아님 |
 
 **다음 정기 드릴(예: 분기 1회)**: 실제 운영 백업 파일로 위 절차를 수행하고 소요 시간을 측정해 RTO 목표를 검증·갱신한다.
 
+## soak 검증 기록 (백업·복원 드릴 아님)
+
+soak 결과는 백업·복원 RTO 근거가 아니므로 위 드릴 표와 분리해 기록한다. 스크립트 기본 duration은 60초이고 야간 워크플로는 `SOAK_DURATION_SEC=120`, CI 스모크는 2초로 실행한다.
+
+| 날짜 | 실행 | 결과 | 비고 |
+|---|---|---|---|
+| 2026-12-17 | `SOAK_DURATION_SEC=2 npm run test:soak` | 통과: HTTP 368건 오류 0, WS 2/2 연결·2/2 응답, ping/pong 8/8, 종료 후 WS 0, FD 28→28, 힙 +12.9MB, SIGTERM exit 0 | Linux `/proc/<pid>/fd` 필요, 로컬 기본 60초/야간 120초/CI 2초 |
+
 ## 장애 대응·사후 분석 템플릿
 
-- **탐지**: `/healthz`·`/readyz` 실패, 야간 워크플로 실패, 호스트 오프라인, 사용자 신고 중 무엇으로 알았는가?
+- **탐지**: `/healthz`·`/readyz` 실패, 야간 워크플로(mutation/security/restore-drill/soak/DAST 등) 실패, 호스트 오프라인, 사용자 신고 중 무엇으로 알았는가?
 - **영향**: 영향 범위(호스트/에이전트/데이터 키), 데이터 손실 여부, 지속 시간.
 - **타임라인**: 발생 → 탐지 → 완화 → 복구 시각(UTC/KST).
 - **원인**: 직접 원인과 이를 가능하게 한 조건(테스트/모니터링/설계 공백 포함).

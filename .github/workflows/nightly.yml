@@ -98,6 +98,23 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm run test:soak
+      - name: Soak test
+        run: |
+          set +e
+          npm run test:soak > soak-report.json 2> soak-report.stderr.log
+          status=$?
+          cat soak-report.json
+          cat soak-report.stderr.log >&2
+          exit "$status"
         env:
           SOAK_DURATION_SEC: "120"
+      - name: Upload soak diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: soak-report
+          path: |
+            soak-report.json
+            soak-report.stderr.log
+          if-no-files-found: warn
+          retention-days: 14

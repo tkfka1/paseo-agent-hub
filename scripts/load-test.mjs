@@ -1,7 +1,7 @@
 /**
  * Small no-framework load/soak probe for a running hub.
  *
- *   HUB_URL=http://127.0.0.1:8787 HUB_TOKEN=... npm run test:load
+ *   HUB_TOKEN=... npm run test:load   (HUB_URL defaults to http://127.0.0.1:8787)
  *
  * Environment:
  *   LOAD_DURATION_SEC (default 15), LOAD_CONCURRENCY (default 4),

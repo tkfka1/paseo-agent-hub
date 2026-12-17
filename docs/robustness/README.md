@@ -1,6 +1,6 @@
 # 강건성 작업 노트
 
-1·2·3단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
+1·2·3·4단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
 
 ## 1단계에서 한 일
 
@@ -26,9 +26,9 @@
   - 복원 드릴은 `sqlite::memory:`로 복원해 복호화된 비밀을 디스크에 쓰지 않고, 기대 키/기록 키/재추출 키와 값을 모두 비교. CLI는 `--help`를 stdout으로, 오류는 스택 없이 간결하게 출력하며 테스트에서 CLI를 직접 실행.
 - Stryker mutation testing: `stryker.conf.json`은 테스트 glob, HTML/JSON 리포트(`reports/mutation`), `thresholds.break: 65`를 사용하고 Nightly가 리포트를 artifact로 업로드. 1단계 `autoapprove.ts` PR 1 리뷰 반영 기준선은 813 뮤턴트 중 69.25%(killed 457 + timeout 106, survived 250)이고, 2단계 3개 파일 확장 측정은 PR 1 병합 전 역사적 값(583 뮤턴트, 73.24%)이다. 현재 트리 기준 재측정은 하지 않았으며 자세한 내용은 `docs/robustness/mutation-baseline.md`.
 - CI/Nightly:
-  - CI: Node 22/24 매트릭스에서 `npm ci` → `typecheck`(서버/웹/테스트·스크립트) → `npm test` → `build` → prod 전용 설치 확인. 모든 잡에 timeout/concurrency, 최소 권한(`contents: read`), checkout `persist-credentials: false`.
+  - CI: Node 22/24 매트릭스에서 `npm ci` → `typecheck`(서버/웹/테스트·스크립트) → `npm test` → `build` → 2초 soak 스모크(Linux `/proc`) → prod 전용 설치 확인. 모든 잡에 timeout/concurrency, 최소 권한(`contents: read`), checkout `persist-credentials: false`.
   - 보안: action/reusable workflow는 검증한 커밋 SHA로 고정(CI·Nightly·DAST 포함), Semgrep은 `1.189.0` 고정 + 저장소 로컬 규칙(`.github/semgrep.yml`, `--metrics=off`, web 포함), OSV reusable workflow는 SHA 고정. `npm run audit`(high/critical)이 실제 게이트이며 CI와 Nightly 모두 동일하게 실행.
-  - Nightly: mutation 리포트 artifact, 보안 감사, restore-drill 도움말 스모크 + 백업/복원 CLI 포함 테스트, CI와 같은 OSV 정책.
+  - Nightly: mutation 리포트 artifact, 보안 감사, restore-drill 도움말 스모크 + 백업/복원 CLI 포함 테스트, 120초 soak와 JSON/진단 로그 artifact(`if: always()`), CI와 같은 OSV 정책.
 - 테스트 누수 정리: `test/hostqueue.test.ts`가 30초 타이머 때문에 테스트 프로세스를 붙잡던 문제 수정(전체 `npm test` 32초 → 약 22초).
 
 ## 1단계 확인 명령
@@ -58,6 +58,7 @@ npm audit --audit-level=high
 - `mutation`: `npm run test:mutation`(Stryker) 후 `reports/mutation`을 artifact로 보관. `thresholds.break` 미달 시 실패한다.
 - `security`: CI와 같은 `npm run audit`(high/critical) 게이트.
 - `restore-drill`: `npm run drill:restore -- --help`와 `test/backup-drill.test.ts`(암호화/평문/실패/CLI 포함) 실행.
+- `soak`: `npm run build` 후 `SOAK_DURATION_SEC=120 npm run test:soak` 실행, 성공/실패와 무관하게 결과 JSON과 stderr 진단 로그를 artifact로 보관.
 - `dependency-scan`: CI와 같은 SHA·정책으로 OSV 스캔.
 
 ## 2단계에서 한 일
@@ -77,7 +78,7 @@ npm audit --audit-level=high
 npm run typecheck
 npm test
 node --import tsx --test test/storage-contract.test.ts   # DB URL을 주면 실제 DB 계약도 실행
-npm run test:load                                        # 실행 중인 허브에 HUB_URL/HUB_TOKEN 지정; 잘못된 환경 변수는 exit 2
+npm run test:load                                        # 실행 중인 허브에 HUB_TOKEN 지정(HUB_URL 기본 http://127.0.0.1:8787); 잘못된 환경 변수는 exit 2
 npm run test:mutation                                    # 3개 파일, 약 5–10분(2차 실측 5분 12초)
 npm run test:e2e                                         # build 후, 전체 화면 회귀
 ```
@@ -94,16 +95,29 @@ npm run test:e2e                                         # build 후, 전체 화
 
 ## 4단계에서 한 일
 
-- **soak 테스트**: `scripts/soak-test.mjs` + `npm run test:soak`. `dist-server` 허브를 임시 데이터 디렉터리/포트로 띄워 HTTP `/api/state`와 WebSocket ping/pong 트래픽을 반복하고 `hub_ws_connections`, 힙/RSS, `/proc/<pid>/fd` 증가, SIGTERM 정상 종료를 확인한다. 야간 워크플로에 `soak` 잡(120초) 추가.
-  - 로컬 8초 스모크 기준선: HTTP 1508건 오류 0, WS ping/pong 30/30, 종료 후 WS 0, FD 24→26, 힙 +0.3MB, SIGTERM exit 0.
-- **복원 드릴 시간 측정**: `drill:restore`가 복원 소요 시간(ms)을 출력하고 DR 런북 드릴 표에 기록.
-- **모니터링 가이드**: `docs/robustness/MONITORING.md` — 엔드포인트, 메트릭, Prometheus 스크레이프·알림 규칙 예시, soak/load 명령.
+- **soak 테스트**: `scripts/soak-test.mjs` + `scripts/soak-test-lib.mjs`(+`.d.mts`) + `npm run test:soak`. `dist-server` 허브를 임시 데이터 디렉터리/임시 포트로 띄워 HTTP `/api/state`와 WebSocket ping/pong 트래픽을 반복하고 `hub_ws_connections`, 힙/RSS, `/proc/<pid>/fd` 증가, SIGTERM 정상 종료를 확인한다. Linux `/proc/<pid>/fd`와 POSIX SIGTERM이 필요하며 미지원 플랫폼은 명확히 실패한다.
+  - 모든 `SOAK_*` 환경 변수를 임시 파일 생성·자식 실행 전에 유한값·정수·범위로 검증하고(`SOAK_DURATION_SEC` 1~86400, 정수 concurrency/FD 임계값, `SOAK_WS_CLIENTS` 0 허용), 잘못된 설정은 exit 2로 종료한다. 자식 허브 환경은 상속된 모든 `HUB_*`를 제거하고 Oracle/DB/암호화/백업/S3/공개 URL/프록시 설정을 빈 값으로 명시해 실제 외부 대상과 분리한다.
+  - 지표 파싱은 HTTP 성공과 유한값·gauge 타입·중복/라벨 부재를 검사하며, `hub_ws_connections` 부재는 `SOAK_WS_CLIENTS=0`일 때만 0으로 인정한다. WS는 클라이언트별 연결·ping 응답, 태그된 ping/pong id와 timeout, 예상치 못한 close/오류/connect·close timeout, 종료 후 게이지 0을 게이트하고 실패 이유를 JSON `failures`에 명시한다. 샘플러는 중복 실행되지 않게 abort 가능하게 돌고, fetch/준비/종료/전체 watchdog에 timeout을 두며, 신호(SIGINT/SIGTERM)·미처리 오류 시 자식 종료(필요 시 SIGKILL 대기)와 임시 디렉터리 정리를 멱등 수행하고 제한 길이 허브 로그를 진단에 포함한다.
+  - 로컬 2초 스모크: HTTP 368건 오류 0, WS 2/2 연결·2/2 응답, ping/pong 8/8, 종료 후 WS 0, FD 28→28, 힙 +12.9MB(짧은 실행의 JIT 초기 증가), RSS +6.8MB, SIGTERM exit 0. 야간 워크플로는 120초로 실행하고 JSON/진단 artifact를 보관하며 CI는 Node 22/24에서 2초 스모크를 돈다.
+- **복원 드릴 시간 측정**: `drill:restore`가 `restore drill OK: ... in N ms`를 출력한다. 이 값은 파일 읽기·파싱/복호화·인메모리 SQLite 열기·가져오기·검증·재추출까지의 드릴 소요 시간이며 실제 서비스 복구 RTO가 아니며, DR 런북 절차/드릴 표 비고에 명시했다. soak 기록은 백업·복원 드릴 표와 분리했다.
+- **모니터링 가이드**: `docs/robustness/MONITORING.md` — 엔드포인트, 실제 코드와 일치하는 메트릭·업로드 경계 라벨·`hub_host_drops_total` 의미, Prometheus 스크레이프·알림 규칙 예시, blackbox exporter 준비, 비인증 `/healthz` 공개 범위·토큰 보안 지침, soak/load 명령과 Linux `/proc` 제약.
+
+## 4단계 확인 명령
+
+```sh
+npm run typecheck
+npm test
+npm run build
+npm run test:soak                       # Linux /proc 필요, 기본 60초
+SOAK_DURATION_SEC=2 npm run test:soak   # 짧은 스모크
+SOAK_DURATION_SEC=abc npm run test:soak # 잘못된 설정은 exit 2
+npm run drill:restore -- --help
+```
 
 ## 다음에 할 일 (선택)
 
 - 현재 트리 기준 Stryker mutation 재측정과 기준선 갱신.
 - Testcontainers 기반 로컬 DB 매트릭스(MSSQL/Oracle 포함)와 다른 백엔드 계약 검증, 백업 S3 실패 주입.
-- 장시간 soak(야간)로 메모리·파일 핸들·WebSocket 누수 추적.
 - OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.
 - 정기 복원 훈련에서 실제 RTO를 측정해 표에 기록, DAST 결과의 실제 지적 항목 추적.
-- 장시간 soak 결과를 기준으로 임계값 조정 및 누수 회귀 방지.
+- 야간 soak 결과 artifact를 분석해 임계값 조정 및 누수 회귀 방지 기준 구체화.
