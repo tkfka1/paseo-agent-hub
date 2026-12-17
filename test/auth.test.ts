@@ -11,6 +11,8 @@ test("limiter allows `limit` attempts per window and per key", () => {
 test("readCookie finds one cookie among several", () => {
   assert.equal(readCookie("a=1; agent_hub_session=abc; b=2", "agent_hub_session"), "abc");
   assert.equal(readCookie(undefined, "x"), undefined);
+  assert.equal(readCookie("agent_hub_session=%E0%A4%A", "agent_hub_session"), "%E0%A4%A", "malformed percent-encoding does not throw");
+  assert.equal(readCookie("agent_hub_session=signed.value.here", "agent_hub_session"), "signed.value.here");
 });
 
 test("아이디·비밀번호: set, check, wrong name or password, change signs others out", async () => {

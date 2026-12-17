@@ -1,10 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { slimItem } from "../timeline.js";
+import { metrics } from "../metrics.js";
 import type { Any, Ctx } from "./ctx.js";
 
 /** Routes: live updates. */
 export async function liveRoutes(app: FastifyInstance, { manager, boards, controller }: Ctx): Promise<void> {
   app.get("/api/ws", { websocket: true }, (socket) => {
+    metrics.wsConnections.inc();
     const send = (message: unknown) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
     };
@@ -56,6 +58,7 @@ export async function liveRoutes(app: FastifyInstance, { manager, boards, contro
       }
     });
     socket.on("close", () => {
+      metrics.wsConnections.dec();
       for (const [event, handler] of forward) manager.off(event, handler);
       for (const release of watches.values()) release();
       watches.clear();

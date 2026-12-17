@@ -16,7 +16,7 @@
 | 9 | 다중 DB 백엔드 (`storage.ts`) | 백엔드별 SQL/타입/대용량 바인딩 차이, 동시 쓰기 | 저장 실패/데이터 손상 | 낮음→중간 | 공통 `Storage` 계약, CI의 PostgreSQL/MySQL/MariaDB 서비스 컨테이너 | `test/storage.test.ts`, `test/storage-contract.test.ts` |
 | 10 | 인증/세션/passkey (`auth.ts`, `passkeys.ts`) | 세션 재사용, rate limit 우회, 프록시 신뢰 오설정 | 계정 탈취 | 중간 | scrypt, HttpOnly/SameSite, 로그인 rate limit, origin/RP 검증 | `test/auth.test.ts` (2단계 ZAP/STRIDE 점검) |
 | 11 | 백그라운드 작업 (`toolJobs.ts`, `automation.ts`, `hostOps.ts`) | 재시작 후 작업 유실, 무한 재시도, 큐 적체 | 설치/예약 작업 미완료 | 낮음 | 호스트별 1개 작업, 타임아웃, 오류 기록 | `test/tools.test.ts`, `test/hostops.test.ts` (2단계 재시작/적체 시나리오) |
-| 12 | 관측성 (`/healthz`, `/readyz`, Fastify 로그) | 장애 원인을 로그에서 구분 불가, 저장소 장애를 헬스 체크가 놓침 | 복구 시간 증가 | 낮음 | 구조화 로그, `/healthz` liveness, `/readyz`가 저장소 읽기 실패 시 503 | `test/health.test.ts`, `e2e/robustness.mjs` |
+| 12 | 관측성 (`/healthz`, `/readyz`, `/api/metrics`, Fastify 로그) | 장애 원인을 로그에서 구분 불가, 저장소 장애를 헬스 체크가 놓침 | 복구 시간 증가 | 낮음 | 구조화 로그, `/healthz` liveness, `/readyz` 503, 인증된 Prometheus 지표(HTTP/WS/호스트/업로드) | `test/health.test.ts`, `test/metrics.test.ts`, `e2e/robustness.mjs` |
 
 ## 1단계에서 닫은 항목
 

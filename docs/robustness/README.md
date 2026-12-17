@@ -49,9 +49,17 @@ npm run test:mutation                                    # 3개 파일, 약 5분
 npm run test:e2e                                         # build 후, 전체 화면 회귀
 ```
 
-## 3단계 후보 (아직 미완)
+## 3단계에서 한 일
 
-- Testcontainers 기반 로컬 DB 매트릭스(MSSQL/Oracle 포함)와 백업 S3 실패 주입.
-- k6/장시간 soak(야간)로 메모리·파일 핸들·WebSocket 누수 추적.
-- OpenTelemetry/Prometheus 지표와 요청·호스트·작업 상관 로그 필드.
-- STRIDE 위협 모델, ZAP DAST, 정기 복원 훈련의 RPO/RTO 기록.
+- **지표/관측**: 의존성 없이 Prometheus 텍스트를 내보내는 `server/metrics.ts`와 인증 보호 `/api/metrics`(`server/routes/metrics.ts`) 추가. HTTP 요청 수·상태·지연(라우트 패턴 라벨), WebSocket 연결 수, 호스트 온라인/드롭 카운트, 업로드 성공/실패, 프로세스 업타임/메모리를 기록. 응답에 `x-request-id` 헤더 추가.
+- **보안 하드닝**: `readCookie`가 깨진 퍼센트 인코딩 쿠키에서 예외를 던지지 않도록 수정(`server/auth.ts`, `test/auth.test.ts`).
+- **위협 모델**: `docs/robustness/THREAT-MODEL.md`에 STRIDE 기준 자산·신뢰 경계·통제·잔여 위험 정리.
+- **DR 런북**: `docs/robustness/DR-RUNBOOK.md`에 RPO 24시간/RTO 15분 목표, 복원 절차, 드릴 기록, 사후 분석 템플릿 정리.
+- **DAST 워크플로**: `.github/workflows/dast.yml` — 수동/주간(월 04:00 KST)으로 임시 허브를 띄우고 OWASP ZAP baseline 스캔 리포트를 아티팩트로 업로드. 로컬 Docker 권한 제약으로 이 환경에서는 실행하지 못했고 GitHub Actions에서 검증 대상.
+- **검증**: `/api/metrics` Bearer 인증 동작과 지표 렌더링 단위 테스트 통과, 전체 테스트 통과.
+
+## 다음에 할 일 (선택)
+
+- 장시간 soak(야간)로 메모리·파일 핸들·WebSocket 누수 추적.
+- OpenTelemetry/Prometheus 스택 연동 또는 관리형 오류 추적 도입 검토.
+- 정기 복원 훈련에서 실제 RTO를 측정해 표에 기록, DAST 결과의 실제 지적 항목 추적.

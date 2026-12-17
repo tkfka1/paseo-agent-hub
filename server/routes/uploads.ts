@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Ctx } from "./ctx.js";
 import { roomFor } from "../memory.js";
+import { metrics } from "../metrics.js";
 import { safeFileName, safeMime } from "../uploads.js";
 
 /**
@@ -57,8 +58,12 @@ export async function uploadsRoutes(app: FastifyInstance, { manager, uploads }: 
     try {
       const file = await manager.connection(hostId).uploadFile(body, safeFileName(name), safeMime(type));
       uploads.add(hostId, agentId, file);
+      metrics.uploads.inc({ result: "ok" });
       request.log.info({ hostId, agentId, size: file.size }, "file uploaded to a host");
       return { id: file.id, fileName: file.fileName, mimeType: file.mimeType, size: file.size };
+    } catch (error) {
+      metrics.uploads.inc({ result: "error" });
+      throw error;
     } finally {
       inFlight--;
     }

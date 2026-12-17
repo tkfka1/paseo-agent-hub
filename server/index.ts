@@ -15,6 +15,8 @@ import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
 import { openStorage } from "./storage.js";
 import { readiness } from "./health.js";
+import { metrics } from "./metrics.js";
+import { metricsRoutes } from "./routes/metrics.js";
 import { HostStore } from "./store.js";
 import { authRoutes } from "./routes/auth.js";
 import { hostsRoutes } from "./routes/hosts.js";
@@ -54,6 +56,22 @@ const storage = await openStorage({
 });
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
 const manager = new HostManager(new HostStore(storage));
+const lastHostDrops = new Map<string, number>();
+manager.on("host", (host: Any) => {
+  const id = String(host.id ?? "");
+  if (!id) return;
+  metrics.hostOnline.set(host.status === "online" ? 1 : 0, { host: id });
+  const drops = Number(host.health?.drops ?? 0);
+  const previous = lastHostDrops.get(id) ?? 0;
+  if (drops > previous) metrics.hostDrops.inc({ host: id }, drops - previous);
+  lastHostDrops.set(id, drops);
+});
+manager.on("host_rm", (payload: Any) => {
+  const id = String(payload.hostId ?? "");
+  if (!id) return;
+  metrics.hostOnline.set(0, { host: id });
+  lastHostDrops.delete(id);
+});
 const boards = new BoardStore(storage);
 const thumbs = new ThumbStore(storage);
 
@@ -111,6 +129,7 @@ app.addHook("onSend", async (request, reply, payload) => {
   reply.header("x-content-type-options", "nosniff");
   reply.header("x-frame-options", "DENY");
   reply.header("referrer-policy", "no-referrer");
+  reply.header("x-request-id", request.id);
   // Microphone for 말로 입력 on this site only (no other origin, no frames from elsewhere).
   reply.header("permissions-policy", "camera=(), microphone=(self), geolocation=()");
   return payload;
@@ -136,6 +155,14 @@ app.setErrorHandler((error: Any, request, reply) => {
   void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
 });
 
+// HTTP metrics: route patterns (not raw URLs) keep label cardinality bounded.
+app.addHook("onResponse", async (request, reply) => {
+  const route = String((request as Any).routeOptions?.url ?? "unmatched");
+  const method = request.method;
+  metrics.httpRequests.inc({ method, route, status: String(reply.statusCode) });
+  metrics.httpDuration.observe(reply.elapsedTime / 1000, { method, route });
+});
+
 // Timelines and the state are JSON that shrinks 5-10x; compress anything over 1 KB.
 await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ["br", "gzip"], brotliOptions: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } } });
 await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
@@ -145,6 +172,7 @@ app.get("/readyz", async (_request, reply) => {
   const result = await readiness(storage);
   return reply.code(result.ok ? 200 : 503).send(result);
 });
+await metricsRoutes(app);
 // 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API above).
 await authRoutes(app, { auth, storage });
 
