@@ -67,6 +67,34 @@ export default async function ({ p, w, h, label, dark }) {
       assert(!(await p.locator(".dock.floating").count()), "정렬 did not put it back");
     });
   }
+  if (agents.length && w > 900 && !dark) await check(`${label}: 위젯 모양: one box with tabs, or a column beside the list that covers nothing`, async () => {
+    const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+    const style = (s) => v.evaluate((s) => { const pr = JSON.parse(localStorage.getItem("agent-hub:prefs") || "{}"); pr.widgetStyle = s; localStorage.setItem("agent-hub:prefs", JSON.stringify(pr)); localStorage.removeItem("agent-hub:widget-rail"); localStorage.removeItem("agent-hub:widget-tabs"); }, s);
+    await v.goto(B + "/#/"); await v.waitForSelector(".agent-card");
+    // 탭 상자 하나: one box, no separate ones; a tab shows its list; tapping it again folds the box.
+    await style("tabs"); await v.reload(); await v.waitForSelector(".dock.widget-tabs .wt-tabs button");
+    assert(!(await v.locator(".dock.favorites, .dock.usage-widget, .dock.scratch-chip").count()), "the separate boxes are gone");
+    await v.locator(".wt-tabs button", { hasText: "★" }).click();
+    await v.waitForSelector(".widget-tabs .wt-body .dock-row.reorder-row");
+    await v.locator(".wt-tabs button", { hasText: "메모" }).click();
+    await v.waitForSelector(".widget-tabs .pd-memo textarea");
+    await v.locator(".wt-tabs button", { hasText: "메모" }).click();
+    assert(!(await v.locator(".widget-tabs .wt-body").count()), "the open tab again folds the box");
+    // 오른쪽 칸: beside the list, not over it; hidden and back from the header.
+    await style("rail"); await v.reload(); await v.waitForSelector(".widget-rail .wr-section");
+    const r = await v.evaluate(() => ({ body: document.querySelector(".hk-main__body").getBoundingClientRect().right, rail: document.querySelector(".widget-rail").getBoundingClientRect().left, sections: document.querySelectorAll(".widget-rail .wr-section").length }));
+    assert(r.body <= r.rail + 1 && r.sections >= 3, `the column covers the list: ${JSON.stringify(r)}`);
+    await v.locator(".widget-rail .wr-hide").click();
+    assert(!(await v.locator(".widget-rail").count()), "the column did not hide");
+    await v.locator(".hk-main__actions button", { hasText: "위젯" }).click();
+    await v.waitForSelector(".widget-rail");
+    // With a chat pane open the column has no room: the widgets show as the box with tabs.
+    await v.locator(".agent-card").first().click();
+    await v.waitForSelector(".pane .composer");
+    assert(!(await v.locator(".widget-rail").count()) && (await v.locator(".dock.widget-tabs").count()), "with a chat open the column became the box with tabs");
+    await style("float");
+    await v.close();
+  });
   if (agents.length && w < 700) await check(`${label}: on a phone the widgets are a bar at the bottom, and each opens in a sheet`, async () => {
     await p.goto(B + "/#/");
     await p.waitForSelector(".agent-card");

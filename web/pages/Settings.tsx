@@ -127,7 +127,18 @@ export function Settings() {
             onChange={(v) => setPrefs({ ...prefs, widgets: { show: prefs.widgets?.show ?? true, side: v as "list" | "chat" } })}
           />
         </Row>
-        <Row label="위젯 배치" hint="메모, 즐겨찾기, 확인, 사용량">
+        <Row label="위젯 모양" hint="컴퓨터 화면. 오른쪽 칸은 채팅 창을 열면 탭 상자로 바뀝니다 (폰은 늘 아래 막대)">
+          <Segmented
+            value={prefs.widgetStyle ?? "float"}
+            options={[
+              ["float", "따로 떠 있는 상자"],
+              ["tabs", "탭 상자 하나"],
+              ["rail", "오른쪽 칸"],
+            ]}
+            onChange={(v) => setPrefs({ ...prefs, widgetStyle: v as "float" | "tabs" | "rail" })}
+          />
+        </Row>
+        <Row label="위젯 배치" hint="따로 떠 있는 상자일 때: 메모, 즐겨찾기, 확인, 사용량">
           <Segmented
             value={prefs.widgetLayout}
             options={[

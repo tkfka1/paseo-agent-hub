@@ -196,3 +196,38 @@ html[data-phone-dock] .app-shell[data-route="dashboard"] .hk-main__body { paddin
   flex: 1; resize: none; width: 100%; box-sizing: border-box; border: 0; border-radius: 10px; padding: 10px 12px;
   line-height: 1.5; color: var(--text); background: color-mix(in srgb, var(--note) 9%, var(--panel)); outline: none;
 }
+
+/* ---- 위젯 모양: 탭 상자 하나 (WidgetTabs) ---- */
+.dock-area > .dock.widget-tabs { flex: 0 1 360px; }
+.dock.widget-tabs:not(.collapsed):not(.floating) { height: min(380px, 46vh); max-height: none; }
+.wt-head { display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 6px; }
+.wt-tabs { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.wt-tabs > button { all: unset; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 7px; cursor: pointer; white-space: nowrap; color: var(--muted); font-weight: 600; }
+.wt-tabs > button:hover { background: var(--soft); }
+.wt-tabs > button.on { background: var(--soft); color: var(--text); }
+.wt-tabs .uwd-top { margin-left: 2px; }
+.wt-status { display: inline-flex; gap: 6px; }
+.wt-fold { flex: none; }
+.wt-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); padding-top: 4px; }
+.wt-body > .dock-list { flex: 1; min-height: 0; }
+.wt-body .pd-memo, .wr-body .pd-memo { min-height: 0; flex: 1; padding: 0 6px 6px; }
+.wt-body .pd-memo textarea, .wr-body .pd-memo textarea { font-size: 12.5px; padding: 7px 9px; border-radius: 8px; }
+.wt-empty { padding: 10px; margin: 0; }
+
+/* ---- 위젯 모양: 오른쪽 칸 (WidgetRail): a column beside the list, covering nothing ---- */
+.widget-rail {
+  position: absolute; z-index: 20; right: 12px; bottom: 12px; width: 290px;
+  top: calc(var(--hk-shell-header-height) + env(safe-area-inset-top, 0px));
+  display: flex; flex-direction: column; gap: 8px; overflow-y: auto; scrollbar-width: thin; font-size: 12px;
+}
+.app-shell[data-widget-rail] .hk-main__body { margin-right: 302px; }
+.wr-top { display: flex; align-items: center; padding: 0 4px; }
+.wr-top > span { flex: 1; }
+.wr-hide { all: unset; cursor: pointer; padding: 2px 8px; border-radius: 6px; color: var(--muted); font-size: 14px; }
+.wr-hide:hover { background: var(--soft); color: var(--text); }
+.wr-section { flex: none; display: flex; flex-direction: column; border-radius: 12px; background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent); overflow: hidden; }
+.wr-head { all: unset; display: flex; align-items: center; gap: 6px; padding: 7px 10px; cursor: pointer; font-weight: 600; }
+.wr-head:hover { background: var(--soft); }
+.wr-head .spacer { flex: 1; }
+.wr-body { display: flex; flex-direction: column; max-height: 38vh; overflow-y: auto; }
+.wr-section[data-tab="memo"] .wr-body { height: 160px; }

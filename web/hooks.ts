@@ -59,6 +59,8 @@ interface Prefs {
   widgetLayout: "row" | "column";
   /** Widgets on or off, and where: the agent list's corner, or the chat side (above the message box). */
   widgets: { show: boolean; side?: "list" | "chat" };
+  /** 위젯 모양 (computer): separate floating boxes, one box with tabs, or a column beside the list. */
+  widgetStyle?: "float" | "tabs" | "rail";
   /** 말하기 / 읽어주기: language, reading speed, read new replies of the open chat aloud. */
   voice: { lang: string; rate: number; autoRead: boolean };
   /** Links inside agent replies: a new browser tab, or this one. */

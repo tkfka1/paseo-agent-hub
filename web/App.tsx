@@ -10,6 +10,7 @@ import { Panes } from "./pages/Panes";
 import { Shortcuts } from "./components/Shortcuts";
 import { Dock } from "./components/Dock";
 import { PhoneDock } from "./components/PhoneDock";
+import { WidgetRail, WidgetTabs } from "./components/WidgetPanels";
 import { UsageWidget } from "./components/UsageWidget";
 import { resetWidgets, useArranged } from "./floating";
 import { ScratchPad } from "./components/ScratchPad";
@@ -191,13 +192,24 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const phoneWidgets = useMedia("(max-width: 699.98px)");
   // 위젯 위치 (Settings): the list's corner, or the chat side while a chat pane is open.
   const widgetsOnChat = (prefs.widgets?.side ?? "list") === "chat" && paneOpen;
+  // 위젯 모양: the separate boxes, one box with tabs, or a column beside the list. The column needs the
+  // list's width, so with a chat pane open it shows as the box with tabs.
+  const widgetStyle = prefs.widgetStyle ?? "float";
+  const [rail, setRail] = useStored("widget-rail", { hidden: false });
+  const railOn = widgetStyle === "rail" && widgetsOn && !phoneWidgets && !paneOpen && route.page === "dashboard";
   const widgetArea = (extra: string) => (
     <div className={`dock-area ${prefs.widgetLayout === "column" ? "dock-area--column" : ""} ${extra}`}>
       <ArrangeButton />
-      <UsageWidget />
-      <ScratchPad />
-      <Favorites />
-      <Dock />
+      {widgetStyle === "float" ? (
+        <>
+          <UsageWidget />
+          <ScratchPad />
+          <Favorites />
+          <Dock />
+        </>
+      ) : (
+        <WidgetTabs />
+      )}
     </div>
   );
   const [list, setList] = useStored("shell-list", { width: 420, hidden: false });
@@ -224,6 +236,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       data-chat="closed"
       data-panes={paneOpen ? (list.hidden ? "full" : "split") : undefined}
       data-route={route.page}
+      data-widget-rail={railOn && !rail.hidden ? "" : undefined}
       style={paneOpen && !list.hidden ? ({ "--list-w": `${list.width}px` } as React.CSSProperties) : undefined}
     >
       <div
@@ -308,6 +321,11 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           </button>
           <span className="hk-main__title">{titleOf(route)}</span>
           <div className="hk-main__actions">
+            {railOn && rail.hidden ? (
+              <button type="button" className="hk-btn hk-btn--sm" onClick={() => setRail({ hidden: false })} title="위젯 칸 열기">
+                위젯
+              </button>
+            ) : null}
             <button
               type="button"
               className="hk-btn hk-btn--sm kbd-hint"
@@ -333,7 +351,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>
         {/* Only beside the agent list: on other pages it would cover the content. */}
-        {route.page !== "dashboard" || !widgetsOn || widgetsOnChat ? null : phoneWidgets ? <PhoneDock /> : widgetArea("")}
+        {route.page !== "dashboard" || !widgetsOn || widgetsOnChat ? null : phoneWidgets ? <PhoneDock /> : railOn ? (rail.hidden ? null : <WidgetRail onHide={() => setRail({ hidden: true })} />) : widgetArea("")}
       </main>
       {route.page === "dashboard" && widgetsOn && widgetsOnChat ? widgetArea("dock-area--chat") : null}
 
