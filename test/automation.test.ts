@@ -56,6 +56,7 @@ test("schedules run through the host and a one-off turns itself off", async () =
   const at = new Date("2026-12-08T00:00:20Z");
   assert.equal(await a.runSchedules(at), 1);
   assert.equal(await a.runSchedules(at), 0);
+  assert.equal(await a.runSchedules(new Date("2026-12-08T00:01:20Z")), 0, "an adjacent minute does not run the schedule");
   assert.deepEqual(sent, ["h/a: 보고해"]);
   const saved = (mem.get("automation") as any).schedules;
   assert.equal(saved[0].enabled, false);

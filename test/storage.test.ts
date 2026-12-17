@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStorage } from "../server/storage.ts";
@@ -74,6 +74,8 @@ test("sqlite storage in a file, and URL forms", async () => {
     await s.close();
     const again = await openStorage({ databaseUrl: url, oracle: null, dataDir: dir, encryptionKey: "k", log: () => {} });
     assert.deepEqual(await again.get("hosts"), [{ id: "h1", connection: "tcp://pw@host:1" }]);
+    await again.delete("hosts");
+    assert.equal(await again.get("hosts"), undefined);
     await again.close();
     assert.doesNotMatch(await readFile(join(dir, "sub", "hub.db"), "latin1"), /pw@host/);
     await assert.rejects(openStorage({ databaseUrl: "nosuch://x", oracle: null, dataDir: dir, encryptionKey: null, log: () => {} }), /must start with/);
@@ -82,15 +84,59 @@ test("sqlite storage in a file, and URL forms", async () => {
   }
 });
 
-test("file storage keeps concurrent writes whole and leaves no temp files behind", async () => {
+test("file storage keeps concurrent writes ordered/whole, snapshots values, and cleans up", async () => {
   const dir = await mkdtemp(join(tmpdir(), "hub-concurrent-"));
   try {
     const storage = await open(dir, "secret-key");
     const values = Array.from({ length: 40 }, (_, i) => ({ i, text: Array.from({ length: 500 }, (_, j) => `${i}:${j}`).join(",") }));
     await Promise.all(values.map((value) => storage.set("hosts", value)));
     const got = await storage.get("hosts");
-    assert.ok(values.some((value) => JSON.stringify(value) === JSON.stringify(got)), "the final value is one complete write, never a mix");
+    assert.deepEqual(got, values[values.length - 1], "writes to one key commit in call order");
+
+    const mutable = { i: 99, text: "before mutation" };
+    const pending = storage.set("hosts", mutable);
+    mutable.text = "after mutation";
+    await pending;
+    assert.deepEqual(await storage.get("hosts"), { i: 99, text: "before mutation" }, "the value is snapshotted before the first await");
+    await Promise.all([storage.set("hosts", { a: 1 }), storage.set("boards", { b: 2 })]);
+    assert.deepEqual(await storage.get("hosts"), { a: 1 });
+    assert.deepEqual(await storage.get("boards"), { b: 2 });
+
+    const p1 = storage.set("hosts", { step: 1 });
+    const p2 = storage.set("hosts", { step: 2 });
+    const p3 = storage.delete("hosts");
+    await Promise.all([p1, p2, p3]);
+    assert.equal(await storage.get("hosts"), undefined, "delete is ordered after earlier writes");
     assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith(".tmp")), [], "temporary files are renamed or cleaned up");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("file storage tightens permissions, cleans stale temp files and fails atomically", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hub-perms-"));
+  try {
+    await chmod(dir, 0o755);
+    const stale = join(dir, "hosts.json.123.deadbeef.tmp");
+    const oldStyle = join(dir, "boards.json.123.tmp");
+    const fresh = join(dir, "settings.json.456.cafebabe.tmp");
+    for (const file of [stale, oldStyle, fresh]) await writeFile(file, "partial");
+    const old = new Date(Date.now() - 2 * 3_600_000);
+    await utimes(stale, old, old);
+    await utimes(oldStyle, old, old);
+
+    const storage = await open(dir, "secret-key");
+    assert.equal((await stat(dir)).mode & 0o777, 0o700, "directory mode is tightened to private");
+    assert.deepEqual((await readdir(dir)).sort(), [fresh.slice(dir.length + 1)], "only stale temp files are removed");
+    await rm(fresh);
+    await storage.set("hosts", [{ id: "h1" }]);
+    assert.equal((await stat(join(dir, "hosts.json"))).mode & 0o777, 0o600, "stored files are private");
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    await assert.rejects(storage.set("hosts", circular), /circular/i);
+    assert.deepEqual(await storage.get("hosts"), [{ id: "h1" }], "a failed write leaves the previous value intact");
+    assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith(".tmp")), [], "no temp file remains after a failed write");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

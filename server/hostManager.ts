@@ -31,7 +31,6 @@ export class HostManager extends EventEmitter {
   /** Drops every connection and reconnects from storage (used after a restore). */
   async reload(): Promise<void> {
     await this.stop();
-    this.connections.clear();
     await this.start();
   }
 
@@ -171,5 +170,6 @@ export class HostManager extends EventEmitter {
     for (const watch of this.timelines.values()) watch.release();
     this.timelines.clear();
     await Promise.all([...this.connections.values()].map((connection) => connection.stop()));
+    this.connections.clear();
   }
 }

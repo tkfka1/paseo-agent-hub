@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TOOLS, buildRows, installCommand, updateCommand, versionOf, type CheckResult, type JobView } from "../server/tools.ts";
+import { TOOLS, buildRows, installCommand, updateCommand, versionOf, type CheckResult } from "../server/tools.ts";
 import { ToolJobs } from "../server/toolJobs.ts";
 import { NpmLatest } from "../server/toolVersions.ts";
 import { ensureProviderConfig, runScript, updateProviderAndWait } from "../server/hostOps.ts";
@@ -52,8 +52,6 @@ test("a newer version somewhere else does not make an unknown or newer one look 
   assert.equal(by.claude.update, "unknown", "a failed check says nothing");
   assert.equal(by.codex.update, "unknown", "no version, no comparison");
 });
-
-const view = (over: Partial<JobView>): JobView => ({ id: "j", hostId: "h", tool: "codex", kind: "update", status: "running", output: "", message: null, startedAt: "t", finishedAt: null, ...over });
 
 test("one install or update at a time on a host; the job keeps what it printed and how it ended", async () => {
   const jobs = new ToolJobs();

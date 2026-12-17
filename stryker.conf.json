@@ -3,13 +3,15 @@
   "packageManager": "npm",
   "testRunner": "command",
   "commandRunner": {
-    "command": "node --import tsx --test test/autoapprove.test.ts test/autoapprove.property.test.ts test/autoapprove-failure.test.ts test/autoapprove-rules.test.ts test/hostqueue.test.ts test/hostqueue-faults.test.ts test/held.test.ts"
+    "command": "node --import tsx --test test/autoapprove*.test.ts test/hostqueue*.test.ts test/held.test.ts"
   },
   "mutate": ["server/autoapprove.ts", "server/hostQueue.ts", "server/stores.ts"],
   "coverageAnalysis": "off",
-  "concurrency": 2,
-  "reporters": ["clear-text", "progress"],
-  "thresholds": { "high": 90, "low": 80, "break": 0 },
+  "concurrency": 4,
+  "reporters": ["clear-text", "progress", "html", "json"],
+  "htmlReporter": { "fileName": "reports/mutation/mutation.html" },
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "thresholds": { "high": 85, "low": 75, "break": 65 },
   "tempDirName": ".stryker-tmp",
   "cleanTempDir": true
 }
