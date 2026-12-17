@@ -75,6 +75,7 @@ export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth
     return passkeys.authenticationOptions(rp);
   });
   app.post("/api/passkeys/login", async (request, reply) => {
+    if (!loginLimiter.allow(request.ip)) return tooMany(reply);
     const rp = rpOf(request);
     if (!rp) return noRp(reply);
     const body = z.object({ response: z.record(z.string(), z.unknown()) }).parse(request.body);

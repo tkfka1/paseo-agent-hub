@@ -15,12 +15,15 @@ import { Automation } from "../server/automation.ts";
 import { FavoritesController } from "../server/controller.ts";
 import { HeldStore, TurnStore } from "../server/stores.ts";
 import { memoryStorage } from "./helpers.ts";
+import { metrics, resetMetrics } from "../server/metrics.ts";
+import { reconcileHostMetrics, trackHostMetrics } from "../server/hostMetrics.ts";
 
 class FakeManager extends EventEmitter {
   held = new HeldStore((items) => this.emit("held", items));
   turns = new TurnStore((items) => this.emit("turns", items));
   online = true;
   list: AgentView[] = [];
+  hostViews: Array<{ id: string; status: string; health: { drops: number } }> = [];
   calls: string[] = [];
   responses: Array<{ agentId: string; requestId: string }> = [];
 
@@ -28,7 +31,7 @@ class FakeManager extends EventEmitter {
     return this.online ? this.list : [];
   }
   hosts() {
-    return [];
+    return this.hostViews;
   }
   workspaces() {
     return [];
@@ -178,6 +181,10 @@ test("HTTP restore reloads every backed-up stateful service so restored state is
   const written = await importBackup(target, JSON.parse(JSON.stringify(backup)));
   assert.ok(written.includes("autoApprove") && written.includes("automation-sent") && written.includes("favoritesConfig"));
 
+  reconcileHostMetrics([]);
+  resetMetrics();
+  trackHostMetrics({ id: "removed-host", status: "online", health: { drops: 5 } });
+  manager.hostViews = [{ id: "restored-host", status: "online", health: { drops: 0 } }];
   const events: string[] = [];
   for (const event of ["boards", "records", "controller", "automation", "held", "turns"]) manager.on(event, () => events.push(event));
   const publishBoards = () => {
@@ -200,6 +207,10 @@ test("HTTP restore reloads every backed-up stateful service so restored state is
 
   assert.equal(manager.calls[0], "stop", "host connections are stopped before state reload");
   assert.equal(manager.calls.at(-1), "start", "host connections reconnect after restored services are loaded");
+  const hostOnline = metrics.hostOnline.render("hub_host_online", "g").join("\n");
+  assert.doesNotMatch(hostOnline, /removed-host/, "restore prunes host metric series no longer in the host list");
+  assert.match(hostOnline, /hub_host_online\{host="restored-host"\} 1/);
+  assert.doesNotMatch(metrics.hostDrops.render("hub_host_drops_total", "g").join("\n"), /removed-host/);
   assert.deepEqual(boards.get().groups.map((g) => g.id), ["newg"]);
   assert.deepEqual(records.list("notes").map((n) => n.id), ["new-note"]);
   assert.deepEqual(settings.get().notify, { permission: false, finished: true, error: false, updates: false });
@@ -249,4 +260,6 @@ test("HTTP restore reloads every backed-up stateful service so restored state is
   assert.equal(settings.get().notify.permission, false);
   assert.equal(notifier.allows("updates"), true);
   assert.deepEqual(await target.get("settings"), { notify: { permission: false, finished: true, error: false, updates: true } });
+  reconcileHostMetrics([]);
+  resetMetrics();
 });

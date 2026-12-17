@@ -281,7 +281,8 @@ export function readCookie(header: string | string[] | undefined, name: string):
       const value = rest.join("=");
       try {
         return decodeURIComponent(value);
-      } catch {
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
         return value;
       }
     }

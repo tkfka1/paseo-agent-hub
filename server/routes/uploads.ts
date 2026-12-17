@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Ctx } from "./ctx.js";
 import { roomFor } from "../memory.js";
@@ -14,6 +14,24 @@ import type { UploadedFile } from "../stores.js";
 export const MAX_UPLOAD_BYTES = 90 * 1024 * 1024;
 /** Uploads being passed on at once; a browser sends its files one at a time, so this is for several tabs. */
 const MAX_AT_ONCE = 2;
+
+/** Bounded upload result labels (every outcome is counted exactly once). */
+export const UPLOAD_RESULTS = ["ok", "aborted", "too_large", "no_memory", "busy", "invalid", "not_found", "unsupported", "host_error"] as const;
+export type UploadResult = (typeof UPLOAD_RESULTS)[number];
+
+export function uploadResultOf(error: unknown): UploadResult {
+  const detail = error as { code?: unknown; statusCode?: unknown; name?: unknown } | null;
+  const status = typeof detail?.statusCode === "number" ? detail.statusCode : undefined;
+  const code = typeof detail?.code === "string" ? detail.code : undefined;
+  if (code === "upload_aborted") return "aborted";
+  if (code === "busy" || status === 429) return "busy";
+  if (status === 413) return "too_large";
+  if (status === 503 && code === "upload_refused") return "no_memory";
+  if (status === 404) return "not_found";
+  if (status === 415) return "unsupported";
+  if (status === 400 || detail?.name === "ZodError") return "invalid";
+  return "host_error";
+}
 
 const refuse = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode, code: "upload_refused" });
 const tooBig = () => refuse(413, "파일은 90MB까지 올릴 수 있습니다.");
@@ -79,57 +97,118 @@ export function readUploadPayload(
 
 const uploadPath = /^\/api\/hosts\/[^/?]+\/agents\/[^/?]+\/upload(?:\?|$)/;
 
+export interface UploadsRouteOptions {
+  /** Override the container memory check (tests). */
+  canHold?: (bytes: number) => boolean;
+}
+
 /** Routes: files dragged into a chat (stored on the agent's host, then attached to a message by id). */
-export async function uploadsRoutes(app: FastifyInstance, { manager, uploads }: Ctx): Promise<void> {
+export async function uploadsRoutes(app: FastifyInstance, { manager, uploads }: Ctx, options: UploadsRouteOptions = {}): Promise<void> {
+  const states = new WeakMap<FastifyRequest, { slotHeld: boolean; counted: boolean }>();
+  const stateOf = (request: FastifyRequest) => {
+    let state = states.get(request);
+    if (!state) {
+      state = { slotHeld: false, counted: false };
+      states.set(request, state);
+    }
+    return state;
+  };
   let inFlight = 0;
+  const reserveSlot = (request: FastifyRequest): boolean => {
+    const state = stateOf(request);
+    if (state.slotHeld) return true;
+    if (inFlight >= MAX_AT_ONCE) return false;
+    inFlight++;
+    state.slotHeld = true;
+    return true;
+  };
+  const releaseSlot = (request: FastifyRequest): void => {
+    const state = states.get(request);
+    if (!state?.slotHeld) return;
+    state.slotHeld = false;
+    inFlight--;
+  };
+  const countOutcome = (request: FastifyRequest, result: UploadResult): void => {
+    const state = stateOf(request);
+    if (state.counted) return;
+    state.counted = true;
+    metrics.uploads.inc({ result });
+  };
+  const isUploadRequest = (request: FastifyRequest) => request.method === "POST" && uploadPath.test(request.url);
   // The file's bytes, as is. The body is read straight into one buffer of the announced size (no
-  // second copy while it arrives), and refused before reading when it is too big or the hub is busy.
+  // second copy while it arrives). An admission slot is reserved here before any bytes are buffered,
+  // so simultaneous slow uploads beyond the limit are refused with 429 before they allocate memory;
+  // the slot is released exactly once on a parser error/abort or in the route's finally.
   app.addContentTypeParser("application/octet-stream", (request, payload, done) => {
-    if (request.method === "POST" && uploadPath.test(request.url) && inFlight >= MAX_AT_ONCE) return done(busyError(), undefined);
-    void readUploadPayload(payload as unknown as UploadPayloadStream, request.headers["content-length"]).then(
+    const upload = isUploadRequest(request);
+    if (upload && !reserveSlot(request)) {
+      countOutcome(request, "busy");
+      return done(busyError(), undefined);
+    }
+    void readUploadPayload(payload as unknown as UploadPayloadStream, request.headers["content-length"], options.canHold ?? roomFor).then(
       (body) => done(null, body),
-      (error: unknown) => done(error as Error, undefined),
+      (error: unknown) => {
+        if (upload) {
+          releaseSlot(request);
+          countOutcome(request, uploadResultOf(error));
+        }
+        done(error as Error, undefined);
+      },
     );
   });
   app.post("/api/hosts/:hostId/agents/:agentId/upload", async (request, reply) => {
     const { hostId, agentId } = request.params as Record<string, string>;
-    const { name, type } = z.object({ name: z.string().min(1).max(500), type: z.string().max(120).optional() }).parse(request.query);
-    const body = request.body;
-    if (!Buffer.isBuffer(body)) return reply.code(415).send({ error: "파일 내용이 필요합니다.", code: "invalid_request", detail: null });
-    if (!body.byteLength) return reply.code(400).send({ error: "빈 파일은 올릴 수 없습니다.", code: "empty_file", detail: null });
-    if (!manager.agents().some((a) => a.hostId === hostId && a.id === agentId)) return reply.code(404).send({ error: "에이전트를 찾을 수 없습니다.", code: "not_found", detail: null });
-    if (inFlight >= MAX_AT_ONCE) throw busyError();
-    const raw = request.raw;
-    const socket = raw.socket;
-    if (raw.destroyed && !raw.complete) throw abortedError();
+    let outcome: UploadResult | undefined;
     let aborted = false;
-    let rejectAbort!: (error: Error) => void;
-    const abortedPromise = new Promise<never>((_, reject) => {
-      rejectAbort = reject;
-    });
-    const failAbort = () => {
-      if (aborted) return;
-      aborted = true;
-      rejectAbort(abortedError());
-    };
-    const onAborted = () => failAbort();
-    const onSocketClose = () => {
-      if (!reply.raw.writableEnded) failAbort();
-    };
-    raw.once("aborted", onAborted);
-    socket?.once("close", onSocketClose);
-    inFlight++;
     let uploadPromise: Promise<UploadedFile> | null = null;
+    let cleanupAbort = () => {};
     try {
+      const { name, type } = z.object({ name: z.string().min(1).max(500), type: z.string().max(120).optional() }).parse(request.query);
+      const body = request.body;
+      if (!Buffer.isBuffer(body)) {
+        outcome = "unsupported";
+        return reply.code(415).send({ error: "파일 내용이 필요합니다.", code: "invalid_request", detail: null });
+      }
+      if (!body.byteLength) {
+        outcome = "invalid";
+        return reply.code(400).send({ error: "빈 파일은 올릴 수 없습니다.", code: "empty_file", detail: null });
+      }
+      if (!manager.agents().some((a) => a.hostId === hostId && a.id === agentId)) {
+        outcome = "not_found";
+        return reply.code(404).send({ error: "에이전트를 찾을 수 없습니다.", code: "not_found", detail: null });
+      }
+      if (!reserveSlot(request)) throw busyError();
+      const raw = request.raw;
+      const socket = raw.socket;
+      if (raw.destroyed && !raw.complete) throw abortedError();
+      let rejectAbort!: (error: Error) => void;
+      const abortedPromise = new Promise<never>((_, reject) => {
+        rejectAbort = reject;
+      });
+      const failAbort = () => {
+        if (aborted) return;
+        aborted = true;
+        rejectAbort(abortedError());
+      };
+      const onAborted = () => failAbort();
+      const onSocketClose = () => {
+        if (!reply.raw.writableEnded) failAbort();
+      };
+      raw.once("aborted", onAborted);
+      socket?.once("close", onSocketClose);
+      cleanupAbort = () => {
+        raw.removeListener("aborted", onAborted);
+        socket?.removeListener("close", onSocketClose);
+      };
       uploadPromise = manager.connection(hostId).uploadFile(body, safeFileName(name), safeMime(type));
       const file = await Promise.race([uploadPromise, abortedPromise]);
       if (aborted) throw abortedError();
       uploads.add(hostId, agentId, file);
-      metrics.uploads.inc({ result: "ok" });
+      outcome = "ok";
       request.log.info({ hostId, agentId, size: file.size }, "file uploaded to a host");
       return { id: file.id, fileName: file.fileName, mimeType: file.mimeType, size: file.size };
     } catch (error) {
-      metrics.uploads.inc({ result: "error" });
+      outcome = uploadResultOf(error);
       if (aborted && uploadPromise) {
         // The client is gone; let the host call settle without registering its result or leaving an unhandled rejection.
         void uploadPromise.then(
@@ -139,9 +218,9 @@ export async function uploadsRoutes(app: FastifyInstance, { manager, uploads }: 
       }
       throw error;
     } finally {
-      raw.removeListener("aborted", onAborted);
-      socket?.removeListener("close", onSocketClose);
-      inFlight--;
+      cleanupAbort();
+      if (outcome) countOutcome(request, outcome);
+      releaseSlot(request);
     }
   });
 }

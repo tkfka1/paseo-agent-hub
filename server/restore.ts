@@ -8,6 +8,7 @@ import type { RecordStore } from "./records.js";
 import type { HubSettingsStore } from "./settings.js";
 import type { Storage } from "./storage.js";
 import type { ThumbStore } from "./thumbs.js";
+import { reconcileHostMetrics } from "./hostMetrics.js";
 
 export interface RestoreServices {
   storage: Storage;
@@ -34,6 +35,7 @@ export interface RestoreServices {
 export async function reloadAfterRestore(services: RestoreServices): Promise<void> {
   const { storage, manager, boards, records, thumbs, settings, notifier, autoApprover, automation, controller, publishBoards } = services;
   await manager.stop();
+  reconcileHostMetrics([]);
   try {
     await boards.load();
     await records.reload();
@@ -51,5 +53,6 @@ export async function reloadAfterRestore(services: RestoreServices): Promise<voi
   } finally {
     // Reconnect even if one service reload failed, so a failed restore does not leave the hub offline.
     await manager.start();
+    reconcileHostMetrics(manager.hosts());
   }
 }

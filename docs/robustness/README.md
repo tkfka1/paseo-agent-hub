@@ -1,6 +1,6 @@
 # 강건성 작업 노트
 
-1·2단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
+1·2·3단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
 
 ## 1단계에서 한 일
 
@@ -27,7 +27,7 @@
 - Stryker mutation testing: `stryker.conf.json`은 테스트 glob, HTML/JSON 리포트(`reports/mutation`), `thresholds.break: 65`를 사용하고 Nightly가 리포트를 artifact로 업로드. 1단계 `autoapprove.ts` PR 1 리뷰 반영 기준선은 813 뮤턴트 중 69.25%(killed 457 + timeout 106, survived 250)이고, 2단계 3개 파일 확장 측정은 PR 1 병합 전 역사적 값(583 뮤턴트, 73.24%)이다. 현재 트리 기준 재측정은 하지 않았으며 자세한 내용은 `docs/robustness/mutation-baseline.md`.
 - CI/Nightly:
   - CI: Node 22/24 매트릭스에서 `npm ci` → `typecheck`(서버/웹/테스트·스크립트) → `npm test` → `build` → prod 전용 설치 확인. 모든 잡에 timeout/concurrency, 최소 권한(`contents: read`), checkout `persist-credentials: false`.
-  - 보안: action/reusable workflow는 검증한 커밋 SHA로 고정, Semgrep은 `1.189.0` 고정 + 저장소 로컬 규칙(`.github/semgrep.yml`, `--metrics=off`, web 포함), OSV reusable workflow는 SHA 고정. `npm run audit`(high/critical)이 실제 게이트이며 CI와 Nightly 모두 동일하게 실행.
+  - 보안: action/reusable workflow는 검증한 커밋 SHA로 고정(CI·Nightly·DAST 포함), Semgrep은 `1.189.0` 고정 + 저장소 로컬 규칙(`.github/semgrep.yml`, `--metrics=off`, web 포함), OSV reusable workflow는 SHA 고정. `npm run audit`(high/critical)이 실제 게이트이며 CI와 Nightly 모두 동일하게 실행.
   - Nightly: mutation 리포트 artifact, 보안 감사, restore-drill 도움말 스모크 + 백업/복원 CLI 포함 테스트, CI와 같은 OSV 정책.
 - 테스트 누수 정리: `test/hostqueue.test.ts`가 30초 타이머 때문에 테스트 프로세스를 붙잡던 문제 수정(전체 `npm test` 32초 → 약 22초).
 
@@ -49,7 +49,7 @@ npm audit --audit-level=high
 - Auto-approve 접두어는 인자 샌드박스가 아니다. 접두어 뒤의 옵션/인자는 에이전트가 정할 수 있고, 셸의 별칭·심볼릭 링크 해석까지 막지 않는다. 셸 규칙은 알려진 셸 도구에만 붙고(목록은 서버/웹 공용 `shared/autoApprovePolicy.ts`), 알 수 없는 도구라도 명령 입력이 있으면 접두어 없는 규칙은 매칭하지 않는다. 새 셸 도구를 지원하려면 공용 분류 목록에 추가해야 서버와 UI가 함께 인식한다. 타임아웃된 승인 요청은 결과 미상으로 간주해 자동 재시도하지 않으므로, 사용자가 카드에서 수동으로 답해야 할 수 있다.
 - 타임아웃·`handled` 상한 관련 문서: `handled`는 LRU가 아니라 삽입 순서 Map이며, 상한 초과 시 `approved` 항목만 제거한다. 대기 중인 `failed`/`retry`/`in-flight` 항목은 요청이 스냅샷에서 사라질 때까지 유지되어 주기적 재승인을 막는다.
 - 다운로드한 백업은 평문이다. `HUB_BACKUP_DIR`/S3 자동 백업은 `HUB_ENCRYPTION_KEY`가 있을 때만 암호화된다. 복원 드릴은 dev 의존성(`tsx`)이 필요해 프로덕션 Docker 이미지에는 포함되지 않는다.
-- `/healthz`는 인증 없는 liveness 엔드포인트로 기존처럼 `storage.kind`, Oracle keepalive, timeline cache 통계를 포함한다. `/readyz`는 비인증 상태에서도 상세 저장소 오류와 클라이언트 정보를 노출하지 않고 일반 코드만 반환하며 `Cache-Control: no-store`를 사용한다. 상세 저장소 오류는 서버 로그(`readiness check failed`)에만 남긴다.
+- `/healthz`는 인증 없는 liveness 엔드포인트로 기존처럼 `storage.kind`, Oracle keepalive, timeline cache 통계를 포함한다. `/readyz`는 비인증 상태에서도 상세 저장소 오류와 클라이언트 정보를 노출하지 않고 일반 코드만 반환하며 `Cache-Control: no-store`를 사용한다. 상세 저장소 오류는 서버 로그(`readiness check failed`)에만 남긴다. Dockerfile의 `HEALTHCHECK`는 `/healthz` liveness를 사용하고, 저장소 준비 상태까지 확인하는 `/readyz`는 오케스트레이터/로드밸런서·수동 점검용으로 둔다.
 
 ## Nightly
 
@@ -65,7 +65,7 @@ npm audit --audit-level=high
 - **DB 계약 테스트**: `test/storage-contract.test.ts`가 파일/SQLite와 `HUB_TEST_DATABASE_URLS`의 실제 DB에 같은 계약(누락/null/빈 키, 유니코드/중첩 JSON, 덮어쓰기, 64자 경계 키, 동시 쓰기, 멀티MB 유니코드 값, 재열기 후 유지, delete 계약과 재열기 후 삭제 유지, 다른 암호 키 거부, close 후 읽기 거부)을 실행하고, 실패해도 키 정리를 보장한다. DB 테스트 이름은 userinfo·쿼리·fragment를 마스킹한다. CI에 PostgreSQL 17 / MySQL 8.4 / MariaDB 11 서비스 컨테이너 잡을 추가하고 두 테스트 파일을 `--test-concurrency=1`로 실행해 테이블 생성 경쟁을 피한다. 로컬은 Docker 권한 거부로 파일·SQLite 계약만 실행했고, DB 잡은 GitHub Actions 설정만 확인했으며 로컬에서 실행하지 못했다.
 - **데몬 연결/전송 장애**: `test/reconnect-faults.test.ts`. 디렉터리 조회 실패 시 클라이언트를 닫고 지수 백오프(1→2→4→8→16→30초)로 재시도하며, attempt는 디렉터리 성공/online 후에만 초기화한다. connect/디렉터리 await 뒤 세대·stopped·클라이언트를 확인해 중지·비밀번호 변경 중 상태 부활/클라이언트·구독 누수를 막고, 두 디렉터리 목록을 모두 받은 뒤 원자적으로 적용하며 실패/teardown 시 에이전트/워크스페이스를 정리한다. 디렉터리의 인증 오류는 재시도하지 않고 비밀번호를 요청한다. 전송 실패는 조용히 재전송하지 않으며 SDK 재연결 후 다음 전송이 정상 동작한다. 업로드 타임아웃은 `60초 + ceil(bytes/1MB)×4초`(10바이트 64초, 5MB 80초)이며 타임아웃 후 늦은 응답/거부가 호스트 상태를 깨지 않는지 검증한다.
 - **큐 복구**: `test/hostqueue-faults.test.ts`. Paseo 큐 편집은 꼬리부터 역순으로 철회해 부분 실패 시에도 원래 순서를 보존하고, resend/rollback에서 원문·첨부·messageId를 보존한다. 롤백 전송 실패는 원인/statusCode/code를 유지한 집계 오류로 표면화하고, 복구하지 못한 메시지는 held 선두에 원래 순서로 저장한다. 편집/철회/승격은 에이전트별로 직렬화하고(진행 중 편집 뒤의 settle는 완료 후 처리), held 전달은 20초 타임스탬프 추정 대신 실제 in-flight 토큰으로 추적하며 `reset`에서 정리한다. 실패한 held 전달은 held에 남아 다음 settle/재연결에서 재시도된다(배경 타이머 없음).
-- **업로드 실패 주입**: content-type 파서에서 업로드 경로의 busy(동시 2개 초과)를 본문 버퍼링 전에 429로 거부하고 핸들러에서도 재검사한다. 알려진 길이와 청크 업로드 모두 메모리 여유를 검사하고, content-length보다 일찍 끝난 본문·스트림 오류·중단을 400 `upload_aborted`(cause 보존)로 정규화한다. 클라이언트가 본문 파싱 후 중단하면 호스트 완료 결과를 레지스트리에 등록하지 않고 늦은 완료/실패를 로그로 남기며 슬롯을 반환한다. 호스트 업로드 실패 시 슬롯 반환·부분 등록 없음, 502/504 오류 처리기 통과를 테스트한다.
+- **업로드 실패 주입**: content-type 파서에서 업로드 경로의 슬롯을 본문 버퍼링 전에 예약해 동시 2개 초과(느린 스트림 동시 요청 포함)를 429로 거부하고 핸들러에서도 재검사한다. 알려진 길이와 청크 업로드 모두 메모리 여유를 검사하고, content-length보다 일찍 끝난 본문·스트림 오류·중단을 400 `upload_aborted`(cause 보존)로 정규화한다. 클라이언트가 본문 파싱 후 중단하면 호스트 완료 결과를 레지스트리에 등록하지 않고 늦은 완료/실패를 로그로 남기며 슬롯을 반환한다. 호스트 업로드 실패 시 슬롯 반환·부분 등록 없음, 502/504 오류 처리기 통과를 테스트한다.
 - **준비 상태/관측**: `/readyz`(`server/health.ts`)는 저장소 읽기를 기본 2초 타임아웃(unref·타이머 정리)과 single-flight로 실행한다. 응답은 `{ok, storage, error?}` 형태의 일반 코드(`storage_unavailable`/`storage_timeout`)만 포함하고 상세 오류는 서버 로그로만 남기며 `Cache-Control: no-store`를 설정한다. HTTP 200/503/타임아웃/마스킹/non-Error/close 후 저장소를 테스트한다. `/healthz`는 기존 liveness 응답을 유지한다.
 - **부하 테스트 도구**: `scripts/load-test.mjs` + `scripts/load-test-lib.mjs` + `npm run test:load` (의존성 외부 도구 없이 인증된 `/api/state`와 `/api/ws` 태그된 ping/pong RTT 측정). 모든 환경 변수를 시작 전에 유한값/정수/범위로 검증해 잘못된 설정은 exit 2로 종료하고, URL의 userinfo·쿼리·fragment를 출력에서 제거하며 trailing slash를 모두 정리한다. 단일 deadline/AbortController로 요청·소켓 종료를 제한하고, 소켓당 ping 하나만 in-flight로 두며 서버 `pong`에 `id`를 echo해 짝을 검증한다. HTTP/WS 샘플 누락, WS 클라이언트 연결/응답 누락, 예상치 못한 close, missed ping, 오류율/p95 초과를 실패로 처리하고 percentile은 nearest-rank로 계산한다. 순수 설정/통계/게이트 로직 단위 테스트가 있다. 수정 후 로컬 3초 확인(동시 HTTP 4, WS 2, ping 500ms): HTTP 447건 오류 0, p50 1.2ms / p95 2.6ms / p99 4.6ms, WS 2/2 연결·2/2 응답, ping 12/12, 연결 p50 25.5ms, ping RTT p50 0.6ms / p95 2.6ms, `elapsedMs` 3004.
 - **E2E 강건성 검사**: `e2e/robustness.mjs`가 `/readyz`(10초 timeout, no-store 확인)와 WebSocket 소켓을 정상 close(1000)한 뒤 UI가 "다시 연결하는 중" → "실시간 연결됨"으로 복구되는지 확인한다. `.conn`은 phone에서 사이드바가 숨겨져 있어 attached/textContent 기준으로 확인하고 MutationObserver로 짧은 off 상태를 놓치지 않게 기록하며, 새 페이지의 pageerror도 수집해 실패로 처리한다. readyz 확인은 실행당 한 번만 수행한다. 전체 `npm run test:e2e`는 이 환경에서 테스트용 Paseo 데몬이 503으로 떠 호스트 등록 단계(`POST /api/hosts` 422 `connect_failed`)에서 중단되어 미검증이다. 대신 빌드된 허브와 Chromium으로 같은 `/readyz`·소켓 재연결 검사를 desktop(1440×900)과 phone(390×844)에서 수동 실행해 통과를 확인했고, 스크립트 문법 검사(`node --check`)도 통과했다.
@@ -84,12 +84,13 @@ npm run test:e2e                                         # build 후, 전체 화
 
 ## 3단계에서 한 일
 
-- **지표/관측**: 의존성 없이 Prometheus 텍스트를 내보내는 `server/metrics.ts`와 인증 보호 `/api/metrics`(`server/routes/metrics.ts`) 추가. HTTP 요청 수·상태·지연(라우트 패턴 라벨), WebSocket 연결 수, 호스트 온라인/드롭 카운트, 업로드 성공/실패, 프로세스 업타임/메모리를 기록. 응답에 `x-request-id` 헤더 추가.
-- **보안 하드닝**: `readCookie`가 깨진 퍼센트 인코딩 쿠키에서 예외를 던지지 않도록 수정(`server/auth.ts`, `test/auth.test.ts`).
-- **위협 모델**: `docs/robustness/THREAT-MODEL.md`에 STRIDE 기준 자산·신뢰 경계·통제·잔여 위험 정리.
-- **DR 런북**: `docs/robustness/DR-RUNBOOK.md`에 RPO 24시간/RTO 15분 목표, 복원 절차, 드릴 기록, 사후 분석 템플릿 정리.
-- **DAST 워크플로**: `.github/workflows/dast.yml` — 수동/주간(월 04:00 KST)으로 임시 허브를 띄우고 OWASP ZAP baseline 스캔 리포트를 아티팩트로 업로드. 로컬 Docker 권한 제약으로 이 환경에서는 실행하지 못했고 GitHub Actions에서 검증 대상.
-- **검증**: `/api/metrics` Bearer 인증 동작과 지표 렌더링 단위 테스트 통과, 전체 테스트 통과.
+- **지표/관측**: 의존성 없이 Prometheus 텍스트를 내보내는 `server/metrics.ts`와 인증 보호 `/api/metrics`(`server/routes/metrics.ts`) 추가. HTTP 완료 응답 수·상태·지연(라우트 패턴, 미매칭은 `unmatched`), `/api/ws` WebSocket 연결 수, 호스트 온라인/드롭 카운트, 업로드 결과, 프로세스 업타임/메모리를 기록한다. 라벨은 값 복사·빈 값 구분·제어 문자 정리·히스토그램 경계 검증을 갖추고, 카운터/게이지/히스토그램에 시리즈 삭제를 지원한다. 호스트 제거·중지·복원·시작 시 `server/hostMetrics.ts`가 온라인/드롭 시리즈를 현재 호스트 목록에 맞게 정리(삭제 호스트 시리즈 제거, 재생성 연결의 드롭 카운터 초기화)하고 `server/restore.ts`가 복원 전후에 호출한다. WS 게이지는 close 정리를 먼저 1회만 등록한 뒤 증가/전송한다(동기 전송 실패 시에도 누수 없음). `/api/metrics`는 인증 없는 요청 401, Bearer/세션 쿠키 200을 실제 인증 훅과 함께 테스트하고 `PUBLIC_API`에 포함되지 않음을 검증한다.
+- **업로드 슬롯/메트릭**: content-type 파서에서 업로드 슬롯을 본문 버퍼링 전에 예약해 동시 느린 스트림 3개 중 세 번째가 본문을 읽지 않고 429로 거절되는 것을 테스트한다. 슬롯은 파서 거부/중단 및 라우트 finally에서 요청별 상태로 정확히 1회 반환한다. 모든 업로드 결과(성공, 검증 400/404/415/경계, 파서 413/503/400/중단/429, 호스트 오류 502/504)를 경계 라벨(`ok`, `aborted`, `too_large`, `no_memory`, `busy`, `invalid`, `not_found`, `unsupported`, `host_error`)로 정확히 1회 계측하고 경로별 카운트/중복 없음 테스트를 둔다.
+- **보안 헤더/요청 ID**: `server/http.ts`로 보안 헤더·`/api` 인증·HTTP 메트릭 훅을 분리했다. 인바운드 `x-request-id`는 안전한 문자/길이만 수용하고 아니면 UUID를 생성하며, 자체 CSP를 쓰는 PDF/커스텀 라우트에도 `x-request-id`와 비-CSP 보안 헤더를 적용하되 라우트가 정한 `X-Frame-Options: SAMEORIGIN`·CSP는 보존한다. `readCookie`는 `URIError`만 원문 반환으로 좁히고, HTTP 수준 비정상 쿠키 401(500 아님) 응답과 혼합/중복/따옴표 쿠키 파싱을 테스트한다. `/api/passkeys/login`도 공유 로그인 제한을 적용한다.
+- **위협 모델**: `docs/robustness/THREAT-MODEL.md`에 STRIDE 기준 자산·신뢰 경계·통제·잔여 위험 정리(공개 API 예외, `/healthz`·`/readyz`와 `/api/metrics` 구분, 패스키 로그인 제한, 세션 백업 제외, 조건부 Secure, 업로드 동시성/메트릭, 백업 복원의 `text/plain`/CSRF·Origin 미검사, UI 확인의 서버 경계 아님, 셸 금지 문자 목록 등).
+- **DR 런북**: `docs/robustness/DR-RUNBOOK.md`에 RPO/RTO 가정(24시간 RPO는 연속 실행·성공 가정, 15분 RTO는 아직 미검증 목표), 정확한 백업 키/제외 키, 온라인 UI/API 복원 절차(인증·`Content-Type: text/plain`, 중지 중 호출 모순 제거), 새 환경의 토큰/계정/패스키 재설정, 시크릿/드릴 `tsx` 주의, 6키 CLI 드릴 기록, 사후 분석 템플릿 정리.
+- **DAST 워크플로**: `.github/workflows/dast.yml` — checkout/setup-node/upload-artifact를 CI·Nightly와 같은 검증된 커밋 SHA로 고정하고 `persist-credentials: false`, Node 24, 최소 권한, concurrency/timeout, 실패해도 리포트·허브 로그 아티팩트 업로드(`if-no-files-found: warn`)를 적용했다. ZAP 이미지는 레지스트리에서 확인한 `2.17.0` 다이제스트(`sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af`)로 고정하고 `--network host` 대신 `--add-host=host.docker.internal:host-gateway`로 허브에 접속한다. `-I`를 제거해 경고도 실패(exit 2)로 게이트하며, 스캔 범위는 세션 없는 공개 UI 기준선이고 `/api/*` 인증 영역은 대상이 아님을 문서화했다. 로컬 Docker 권한 제약으로 이 환경에서는 실행하지 못했고 GitHub Actions에서 검증 대상이다.
+- **검증**: `test/metrics.test.ts`, `test/http-hooks.test.ts`, `test/uploads.test.ts`, `test/ws-metrics.test.ts`, `test/auth.test.ts`, `test/restore.test.ts`의 단위/HTTP 통합 테스트와 전체 `npm run typecheck`·`npm test`·`npm run build`로 확인한다.
 
 ## 다음에 할 일 (선택)
 

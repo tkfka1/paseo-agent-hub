@@ -13,5 +13,6 @@ COPY --chown=node:node dist-server ./dist-server
 COPY --chown=node:node dist-web ./dist-web
 USER node
 EXPOSE 8787
+# Liveness only; use /readyz from an orchestrator/load balancer when storage readiness must gate traffic.
 HEALTHCHECK --interval=30s --timeout=3s CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.HUB_PORT+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 CMD ["node", "dist-server/server/index.js"]
