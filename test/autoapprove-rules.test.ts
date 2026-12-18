@@ -406,3 +406,16 @@ test("a stored rule from before \"execute\" counted as shell keeps approving it;
   assert.equal(ruleMatches({ ...old }, req), false, "the same rule made now does not");
   await assert.rejects(() => h.app.add({ scope: { type: "all" }, tool: "execute" } as never), /접두어/);
 });
+
+test("Kiro's shell requests (\"Running: <command>\", command in detail.input) match execute prefix rules, and nothing broader", async () => {
+  const { ruleMatches } = await import("../server/autoapprove.ts");
+  const kiro = (command: string) => ({ id: "k", kind: "tool", name: `Running: ${command}`, detail: { type: "unknown", input: { command } } }) as never;
+  const rule = (over: Record<string, unknown>) => ({ id: "r", enabled: true, scope: { type: "all" }, tool: "execute", createdAt: "2026-12-18T00:00:00.000Z", ...over }) as never;
+  assert.equal(ruleMatches(rule({ commandPrefix: "git status" }), kiro("git status --short")), true);
+  assert.equal(ruleMatches(rule({ commandPrefix: "git status" }), kiro("git push")), false);
+  assert.equal(ruleMatches(rule({ commandPrefix: "git status" }), kiro("git status; rm -rf /")), false, "chained commands never match");
+  assert.equal(ruleMatches(rule({}), kiro("git status")), false, "a rule without a prefix does not approve every command");
+  // The MCP tools Kiro names the same way carry no command and keep their own name.
+  const mcp = { id: "m", kind: "tool", name: "Running: @paseo/list_agents", detail: { type: "unknown", input: {} } } as never;
+  assert.equal(ruleMatches(rule({ tool: "Running: @paseo/list_agents" }), mcp), true);
+});

@@ -12,6 +12,15 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.21.2",
+    date: "2026-12-18",
+    title: "Kiro 셸 명령도 자동 승인 규칙으로",
+    items: [
+      "Kiro는 셸 명령을 'Running: git status'처럼 명령 이름으로 묻기 때문에, 자동 승인 규칙을 만들어도 그 명령 한 줄에만 맞고 다음부터는 맞지 않았습니다. 이제 승인 카드의 '규칙 추가'가 Kiro 셸 명령을 셸 규칙으로 만들고, 명령 접두어(예: git status)로 시작하는 명령을 자동 승인합니다.",
+      "; && | 같은 이어 붙인 명령은 지금처럼 자동 승인하지 않고 물어봅니다.",
+    ],
+  },
+  {
     version: "0.21.1",
     date: "2026-12-18",
     title: "예전 자동 승인 규칙 되살림",

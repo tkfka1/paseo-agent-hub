@@ -11,6 +11,8 @@ import {
   hasUnsafeShellChars,
   isShellTool,
   normalizeCommandSpaces,
+  requestInputOf,
+  ruleToolOf,
   validateCommandPrefix,
   type CommandPrefixIssue,
 } from "../shared/autoApprovePolicy.js";
@@ -63,7 +65,7 @@ export interface AutoApproverOptions {
   gate?: RestoreGate;
 }
 
-type Request = { id: string; kind?: string; name?: string; input?: Record<string, unknown> };
+type Request = { id: string; kind?: string; name?: string; input?: Record<string, unknown>; detail?: unknown };
 
 export const autoRuleScopeSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("all") }),
@@ -240,19 +242,23 @@ function shellCommandProblem(command: string): string | null {
 /** True when `rule` covers this request, ignoring scope. */
 export function ruleMatches(rule: AutoRule, request: Request): boolean {
   if (!rule || !rule.enabled || !request || request.kind !== "tool" || typeof request.name !== "string" || !request.name) return false;
-  if (request.name !== rule.tool) return false;
   const hasPrefix = typeof rule.commandPrefix === "string" && rule.commandPrefix.length > 0;
-  // A rule saved before "execute" etc. counted as shell: approves that tool as it always did.
-  if (!hasPrefix && legacyRules.has(rule) && isLegacyAnyCommandRule(rule)) return true;
+  // A rule saved before "execute" etc. counted as shell: approves that tool as it always did. Only
+  // for requests really named so: Kiro's "Running: <command>" never matched it and still does not.
+  if (!hasPrefix && legacyRules.has(rule) && isLegacyAnyCommandRule(rule) && request.name === rule.tool) return true;
+  // Kiro's shell requests ("Running: git status") are its "execute" tool, for prefix rules.
+  const input = requestInputOf(request);
+  const name = ruleToolOf(request.name, input);
+  if (name !== rule.tool) return false;
   if (!hasPrefix) {
     // Unknown shell-like tools must not match broadly just because their name is not in the set.
-    if (isShellTool(request.name)) return false;
-    if (commandOf(request.input) !== null) return false;
+    if (isShellTool(name)) return false;
+    if (commandOf(input) !== null) return false;
     return true;
   }
-  if (!isShellTool(request.name)) return false;
+  if (!isShellTool(name)) return false;
   if (hasUnsafeShellChars(rule.commandPrefix!) || hasPathTraversal(rule.commandPrefix!)) return false;
-  const command = commandOf(request.input);
+  const command = commandOf(input);
   if (!command || shellCommandProblem(command)) return false;
   const prefix = normalizeCommandSpaces(rule.commandPrefix!);
   if (!prefix) return false;
@@ -772,8 +778,9 @@ export class AutoApprover {
       detail: { ruleId: rule.id, hostId: agent.hostId, agentId: agent.id, agentTitle: agent.title, requestId: request.id, tool: request.name ?? "" },
     });
     try {
-      const vector = request.input?.file_path ?? request.input?.path ?? request.input?.url ?? "";
-      const summary = (commandOf(request.input) ?? String(vector)).slice(0, 200);
+      const input = requestInputOf(request);
+      const vector = input?.file_path ?? input?.path ?? input?.url ?? "";
+      const summary = (commandOf(input) ?? String(vector)).slice(0, 200);
       const line: AutoLogEntry = {
         at: new Date().toISOString(),
         ruleId: rule.id,

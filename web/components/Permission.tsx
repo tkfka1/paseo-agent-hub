@@ -4,7 +4,7 @@ import { api } from "../api";
 import { placementOf } from "../boards";
 import { useLive } from "../live";
 import type { Agent, PermissionRequest } from "../types";
-import { isShellTool, validateCommandPrefix, type CommandPrefixIssue } from "../../shared/autoApprovePolicy";
+import { isShellTool, requestInputOf, ruleToolOf, validateCommandPrefix, type CommandPrefixIssue } from "../../shared/autoApprovePolicy";
 
 const DESTINATION: Record<string, string> = {
   session: "이 세션",
@@ -308,8 +308,11 @@ function RuleForm({ agent, request, onDone }: { agent: Agent; request: Permissio
   const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
   const groupId = placementOf(agent, boards, byKey)?.groupId ?? null;
   const group = boards.groups.find((g) => g.id === groupId);
-  const shell = isShellTool(request.name);
-  const command = commandOf(request.input) ?? "";
+  // Kiro names a shell request after its command ("Running: git status"): the rule is for "execute".
+  const input = requestInputOf(request);
+  const tool = ruleToolOf(request.name, input);
+  const shell = isShellTool(tool);
+  const command = commandOf(input) ?? "";
   const [scope, setScope] = useState<"agent" | "group" | "all">("agent");
   // Default: the command word plus the folder of its first path argument, e.g. "touch /repo/src/".
   const [prefix, setPrefix] = useState(() => {
@@ -332,7 +335,7 @@ function RuleForm({ agent, request, onDone }: { agent: Agent; request: Permissio
     try {
       await api.addRule({
         scope: scope === "all" ? { type: "all" } : scope === "group" && groupId ? { type: "group", id: groupId } : { type: "agent", hostId: agent.hostId, agentId: agent.id },
-        tool: request.name,
+        tool,
         ...(shell ? { commandPrefix: prefix } : {}),
       });
       onDone();
@@ -343,7 +346,7 @@ function RuleForm({ agent, request, onDone }: { agent: Agent; request: Permissio
   return (
     <div className="permission-rule">
       <div className="small">
-        허브가 다음 요청을 자동으로 허용합니다. <strong>{request.name}</strong>
+        허브가 다음 요청을 자동으로 허용합니다. <strong>{tool === request.name ? tool : "셸 명령"}</strong>
         {shell ? " 명령 중 아래로 시작하는 것만. 끝이 /이면 그 폴더 아래 전부. ; & | $ > < ^ % ! ` \\ ( ) { } · 제어문자 · .. 경로가 든 명령은 제외." : " 도구 전체"}
       </div>
       {shell ? <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="명령 접두어 (예: npm test)" /> : null}

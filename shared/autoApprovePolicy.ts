@@ -70,3 +70,22 @@ export function validateCommandPrefix(raw: string): { ok: true; prefix: string }
   if (hasUnsafeShellChars(prefix) || hasPathTraversal(prefix)) return { ok: false, issue: "invalid" };
   return { ok: true, prefix };
 }
+
+/**
+ * The tool a permission request is for, as rules name it. Kiro (ACP) names a shell request after its
+ * command ("Running: git status") with the command in input.command: that is its "execute" tool.
+ * Tool calls such as "Running: @paseo/list_agents" carry no command and keep their own name.
+ */
+export function ruleToolOf(name: string, input: unknown): string {
+  if (typeof name !== "string" || !name.startsWith("Running: ")) return name;
+  const command = (input as { command?: unknown } | null | undefined)?.command;
+  return typeof command === "string" && command.trim() ? "execute" : name;
+}
+
+/** A request's input: Claude and Codex send it as `input`; ACP agents (Kiro) only in `detail.input`. */
+export function requestInputOf(request: { input?: unknown; detail?: unknown } | null | undefined): Record<string, unknown> | undefined {
+  const own = request?.input;
+  if (own && typeof own === "object" && !Array.isArray(own)) return own as Record<string, unknown>;
+  const nested = (request?.detail as { input?: unknown } | undefined)?.input;
+  return nested && typeof nested === "object" && !Array.isArray(nested) ? (nested as Record<string, unknown>) : undefined;
+}
