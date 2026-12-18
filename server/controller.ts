@@ -53,6 +53,7 @@ export class FavoritesController {
   private last = new Map<string, string>();
   private detach: (() => void) | null = null;
   private stopped = false;
+  private readonly inFlight = new Set<Promise<unknown>>();
   /** Bumped on reload so in-flight controller work does not mutate restored state. */
   private generation = 0;
   private configQueue: Promise<void> = Promise.resolve();
@@ -140,16 +141,25 @@ export class FavoritesController {
     this.onChange();
   }
 
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.inFlight.add(task);
+    void task.then(
+      () => this.inFlight.delete(task),
+      () => this.inFlight.delete(task),
+    );
+    return task;
+  }
+
   private saveState(): void {
     this.log = this.log.slice(-LOG_MAX);
-    if (!this.storage) return;
+    if (!this.storage || this.stopped) return;
     const generation = this.generation;
     const snapshot = { pending: this.pending, log: this.log };
     const write = this.gate.runIfOpen(async () => {
-      if (generation !== this.generation) return;
+      if (this.stopped || generation !== this.generation) return;
       await this.storage!.set(STATE_KEY, snapshot);
     });
-    if (write) void write.catch(() => {});
+    if (write) this.track(write);
   }
   private changed(): void {
     this.saveState();
@@ -219,13 +229,15 @@ export class FavoritesController {
     };
   }
 
-  /** Stops listening for agent updates and cancels pending batched alerts during shutdown. */
-  stop(): void {
+  /** Stops listening/starting work, cancels alert timers and drains in-flight work before storage closes. */
+  async stop(): Promise<void> {
     this.stopped = true;
     this.detach?.();
     this.detach = null;
     for (const entry of this.alerts.values()) clearTimeout(entry.timer);
     this.alerts.clear();
+    await Promise.all([...this.inFlight]);
+    await this.configQueue;
   }
 
   state(): { pending: PendingAction[]; log: LogEntry[]; config: FavoritesConfig } {
@@ -254,7 +266,7 @@ export class FavoritesController {
       const entry = this.alerts.get(c) ?? {
         lines: [],
         timer: setTimeout(() => {
-          void this.flushAlerts(c).catch((error) => this.warnSafe("controller alert failed", { controller: c, error: formatError(error) }));
+          this.track(this.flushAlerts(c).catch((error) => this.warnSafe("controller alert failed", { controller: c, error: formatError(error) })));
         }, ALERT_BATCH_MS),
       };
       entry.lines.push(line);
@@ -264,7 +276,7 @@ export class FavoritesController {
   private async flushAlerts(controllerKey: string): Promise<void> {
     const entry = this.alerts.get(controllerKey);
     this.alerts.delete(controllerKey);
-    if (!entry?.lines.length) return;
+    if (this.stopped || !entry?.lines.length) return;
     try {
       const ref = this.controllerRef(controllerKey);
       if (!ref) return;
@@ -403,11 +415,12 @@ export class FavoritesController {
 
   /** Reads the controller's last reply and acts on its hub blocks. */
   async process(key: string): Promise<void> {
+    if (this.stopped) return;
     // Captured before waiting on the gate: a call queued behind a restore is stale and must not
     // act on the restored controller state using its pre-restore key/reply.
     const requestedGeneration = this.generation;
-    return this.gate.run(async () => {
-      if (requestedGeneration !== this.generation) return;
+    return this.track(this.gate.run(async () => {
+      if (this.stopped || requestedGeneration !== this.generation) return;
       const hubAgents = this.hubAgents();
       if (hubAgents.size > 0 && !hubAgents.has(key)) return;
       const ref = this.controllerRef(key);
@@ -416,7 +429,7 @@ export class FavoritesController {
       this.busy.add(key);
       try {
         const { reply, userText, sig } = await this.lastExchange(ref.hostId, ref.agentId);
-        if (generation !== this.generation) return;
+        if (this.stopped || generation !== this.generation) return;
         if (!reply || sig === this.handled.get(key)) return;
         this.handled.set(key, sig);
         // Turns the hub started (results, alerts) count toward the automatic-round cap.
@@ -444,7 +457,7 @@ export class FavoritesController {
               } catch (e) {
                 result = `실패: ${(e as Error).message}`;
               }
-              if (generation !== this.generation) return;
+              if (this.stopped || generation !== this.generation) return;
               this.log.push({ at: new Date().toISOString(), summary, result, from: key, by: "rule" });
               results.push(`${summary} → ${result} (자동 허용 규칙)`);
             } else {
@@ -459,27 +472,29 @@ export class FavoritesController {
             } catch (e) {
               results.push(`${summary} → 실패: ${(e as Error).message}`);
             }
-            if (generation !== this.generation) return;
+            if (this.stopped || generation !== this.generation) return;
           }
         }
-        if (generation !== this.generation) return;
+        if (this.stopped || generation !== this.generation) return;
         // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
         const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
         if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) {
           await this.report(key, results).catch((error) => this.warnSafe("controller report failed", { key, error: formatError(error) }));
         }
-        if (generation !== this.generation) return;
+        if (this.stopped || generation !== this.generation) return;
         this.changed();
       } finally {
         // Only clear our own busy mark: a restore may have bumped the generation and a newer call may own it.
         if (generation === this.generation) this.busy.delete(key);
       }
-    });
+    }));
   }
 
   /** The user's 실행 / 취소 on a pending action. */
   async decide(id: string, run: boolean, meta?: { actor?: string; ip?: string }): Promise<string> {
-    return this.gate.run(async () => {
+    if (this.stopped) throw Object.assign(new Error("종료 중입니다"), { statusCode: 503 });
+    return this.track(this.gate.run(async () => {
+      if (this.stopped) throw Object.assign(new Error("종료 중입니다"), { statusCode: 503 });
       const generation = this.generation;
       const at = this.pending.findIndex((p) => p.id === id);
       if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
@@ -492,25 +507,27 @@ export class FavoritesController {
         } catch (e) {
           result = `실패: ${(e as Error).message}`;
         }
-      if (generation !== this.generation) return result;
+      if (this.stopped || generation !== this.generation) return result;
       this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from, by: "user" });
       this.changed();
       // Report once that controller's last pending decision is made, so it hears everything together.
-      if (!this.pending.some((p) => p.from === action.from)) {
+      if (!this.stopped && !this.pending.some((p) => p.from === action.from)) {
         const done = this.log.slice(-10).filter((l) => l.from === action.from && Date.parse(l.at) >= Date.parse(action.at));
         await this.report(action.from, done.map((l) => `${l.summary} → ${l.result}`)).catch(() => {});
       }
       return result;
-    });
+    }));
   }
 
   /** "모두 실행": runs every waiting request (of one controller, or all), in order. */
   async decideAll(run: boolean, from?: string, meta?: { actor?: string; ip?: string }): Promise<number> {
-    return this.gate.run(async () => {
+    if (this.stopped) return 0;
+    return this.track(this.gate.run(async () => {
+      if (this.stopped) return 0;
       const ids = this.pending.filter((p) => !from || p.from === from).map((p) => p.id);
       for (const id of ids) await this.decide(id, run, meta).catch(() => "");
       return ids.length;
-    });
+    }));
   }
 
   /** Drops what one controller (or, without a key, every controller) had waiting. */

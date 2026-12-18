@@ -33,6 +33,8 @@ export class Notifier {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private detach: (() => void) | null = null;
   private allow: (kind: AlertKind) => boolean = () => true;
+  private stopped = false;
+  private readonly inFlight = new Set<Promise<unknown>>();
   /** Bumped on restore so sends/cleanup started before it cannot write the restored subscription list. */
   private generation = 0;
   private pushQueue: Promise<void> = Promise.resolve();
@@ -77,6 +79,7 @@ export class Notifier {
   }
 
   async start(manager: HostManager): Promise<void> {
+    this.stopped = false;
     await this.reload();
     for (const agent of manager.agents()) this.last.set(`${agent.hostId}:${agent.id}`, attentionOf(agent));
     this.detach?.();
@@ -92,12 +95,15 @@ export class Notifier {
     };
   }
 
-  /** Stops pending alert timers and detaches manager listeners during shutdown. */
-  stop(): void {
+  /** Stops pending alert timers, detaches listeners and drains in-flight sends before storage closes. */
+  async stop(): Promise<void> {
+    this.stopped = true;
     this.detach?.();
     this.detach = null;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    await Promise.all([...this.inFlight]);
+    await this.pushQueue;
   }
 
   /** Reloads VAPID keys and subscriptions and re-applies the keys to web-push (used after a restore). */
@@ -107,6 +113,15 @@ export class Notifier {
     await this.loadVapid();
     this.subs = (await this.storage.get<Subscription[]>("push")) ?? [];
     this.clearTransient();
+  }
+
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.inFlight.add(task);
+    void task.then(
+      () => this.inFlight.delete(task),
+      () => this.inFlight.delete(task),
+    );
+    return task;
   }
 
   private queuePush<T>(fn: () => Promise<T>): Promise<T> {
@@ -148,6 +163,7 @@ export class Notifier {
   }
 
   private observe(agent: AgentView): void {
+    if (this.stopped) return;
     const key = `${agent.hostId}:${agent.id}`;
     const now = attentionOf(agent);
     if (!this.last.has(key)) {
@@ -163,7 +179,7 @@ export class Notifier {
       key,
       setTimeout(() => {
         this.timers.delete(key);
-        if (this.last.get(key) !== now || !this.allow(KIND_OF[now] ?? "finished")) return;
+        if (this.stopped || this.last.get(key) !== now || !this.allow(KIND_OF[now] ?? "finished")) return;
         void this.send({
           title: `${now} · ${agent.title || "(제목 없음)"}`,
           // A question: what it asks, not the last reply.
@@ -176,7 +192,12 @@ export class Notifier {
     );
   }
 
-  async send(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
+  send(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
+    if (this.stopped) return Promise.resolve(0);
+    return this.track(this.deliver(payload));
+  }
+
+  private async deliver(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
     const generation = this.generation;
     const data = JSON.stringify(payload);
     let delivered = 0;

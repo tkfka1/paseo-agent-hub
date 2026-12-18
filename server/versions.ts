@@ -31,27 +31,45 @@ const REMEMBER = 300;
 export class VersionWatcher {
   private timer: NodeJS.Timeout | null = null;
   private announced: string[] = [];
+  private stopped = false;
+  private readonly inFlight = new Set<Promise<unknown>>();
 
   constructor(
     private readonly storage: Storage,
     private readonly deps: VersionDeps,
   ) {}
 
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.inFlight.add(task);
+    void task.then(
+      () => this.inFlight.delete(task),
+      () => this.inFlight.delete(task),
+    );
+    return task;
+  }
+
   async start(): Promise<void> {
+    this.stopped = false;
     this.announced = (await this.storage.get<string[]>("versionAlerts")) ?? [];
     const loop = (ms: number) => {
+      if (this.stopped) return;
       this.timer = setTimeout(() => {
+        this.timer = null;
+        if (this.stopped) return;
         void this.check().catch((e) => this.deps.log("version check failed", { error: (e as Error).message }));
-        loop(EVERY_MS);
+        if (!this.stopped) loop(EVERY_MS);
       }, ms);
       this.timer.unref?.();
     };
     loop(FIRST_MS);
   }
 
-  stop(): void {
+  /** Stops scheduling checks and waits for an in-flight check before storage closes. */
+  async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    await Promise.all([...this.inFlight]);
   }
 
   /** What is out of date right now: one line per host and item, with a key that names the new version. */
@@ -75,7 +93,12 @@ export class VersionWatcher {
   }
 
   /** Scans and pushes what has not been announced yet. Returns the lines sent. */
-  async check(): Promise<string[]> {
+  check(): Promise<string[]> {
+    if (this.stopped) return Promise.resolve([]);
+    return this.track(this.runCheck());
+  }
+
+  private async runCheck(): Promise<string[]> {
     if (!this.deps.enabled()) return [];
     const fresh = (await this.scan()).filter((x) => !this.announced.includes(x.key));
     if (!fresh.length) return [];

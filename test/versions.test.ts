@@ -70,3 +70,55 @@ test("a host that fails to answer, or GitHub being unreachable, does not break t
   });
   assert.deepEqual(await watcher.check(), []);
 });
+
+test("stop waits for an in-flight check to persist its state and blocks later checks", async () => {
+  const inner = memoryStorage();
+  const writes: string[] = [];
+  const storage: any = {
+    kind: "memory",
+    get: inner.get.bind(inner),
+    set: async (key: string, value: unknown) => {
+      writes.push(key);
+      await inner.set(key, value);
+    },
+    delete: inner.delete.bind(inner),
+    close: inner.close.bind(inner),
+  };
+  let releaseInfo!: () => void;
+  let infoStarted!: () => void;
+  const started = new Promise<void>((resolve) => (infoStarted = resolve));
+  const gate = new Promise<void>((resolve) => (releaseInfo = resolve));
+  let pushes = 0;
+  const watcher = new VersionWatcher(storage, {
+    hosts: () => [{ id: "a", label: "집", status: "online", version: "0.19.1" }],
+    connection: () => ({
+      daemonInfo: async () => {
+        infoStarted();
+        await gate;
+        return { providers: [] };
+      },
+      maintain: async () => ({ status: "current" }),
+    }),
+    notes: async () => ({ latest: "0.20.2" }),
+    send: async () => void (pushes += 1),
+    enabled: () => true,
+    log: () => {},
+  });
+  const checking = watcher.check();
+  await started;
+  writes.length = 0;
+  let stopped = false;
+  const stopping = watcher.stop().then(() => {
+    stopped = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, false, "stop waits for the in-flight check");
+  releaseInfo();
+  await Promise.all([checking, stopping]);
+  assert.equal(stopped, true);
+  assert.deepEqual(writes, ["versionAlerts"], "the in-flight check persists before stop resolves");
+  assert.equal(pushes, 1);
+  writes.length = 0;
+  assert.deepEqual(await watcher.check(), []);
+  assert.deepEqual(writes, [], "a stopped watcher does not scan or write");
+});

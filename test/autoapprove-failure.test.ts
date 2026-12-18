@@ -23,7 +23,7 @@ function harness(
   storage: Storage,
   respond: (requestId: string, attempt: number) => Promise<void>,
   options: AutoApproverOptions = {},
-  extra: { apiError?: () => unknown; warnHandler?: (msg: string, extra?: object) => void } = {},
+  extra: { apiError?: () => unknown; warnHandler?: (msg: string, extra?: object) => void; audit?: unknown } = {},
 ) {
   const listeners = new Map<string, Array<(payload: any) => void>>();
   let attempts = 0;
@@ -65,6 +65,7 @@ function harness(
       extra.warnHandler?.(msg, detail);
     },
     options,
+    extra.audit as any,
   );
   return {
     app,
@@ -530,3 +531,97 @@ test("malformed pendingPermissions entries do not throw during pruning", async (
   });
   assert.equal(h.attempts(), 0);
 });
+
+test("stop waits for an in-flight approval and its log write before resolving", async () => {
+  const inner = memoryStorage();
+  await inner.set("autoApprove", [rule]);
+  let resolveRpc!: () => void;
+  let rpcStarted!: () => void;
+  const rpcStartedPromise = new Promise<void>((resolve) => (rpcStarted = resolve));
+  const rpc = new Promise<void>((resolve) => (resolveRpc = resolve));
+  let resolveLog!: () => void;
+  let logStarted!: () => void;
+  const logStartedPromise = new Promise<void>((resolve) => (logStarted = resolve));
+  const logWrite = new Promise<void>((resolve) => (resolveLog = resolve));
+  const storage: Storage = {
+    kind: "delayed",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "autoApproveLog") {
+        logStarted();
+        await logWrite;
+      }
+      await inner.set(key, value);
+    },
+  };
+  const auditRecords: string[] = [];
+  const h = harness(
+    storage,
+    async () => {
+      rpcStarted();
+      await rpc;
+    },
+    {},
+    { audit: { record: (entry: { action: string }) => void auditRecords.push(entry.action) } },
+  );
+  h.agents.push(agent([request("p1")]));
+  await h.app.start();
+  await rpcStartedPromise;
+  let stopped = false;
+  const stopping = h.app.stop().then(() => {
+    stopped = true;
+  });
+  await flush();
+  assert.equal(stopped, false, "stop waits for the RPC");
+  resolveRpc();
+  await logStartedPromise;
+  await flush();
+  assert.equal(stopped, false, "stop waits for the audit/log commit");
+  resolveLog();
+  await stopping;
+  assert.equal(stopped, true);
+  assert.equal(auditRecords.filter((action) => action === "auto_approve.approved").length, 1);
+  assert.deepEqual((await inner.get<Array<{ summary: string }>>("autoApproveLog"))?.map((entry) => entry.summary), ["/tmp/p1"]);
+});
+
+test("a transient failure after stop does not retry or write failure audit/warnings", async () => {
+  const inner = memoryStorage();
+  await inner.set("autoApprove", [rule]);
+  let rejectRpc!: (error: Error) => void;
+  let rpcStarted!: () => void;
+  const rpcStartedPromise = new Promise<void>((resolve) => (rpcStarted = resolve));
+  const auditRecords: string[] = [];
+  const h = harness(
+    inner,
+    () => {
+      rpcStarted();
+      return new Promise<void>((_, reject) => {
+        rejectRpc = reject;
+      });
+    },
+    { retryBaseMs: 10, maxAttempts: 3, requestTimeoutMs: 60_000 },
+    { audit: { record: (entry: { action: string }) => void auditRecords.push(entry.action) } },
+  );
+  h.agents.push(agent([request("p1")]));
+  await h.app.start();
+  await rpcStartedPromise;
+  let stopped = false;
+  const stopping = h.app.stop().then(() => {
+    stopped = true;
+  });
+  await flush();
+  assert.equal(stopped, false);
+  rejectRpc(new Error("daemon offline"));
+  await stopping;
+  assert.equal(timersOf(h.app).size, 0, "no retry timer is scheduled after stop");
+  assert.equal(h.attempts(), 1);
+  assert.deepEqual(auditRecords, []);
+  assert.equal(h.warnings.length, 0);
+  await wait(30);
+  h.emitAgent();
+  await flush();
+  assert.equal(h.attempts(), 1, "no approval starts after stop");
+});
+

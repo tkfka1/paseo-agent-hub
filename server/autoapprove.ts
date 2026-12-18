@@ -309,7 +309,9 @@ export class AutoApprover {
   /** Bumped on reload so completions from before a restore cannot mutate restored state/logs. */
   private generation = 0;
   private started = false;
+  private stopped = false;
   private detach: (() => void) | null = null;
+  private readonly inFlight = new Set<Promise<void>>();
   private rulesQueue: Promise<void> = Promise.resolve();
   private logQueue: Promise<void> = Promise.resolve();
   private readonly maxAttempts: number;
@@ -414,6 +416,7 @@ export class AutoApprover {
   }
 
   async start(): Promise<void> {
+    this.stopped = false;
     if (!this.started) {
       this.started = true;
       const onAgent = (agent: AgentView) => this.check(agent);
@@ -433,13 +436,15 @@ export class AutoApprover {
     await this.reload();
   }
 
-  /** Stops listeners/retries and waits for in-flight rule/log writes before storage closes. */
+  /** Stops listeners/retries and waits for in-flight attempts and rule/log writes before storage closes. */
   async stop(): Promise<void> {
+    this.stopped = true;
     this.detach?.();
     this.detach = null;
     this.started = false;
     this.cancelRetries();
     this.clearAllRetryTimers();
+    await Promise.all([...this.inFlight]);
     await Promise.all([this.rulesQueue, this.logQueue]);
   }
 
@@ -644,6 +649,7 @@ export class AutoApprover {
   }
 
   private check(agent: AgentView): void {
+    if (this.stopped) return;
     const pending = Array.isArray(agent.pendingPermissions) ? (agent.pendingPermissions as Request[]) : [];
     this.pruneHandled(agent, pending);
     if (!this.rules.some((rule) => rule.enabled) || agent.archivedAt) return;
@@ -675,30 +681,38 @@ export class AutoApprover {
   }
 
   private startApproval(agent: AgentView, request: Request, rule: AutoRule, entry: HandledEntry, generation: number): void {
+    if (this.stopped) return;
     const key = this.keyOf(agent, request);
     // Track the whole attempt (RPC plus its log commit) as shared restore-gated work so a restore
     // drains it before invalidating the generation/reloading state. Work started while a restore
     // blocks waits for the restored state, then drops out as stale via isCurrentAttempt.
     const attempt = this.gate.run(async () => {
-      if (!this.isCurrentAttempt(key, entry, generation)) return;
+      if (this.stopped || !this.isCurrentAttempt(key, entry, generation)) return;
       await this.runApproval(agent, request, rule, entry, generation);
     });
-    void attempt.catch((error) => {
-      // runApproval handles its own expected failures; this is a last-resort guard against unhandled rejections.
-      if (!this.isCurrentAttempt(key, entry, generation)) return;
-      this.clearRetryTimer(key);
-      entry.state = "failed";
-      entry.attempts = Math.max(entry.attempts, 1);
-      this.warnSafe("auto-approve failed unexpectedly", {
-        hostId: agent.hostId,
-        agentId: agent.id,
-        agentTitle: agent.title,
-        requestId: request.id,
-        ruleId: rule.id,
-        error: formatError(error),
-      });
-      this.ensureHandledCapacity();
-    });
+    this.inFlight.add(attempt);
+    void attempt.then(
+      () => {
+        this.inFlight.delete(attempt);
+      },
+      (error) => {
+        this.inFlight.delete(attempt);
+        // runApproval handles its own expected failures; this is a last-resort guard against unhandled rejections.
+        if (this.stopped || !this.isCurrentAttempt(key, entry, generation)) return;
+        this.clearRetryTimer(key);
+        entry.state = "failed";
+        entry.attempts = Math.max(entry.attempts, 1);
+        this.warnSafe("auto-approve failed unexpectedly", {
+          hostId: agent.hostId,
+          agentId: agent.id,
+          agentTitle: agent.title,
+          requestId: request.id,
+          ruleId: rule.id,
+          error: formatError(error),
+        });
+        this.ensureHandledCapacity();
+      },
+    );
   }
 
   private auditSafe(input: { action: string; actor?: string; detail?: Record<string, unknown> }): void {
@@ -789,6 +803,7 @@ export class AutoApprover {
   }
 
   private scheduleRetry(key: string, hostId: string, agentId: string, requestId: string, entry: HandledEntry, generation = this.generation): void {
+    if (this.stopped) return;
     this.clearRetryTimer(key);
     const delay = Math.max(0, entry.nextAttemptAt - this.now());
     const timer = setTimeout(() => {
@@ -801,6 +816,7 @@ export class AutoApprover {
   }
 
   private retryDue(key: string, hostId: string, agentId: string, requestId: string): void {
+    if (this.stopped) return;
     const entry = this.handled.get(key);
     if (!entry || entry.state !== "retry") return;
     if (this.now() < entry.nextAttemptAt) {
@@ -816,6 +832,7 @@ export class AutoApprover {
   }
 
   private approvalFailed(agent: AgentView, request: Request, rule: AutoRule, entry: HandledEntry, error: unknown, generation: number): void {
+    if (this.stopped) return;
     const key = this.keyOf(agent, request);
     this.clearRetryTimer(key);
     entry.attempts += 1;

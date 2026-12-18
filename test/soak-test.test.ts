@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { createRequire } from "node:module";
+import net from "node:net";
 import { fileURLToPath } from "node:url";
 import {
   CLEARED_HUB_ENV,
@@ -445,3 +447,58 @@ test("linger socket watcher rejects open errors and timeouts, terminates, and cl
     t.mock.timers.reset();
   }
 });
+
+test("linger socket watcher survives the deferred abort error from a real ws connect timeout", async () => {
+  const require = createRequire(import.meta.url);
+  const { WebSocket } = require("ws") as {
+    WebSocket: new (url: string) => EventEmitter & { terminate(): void };
+  };
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    // Accept TCP but never answer the WebSocket upgrade handshake.
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const ws = new WebSocket(`ws://127.0.0.1:${address.port}/api/ws`);
+  const tracker = watchLingerSocket(ws, { timeoutMs: 50 });
+  try {
+    await assert.rejects(() => tracker.opened, /did not open within 50ms/);
+    await tracker.waitClosed(200);
+    assert.equal(tracker.error, null, "intentional abort error is ignored");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(tracker.detached, true);
+    assert.equal(ws.listenerCount("error"), 0);
+    assert.equal(ws.listenerCount("close"), 0);
+  } finally {
+    tracker.detach();
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+class DeferredAbortSocket extends FakeLingerSocket {
+  override terminate(): void {
+    this.terminated += 1;
+    process.nextTick(() => {
+      this.emit("error", new Error("WebSocket was closed before the connection was established"));
+      this.emit("close", 1006, "");
+    });
+  }
+}
+
+test("linger socket watcher keeps the error listener through a pre-open terminate abort", async () => {
+  const ws = new DeferredAbortSocket();
+  const tracker = watchLingerSocket(ws, { timeoutMs: 100 });
+  const opening = tracker.opened;
+  ws.emit("error", new Error("refused"));
+  await assert.rejects(() => opening, /error before open: refused/);
+  await tracker.waitClosed(100);
+  assert.equal(tracker.error, null, "intentional abort error is ignored");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(tracker.detached, true);
+  assert.equal(ws.listenerCount("error"), 0);
+});
+
