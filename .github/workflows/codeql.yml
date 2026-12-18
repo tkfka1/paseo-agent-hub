@@ -20,8 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Least privilege for code scanning: checkout/auth read + SARIF upload only.
-    # Pull requests from forks receive a read-only token from GitHub; their scan still runs
-    # locally and SARIF upload may be skipped by the action when upload is not permitted.
+    # Fork and Dependabot pull requests receive a read-only GITHUB_TOKEN, so SARIF upload
+    # (security-events: write) is not permitted and the analyze action would fail on a 403.
+    # Skip those PRs (same guard as ci.yml dependency-scan); same-repo PRs, push and schedule scan.
+    if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
     permissions:
       actions: read
       contents: read

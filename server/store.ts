@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseHostTarget } from "@getpaseo/client/node";
-import type { Storage } from "./storage.js";
+import { RestoreGate } from "./restoreGate.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 export interface SavedHost {
   id: string;
@@ -18,7 +19,12 @@ export function describeConnection(connection: string): string {
 
 export class HostStore {
   private hosts: SavedHost[] = [];
-  constructor(private readonly storage: Storage) {}
+  private queue: Promise<void> = Promise.resolve();
+  constructor(
+    private readonly storage: Storage,
+    readonly gate: RestoreGate = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
+  ) {}
 
   async load(): Promise<SavedHost[]> {
     this.hosts = (await this.storage.get<SavedHost[]>("hosts")) ?? [];
@@ -33,39 +39,71 @@ export class HostStore {
     return this.hosts.find((host) => host.id === id);
   }
 
-  async add(input: { label: string; connection: string }): Promise<SavedHost> {
-    describeConnection(input.connection);
-    const host: SavedHost = {
-      id: `h_${randomUUID().slice(0, 8)}`,
-      label: input.label.trim() || describeConnection(input.connection),
-      connection: input.connection.trim(),
-      enabled: true,
-      createdAt: new Date().toISOString(),
-    };
-    this.hosts.push(host);
-    await this.save();
-    return host;
+  private mutate<T>(fn: () => Promise<T>): Promise<T> {
+    return this.gate.run(() => {
+      const operation = this.queue.then(async () => {
+        const before = structuredClone(this.hosts);
+        try {
+          return await fn();
+        } catch (error) {
+          // Non-committed storage failures reject after save(); roll memory back so later writes do
+          // not persist the failed change. Committed errors resolve save() and keep the new state.
+          this.hosts = before;
+          throw error;
+        }
+      });
+      this.queue = operation.then(
+        () => undefined,
+        () => undefined,
+      );
+      return operation;
+    });
   }
 
-  async update(id: string, patch: Partial<Pick<SavedHost, "label" | "connection" | "enabled">>): Promise<SavedHost> {
-    const host = this.get(id);
-    if (!host) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
-    if (patch.connection !== undefined) {
-      describeConnection(patch.connection);
-      host.connection = patch.connection.trim();
-    }
-    if (patch.label !== undefined) host.label = patch.label.trim() || host.label;
-    if (patch.enabled !== undefined) host.enabled = patch.enabled;
-    await this.save();
-    return host;
+  add(input: { label: string; connection: string }): Promise<SavedHost> {
+    return this.mutate(async () => {
+      describeConnection(input.connection);
+      const host: SavedHost = {
+        id: `h_${randomUUID().slice(0, 8)}`,
+        label: input.label.trim() || describeConnection(input.connection),
+        connection: input.connection.trim(),
+        enabled: true,
+        createdAt: new Date().toISOString(),
+      };
+      this.hosts.push(host);
+      await this.save();
+      return host;
+    });
   }
 
-  async remove(id: string): Promise<void> {
-    this.hosts = this.hosts.filter((host) => host.id !== id);
-    await this.save();
+  update(id: string, patch: Partial<Pick<SavedHost, "label" | "connection" | "enabled">>): Promise<SavedHost> {
+    return this.mutate(async () => {
+      const index = this.hosts.findIndex((host) => host.id === id);
+      if (index < 0) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+      const current = this.hosts[index];
+      const host: SavedHost = { ...current };
+      if (patch.connection !== undefined) {
+        describeConnection(patch.connection);
+        host.connection = patch.connection.trim();
+      }
+      if (patch.label !== undefined) host.label = patch.label.trim() || host.label;
+      if (patch.enabled !== undefined) host.enabled = patch.enabled;
+      // Replace the saved object instead of mutating it: a failed write can roll this list back
+      // without leaking rejected fields into a live connection's `saved` reference.
+      this.hosts = this.hosts.map((item, at) => (at === index ? host : item));
+      await this.save();
+      return host;
+    });
+  }
+
+  remove(id: string): Promise<void> {
+    return this.mutate(async () => {
+      this.hosts = this.hosts.filter((host) => host.id !== id);
+      await this.save();
+    });
   }
 
   private async save(): Promise<void> {
-    await this.storage.set("hosts", this.hosts);
+    await commitStorageWrite("hosts write", () => this.storage.set("hosts", this.hosts), this.warn);
   }
 }

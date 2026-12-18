@@ -20,6 +20,11 @@ test("CodeQL workflow pins verified commit SHAs, persists no credentials and sco
   assert.match(topLevel, /\npermissions:\n  contents: read/);
   assert.doesNotMatch(topLevel, /security-events:\s*write/, "write permission is scoped to the analyze job");
   assert.match(jobs, /permissions:\n      actions: read\n      contents: read\n      security-events: write/);
+  assert.match(
+    jobs,
+    /if:.*github\.event_name != 'pull_request'.*github\.event\.pull_request\.head\.repo\.full_name == github\.repository.*github\.actor != 'dependabot\[bot\]'/,
+    "fork and Dependabot PRs with read-only tokens skip the upload-capable CodeQL job",
+  );
   assert.doesNotMatch(workflow, /@v\d+\b/, "no mutable action tags");
 });
 

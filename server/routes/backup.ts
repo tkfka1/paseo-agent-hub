@@ -1,27 +1,29 @@
 import type { FastifyInstance } from "fastify";
 import type { Ctx } from "./ctx.js";
 import { config } from "../config.js";
-import { exportBackup, importBackup, parseBackup, runBackup, scheduleBackups } from "../backup.js";
+import { exportBackup, parseBackup, runBackup, scheduleBackups } from "../backup.js";
 import { formatError } from "../autoapprove.js";
-import { reloadAfterRestore } from "../restore.js";
+import { RestoreGate, restoreBackup } from "../restore.js";
 import { Sealer } from "../storage.js";
 import { actorOf, recordAudit } from "../audit.js";
 
 /** Routes: backup. */
 export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void> {
   const { storage, audit, auth } = ctx;
+  const gate = ctx.gate ?? new RestoreGate();
   app.get("/api/backup", async (_request, reply) => {
     reply.header("content-disposition", `attachment; filename="agent-hub-${new Date().toISOString().slice(0, 10)}.json"`);
     reply.header("cache-control", "no-store");
-    return exportBackup(storage);
+    return gate.run(() => exportBackup(storage));
   });
   const sealer = new Sealer(config.encryptionKey);
   const backupTargets = { dir: config.backupDir, s3: config.backupS3 };
-  let lastBackup: { at: string; ok: boolean; name?: string; error?: string } | null = null;
+  let lastBackup: { at: string; ok: boolean; name?: string; warnings?: string[]; error?: string } | null = null;
   const backupNow = async (run: { trigger: "manual" | "scheduled"; actor: string; ip?: string }) => {
     try {
-      const result = await runBackup(storage, sealer, backupTargets, config.backupKeep);
-      lastBackup = { at: new Date().toISOString(), ok: true, name: result.name };
+      const result = await gate.run(() => runBackup(storage, sealer, backupTargets, config.backupKeep));
+      if (result.warnings.length) app.log.warn({ warnings: result.warnings }, "backup completed with warnings");
+      lastBackup = { at: new Date().toISOString(), ok: true, name: result.name, ...(result.warnings.length ? { warnings: result.warnings } : {}) };
       recordAudit(audit, {
         action: "backup.run",
         actor: run.actor,
@@ -57,16 +59,33 @@ export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void
     const actor = actorOf(request, auth);
     let written: string[] | undefined;
     try {
-      written = await importBackup(storage, parseBackup(request.body, sealer));
-      await reloadAfterRestore(ctx);
+      written = await restoreBackup(ctx, parseBackup(request.body, sealer));
       recordAudit(audit, { action: "backup.restore", actor, ip: request.ip, detail: { ok: true, keys: written } });
       return { ok: true, restored: written };
     } catch (error) {
+      // restoreBackup attaches keys that were imported before a later reload failure, or keys
+      // that may remain modified when rollback itself failed.
+      const field = (name: string): unknown => {
+        try {
+          return error && typeof error === "object" ? (error as Record<string, unknown>)[name] : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      const keysOf = (value: unknown): string[] | undefined =>
+        Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : undefined;
+      const rollbackFailed = field("rollbackFailed") === true;
+      const errorKeys = keysOf(field("restoredKeys")) ?? keysOf(field("possiblyModifiedKeys"));
+      const importedKeys = written ?? errorKeys;
       recordAudit(audit, {
         action: "backup.restore_failed",
         actor,
         ip: request.ip,
-        detail: { ...(written ? { keys: written } : {}), error: formatError(error) },
+        detail: {
+          ...(importedKeys && importedKeys.length ? { keys: importedKeys } : {}),
+          ...(rollbackFailed ? { rollbackFailed: true } : {}),
+          error: formatError(error),
+        },
       });
       throw error;
     }
