@@ -36,6 +36,20 @@ export default async function ({ p, w, h, label, dark }) {
       assert(/Session 94% · 3시간 5분 뒤 \((오늘|내일) .*\)/.test(row) && /Weekly 40% · 5일 뒤 \(/.test(row), `row tooltip: ${row}`);
       const cell = await v.evaluate(() => [...document.querySelectorAll(".uwd-row .uwd-cell")].map((c) => c.getAttribute("title")).find((t) => /Session/.test(t || "")));
       assert(/Session 94% · 3시간/.test(cell || ""), `cell tooltip: ${cell}`);
+      // Made narrow, or with a bigger 글자 크기: one title line, no sideways scrolling, the cells all shown.
+      for (const [width, zoom] of [[290, 1], [220, 1], [170, 1], [240, 1.25]]) {
+        const m = await v.evaluate(({ width, zoom }) => {
+          const el = document.querySelector(".usage-widget");
+          el.style.width = `${width}px`; el.style.flexBasis = `${width}px`; document.documentElement.style.zoom = String(zoom);
+          const list = el.querySelector(".dock-list"), head = el.querySelector(".dock-head");
+          const cells = [...el.querySelectorAll(".uwd-row .uwd-cell")].map((c) => c.getBoundingClientRect());
+          const box = el.getBoundingClientRect();
+          return { over: list.scrollWidth - list.clientWidth, head: head.getBoundingClientRect().height / zoom, outside: cells.filter((c) => c.right > box.right + 1 || c.left < box.left - 1).length };
+        }, { width, zoom });
+        assert(m.over <= 1 && m.head <= 36 && m.outside === 0, `${width}px ×${zoom}: ${JSON.stringify(m)}`);
+        if (process.env.E2E_SHOTS) await v.locator(".usage-widget").screenshot({ path: `${process.env.E2E_SHOTS}/uwd-${width}-${zoom}.png` });
+      }
+      await v.evaluate(() => (document.documentElement.style.zoom = ""));
       await v.close();
     });
   }

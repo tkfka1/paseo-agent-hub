@@ -237,3 +237,25 @@ html[data-phone-dock] .app-shell[data-route="dashboard"] .hk-main__body { paddin
 .uwd-row.stale .dock-title { color: var(--muted); }
 .uwd-problem { flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .pd-body .uwd-problem { font-size: 12.5px; padding: 2px 8px; }
+
+/* 사용량 widget at any width (made narrow, or a bigger 글자 크기): the title row stays one line, the
+   names give way first (cut with …), then the cells get smaller; nothing scrolls sideways. */
+/* On the list, not the box: inline-size containment would give a folded box (width: auto) no width. */
+.usage-widget > .dock-list { container: uwd / inline-size; }
+.dock.usage-widget .dock-head, .dock.usage-widget .dock-count, .uwd-top { white-space: nowrap; }
+.dock.usage-widget .dock-head { min-width: 0; }
+.dock.usage-widget .uwd-top { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.dock.usage-widget .dock-list { overflow-x: hidden; }
+.uwd-row > .plogo-mark, .uwd-row > .plogo { flex: none; }
+@container uwd (max-width: 250px) {
+  .uwd-cols > span, .uwd-cell { width: 34px; }
+  .uwd-cell { font-size: 10px; }
+  .uwd-row, .uwd-cols { gap: 3px; }
+}
+@container uwd (max-width: 190px) {
+  /* Only the logo tells the tool; the name is in the row's tooltip. */
+  .uwd-row .dock-title { display: none; }
+  .uwd-cols > span:first-child { flex: 0 0 14px; }
+  .uwd-row, .uwd-cols { justify-content: space-between; }
+  .uwd-cols > span, .uwd-cell { width: 30px; }
+}
