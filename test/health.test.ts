@@ -94,6 +94,33 @@ test("concurrent probes share one in-flight storage read", async () => {
   ]);
 });
 
+test("a timed-out probe keeps the single-flight gate until the hung read settles and does not start another query", async () => {
+  const gate = deferred<undefined>();
+  let calls = 0;
+  const failures: Array<{ code: string; error: unknown }> = [];
+  const storage = storageWithGet((() => {
+    calls++;
+    return gate.promise;
+  }) as Storage["get"]);
+  const probe = createReadinessProbe(storage, { timeoutMs: 40, onFailure: (f) => failures.push(f) });
+
+  assert.deepEqual(await probe.check(), { ok: false, storage: "secret-db", error: "storage_timeout" });
+  assert.equal(calls, 1);
+  assert.equal(failures.length, 1);
+
+  // A later sequential poll while the same read is still hung returns immediately, starts no query and logs no duplicate.
+  const started = performance.now();
+  assert.deepEqual(await probe.check(), { ok: false, storage: "secret-db", error: "storage_timeout" });
+  assert.ok(performance.now() - started < 30, "the poll returns immediately instead of waiting another timeout");
+  assert.equal(calls, 1, "the hung read remains the single-flight gate");
+  assert.equal(failures.length, 1, "the timeout is logged once per hung read");
+
+  gate.resolve(undefined);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(await probe.check(), { ok: true, storage: "secret-db" }, "after the old read settles a fresh probe runs");
+  assert.equal(calls, 2);
+});
+
 test("/readyz returns 200 with no-store and a useful body", async () => {
   const app = Fastify();
   await registerReadyzRoute(app, { storage: memoryStorage() });

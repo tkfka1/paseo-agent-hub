@@ -101,7 +101,8 @@ jobs:
       - name: Soak test
         run: |
           set +e
-          npm run test:soak > soak-report.json 2> soak-report.stderr.log
+          # Invoke node directly so stdout is pure JSON without npm's script banner.
+          node scripts/soak-test.mjs > soak-report.json 2> soak-report.stderr.log
           status=$?
           cat soak-report.json
           cat soak-report.stderr.log >&2

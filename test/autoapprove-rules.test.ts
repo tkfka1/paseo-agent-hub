@@ -140,6 +140,35 @@ test("rule mutations do not change memory when persistence fails", async () => {
   assert.deepEqual(await inner.get("autoApprove"), []);
 });
 
+test("rule mutations commit memory and disk together when persistence reports a committed write failure", async () => {
+  const inner = memoryStorage();
+  const storage: Storage = {
+    kind: "committed-faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      await inner.set(key, value);
+      if (key === "autoApprove") throw Object.assign(new Error("directory sync failed"), { committed: true });
+    },
+  };
+  const h = harness(storage);
+  await h.app.start();
+
+  const added = await h.app.add({ scope: { type: "all" }, tool: "Read" });
+  assert.deepEqual(h.app.list().rules.map((r) => r.id), [added.id]);
+  assert.deepEqual((await inner.get<AutoRule[]>("autoApprove"))?.map((r) => r.id), [added.id]);
+
+  await h.app.update(added.id, { enabled: false });
+  assert.equal(h.app.list().rules[0].enabled, false);
+  assert.equal((await inner.get<AutoRule[]>("autoApprove"))?.[0].enabled, false);
+
+  await h.app.remove(added.id);
+  assert.deepEqual(h.app.list().rules, []);
+  assert.deepEqual(await inner.get<AutoRule[]>("autoApprove"), []);
+  assert.ok(h.warnings.filter((w) => /committed/.test(w)).length >= 3);
+});
+
 test("an approved request writes a log entry with the rule, agent, tool and summary", async () => {
   const storage = memoryStorage();
   await storage.set("autoApprove", [storedRule()]);

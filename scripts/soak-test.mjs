@@ -352,8 +352,8 @@ function warmupWebSocket(base, signal) {
 }
 
 async function waitForReady(handle, signal) {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + READY_TIMEOUT_MS;
+  while (performance.now() < deadline) {
     if (signal.aborted) throw new Error(`soak aborted before hub ready: ${errorMessage(signal.reason)}`);
     const spawnError = handle.getSpawnError();
     if (spawnError) throw new Error(`failed to spawn throwaway hub: ${errorMessage(spawnError)}`);
@@ -475,27 +475,28 @@ try {
   let samplerErrors = 0;
   let samplerTimer = null;
   let samplerStopped = false;
+  let samplerInFlight = null;
   let deadlineTimer = null;
 
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const deadlineAt = startedAt + config.durationMs;
 
   const workers = Array.from({ length: config.concurrency }, async () => {
-    while (!runAbort.signal.aborted && Date.now() < deadlineAt) {
-      const remaining = deadlineAt - Date.now();
-      if (remaining <= 0) break;
+    while (!runAbort.signal.aborted && performance.now() < deadlineAt) {
       const requestAbort = new AbortController();
       const onRunAbort = () => requestAbort.abort(runAbort.signal.reason);
       if (runAbort.signal.aborted) onRunAbort();
       else runAbort.signal.addEventListener("abort", onRunAbort, { once: true });
       const requestTimer = setTimeout(
-        () => requestAbort.abort(new Error(`HTTP request timed out after ${Math.min(HTTP_REQUEST_TIMEOUT_MS, remaining)}ms`)),
-        Math.max(1, Math.min(HTTP_REQUEST_TIMEOUT_MS, remaining)),
+        () => requestAbort.abort(new Error(`HTTP request timed out after ${HTTP_REQUEST_TIMEOUT_MS}ms`)),
+        HTTP_REQUEST_TIMEOUT_MS,
       );
       try {
+        // Once the deadline passes no new requests start, but in-flight requests are allowed to
+        // settle so the server never sees an aborted half-written response on the normal path.
         const response = await fetch(`${base}/api/state`, { headers: auth, signal: requestAbort.signal });
         const body = await response.arrayBuffer();
-        if (runAbort.signal.aborted || Date.now() >= deadlineAt) break;
+        if (runAbort.signal.aborted) break;
         httpBytes += body.byteLength;
         httpRequests++;
         if (!response.ok) {
@@ -503,7 +504,7 @@ try {
           recordError(errorSamples, "http", new Error(`status ${response.status}`));
         }
       } catch (error) {
-        if (runAbort.signal.aborted || Date.now() >= deadlineAt) break;
+        if (runAbort.signal.aborted) break;
         httpRequests++;
         httpErrors++;
         recordError(errorSamples, "http", error);
@@ -511,7 +512,7 @@ try {
         clearTimeout(requestTimer);
         runAbort.signal.removeEventListener("abort", onRunAbort);
       }
-      const pause = Math.min(20, deadlineAt - Date.now());
+      const pause = Math.min(20, deadlineAt - performance.now());
       if (pause > 0 && !runAbort.signal.aborted) await delay(pause, runAbort.signal);
     }
   });
@@ -548,16 +549,16 @@ try {
         if (pingTimer) clearTimeout(pingTimer);
         pingTimer = null;
         if (finishing || closed || !connected) return;
-        const due = Date.now() + wait;
+        const due = performance.now() + wait;
         if (due >= deadlineAt - 100) return;
         pingTimer = setTimeout(() => {
           pingTimer = null;
           sendPing();
-        }, Math.max(0, due - Date.now()));
+        }, Math.max(0, due - performance.now()));
       };
       const sendPing = () => {
         if (finishing || closed || !connected || inFlight) return;
-        const remaining = deadlineAt - Date.now();
+        const remaining = deadlineAt - performance.now();
         if (remaining <= 100) return;
         const id = `${index}-${++pingSeq}`;
         wsPings++;
@@ -578,7 +579,7 @@ try {
           if (finishing || closed) return;
           const missing = inFlight;
           inFlight = null;
-          if (Date.now() >= deadlineAt - 20) return;
+          if (performance.now() >= deadlineAt - 20) return;
           wsMissedPings++;
           wsErrors++;
           recordError(errorSamples, "ws-pong", new Error(`no pong for ${missing.id} within ${wait}ms`));
@@ -629,11 +630,11 @@ try {
         } catch (error) {
           recordError(errorSamples, "ws-terminate", error);
         }
-      }, Math.max(1, Math.min(WS_CONNECT_TIMEOUT_MS, deadlineAt - Date.now())));
+      }, Math.max(1, Math.min(WS_CONNECT_TIMEOUT_MS, deadlineAt - performance.now())));
 
       ws.on("open", () => {
         clearConnectTimer();
-        if (finishing || closed || Date.now() >= deadlineAt) {
+        if (finishing || closed || performance.now() >= deadlineAt) {
           close();
           return;
         }
@@ -706,50 +707,71 @@ try {
 
   const samplerIntervalMs = Math.max(200, Math.min(5_000, Math.floor(config.durationMs / 4)));
   const sampleMetrics = async () => {
-    if (samplerStopped) return;
     try {
       const sample = await fetchMetrics(base, allowAbsentWs, runAbort.signal);
-      if (!samplerStopped) {
+      if (!samplerStopped && !runAbort.signal.aborted) {
         samples.push({
-          atMs: Date.now() - startedAt,
+          atMs: performance.now() - startedAt,
           heapMb: round1(sample.heap / 1_048_576),
           rssMb: round1(sample.rss / 1_048_576),
           ws: sample.ws,
         });
       }
     } catch (error) {
-      if (!samplerStopped && !runAbort.signal.aborted) {
+      if (!runAbort.signal.aborted) {
         samplerErrors++;
         recordError(samplingErrorSamples, "metrics-sample", error);
       }
     }
-    if (!samplerStopped && !runAbort.signal.aborted) samplerTimer = setTimeout(sampleMetrics, samplerIntervalMs);
   };
-  samplerTimer = setTimeout(sampleMetrics, samplerIntervalMs);
+  const scheduleSample = (waitMs) => {
+    if (samplerStopped || runAbort.signal.aborted) return;
+    samplerTimer = setTimeout(() => {
+      samplerTimer = null;
+      if (samplerStopped || runAbort.signal.aborted) return;
+      samplerInFlight = sampleMetrics().finally(() => {
+        samplerInFlight = null;
+        if (!samplerStopped && !runAbort.signal.aborted) scheduleSample(samplerIntervalMs);
+      });
+    }, waitMs);
+  };
+  const stopSampling = () => {
+    samplerStopped = true;
+    if (samplerTimer) clearTimeout(samplerTimer);
+    samplerTimer = null;
+  };
+  scheduleSample(samplerIntervalMs);
 
   const closeSockets = () => {
     for (const control of socketControls) control.close();
   };
-  deadlineTimer = setTimeout(() => {
-    if (!runAbort.signal.aborted) runAbort.abort(new Error("soak deadline reached"));
+  const stopTrafficAtDeadline = () => {
+    deadlineTimer = null;
+    const remaining = deadlineAt - performance.now();
+    if (remaining > 0) {
+      deadlineTimer = setTimeout(stopTrafficAtDeadline, Math.ceil(remaining));
+      return;
+    }
+    // Stop scheduling new samples and close WebSockets, but let in-flight HTTP/metrics
+    // responses settle instead of aborting them into half-written server sockets.
+    stopSampling();
     closeSockets();
-  }, Math.max(0, deadlineAt - Date.now()));
+  };
+  deadlineTimer = setTimeout(stopTrafficAtDeadline, Math.max(0, Math.ceil(deadlineAt - performance.now())));
 
   await Promise.all(workers);
-  const elapsedMs = Date.now() - startedAt;
-  samplerStopped = true;
-  if (samplerTimer) clearTimeout(samplerTimer);
-  samplerTimer = null;
+  const elapsedMs = performance.now() - startedAt;
+  stopSampling();
   if (deadlineTimer) clearTimeout(deadlineTimer);
   deadlineTimer = null;
-  if (!runAbort.signal.aborted) runAbort.abort(new Error("soak traffic finished"));
   closeSockets();
   await Promise.all(sockets);
+  if (samplerInFlight) await samplerInFlight;
 
   // Poll briefly for the server to process socket closes and drain hub_ws_connections.
   let drained = await fetchMetrics(base, allowAbsentWs, undefined);
-  const drainDeadline = Date.now() + DRAIN_TIMEOUT_MS;
-  while (drained.ws !== 0 && Date.now() < drainDeadline) {
+  const drainDeadline = performance.now() + DRAIN_TIMEOUT_MS;
+  while (drained.ws !== 0 && performance.now() < drainDeadline) {
     await delay(100);
     drained = await fetchMetrics(base, allowAbsentWs, undefined);
   }

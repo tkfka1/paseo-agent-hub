@@ -17,9 +17,11 @@ import type { BoardStore } from "./boards.js";
 import { tailOf } from "./hostOps.js";
 import type { HostManager } from "./hostManager.js";
 import { questionText, quotaOf, type AgentView } from "./views.js";
-import type { Storage } from "./storage.js";
+import { RestoreGate } from "./restoreGate.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
 import { recordAudit, type AuditLog } from "./audit.js";
+import { formatError } from "./autoapprove.js";
 
 /** The fields of a pending permission the controller reads. */
 type PermissionLike = { id: string; kind?: string; name?: string; title?: string };
@@ -51,8 +53,10 @@ export class FavoritesController {
   private last = new Map<string, string>();
   private detach: (() => void) | null = null;
   private stopped = false;
+  private readonly inFlight = new Set<Promise<unknown>>();
   /** Bumped on reload so in-flight controller work does not mutate restored state. */
   private generation = 0;
+  private configQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly manager: HostManager,
@@ -60,8 +64,52 @@ export class FavoritesController {
     private readonly onChange: () => void,
     private readonly storage?: Storage,
     private readonly records?: RecordStore,
-    private readonly audit?: AuditLog,
-  ) {}
+    gateOrAudit: RestoreGate | AuditLog = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
+    audit?: AuditLog,
+  ) {
+    // Backwards-compatible with both constructor contracts: callers may pass the shared restore
+    // gate in the 6th position (hub wiring/restore tests) or an audit log there (audit tests).
+    if (gateOrAudit instanceof RestoreGate) {
+      this.gate = gateOrAudit;
+      this.audit = audit;
+    } else {
+      this.gate = new RestoreGate();
+      this.audit = gateOrAudit;
+    }
+  }
+
+  private readonly gate: RestoreGate;
+  private readonly audit?: AuditLog;
+
+  private warnSafe(msg: string, extra?: object): void {
+    try {
+      if (this.warn) this.warn(msg, extra);
+      else console.warn(`[controller] ${msg}`, extra);
+    } catch (error) {
+      try {
+        console.error(`[controller] ${msg}`, extra, `(warning handler failed: ${formatError(error)})`);
+      } catch {
+        // Reporting failed; avoid throwing from an event/cleanup path.
+      }
+    }
+  }
+
+  private clearTransient(): void {
+    for (const entry of this.alerts.values()) clearTimeout(entry.timer);
+    this.alerts.clear();
+    this.lastPerms.clear();
+    this.handled.clear();
+    this.autoRounds.clear();
+    this.busy.clear();
+    this.last.clear();
+  }
+
+  /** Invalidates in-flight controller work before the backup import writes restored state. */
+  beginRestore(): void {
+    this.generation += 1;
+    this.clearTransient();
+  }
 
   private async readState(): Promise<void> {
     if (!this.storage) return;
@@ -80,26 +128,38 @@ export class FavoritesController {
 
   /** Restores what was waiting and the log (they survive restarts and deploys) and the settings. */
   async load(): Promise<void> {
+    await this.configQueue;
     await this.readState();
   }
 
   /** Re-reads restored state, clears stale transient work, and tells browsers (used after a restore). */
   async reload(): Promise<void> {
     this.generation += 1;
-    for (const entry of this.alerts.values()) clearTimeout(entry.timer);
-    this.alerts.clear();
-    this.lastPerms.clear();
-    this.handled.clear();
-    this.autoRounds.clear();
-    this.busy.clear();
-    this.last.clear();
+    this.clearTransient();
+    await this.configQueue;
     await this.readState();
     this.onChange();
   }
 
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.inFlight.add(task);
+    void task.then(
+      () => this.inFlight.delete(task),
+      () => this.inFlight.delete(task),
+    );
+    return task;
+  }
+
   private saveState(): void {
     this.log = this.log.slice(-LOG_MAX);
-    void this.storage?.set(STATE_KEY, { pending: this.pending, log: this.log }).catch(() => {});
+    if (!this.storage || this.stopped) return;
+    const generation = this.generation;
+    const snapshot = { pending: this.pending, log: this.log };
+    const write = this.gate.runIfOpen(async () => {
+      if (this.stopped || generation !== this.generation) return;
+      await this.storage!.set(STATE_KEY, snapshot);
+    });
+    if (write) this.track(write);
   }
   private changed(): void {
     this.saveState();
@@ -109,11 +169,21 @@ export class FavoritesController {
   getConfig(): FavoritesConfig {
     return structuredClone(this.config);
   }
-  async setConfig(patch: Partial<FavoritesConfig>): Promise<FavoritesConfig> {
-    this.config = { ...this.config, ...patch };
-    await this.storage?.set(CONFIG_KEY, this.config);
-    this.onChange();
-    return this.getConfig();
+  setConfig(patch: Partial<FavoritesConfig>): Promise<FavoritesConfig> {
+    return this.gate.run(() => {
+      const operation = this.configQueue.then(async () => {
+        const next = { ...this.config, ...patch };
+        if (this.storage) await commitStorageWrite("controller config write", () => this.storage!.set(CONFIG_KEY, next), this.warn);
+        this.config = next;
+        this.onChange();
+        return this.getConfig();
+      });
+      this.configQueue = operation.then(
+        () => undefined,
+        () => undefined,
+      );
+      return operation;
+    });
   }
 
   start(): void {
@@ -129,7 +199,9 @@ export class FavoritesController {
       const { favorites } = this.boards.get();
       const finished = before === "running" && view.status !== "running";
       // Agents the hub talks to (chat tabs, alert receivers) may answer with ```hub blocks.
-      if (finished && this.hubAgents().has(key)) void this.process(key);
+      if (finished && this.hubAgents().has(key)) {
+        void this.process(key).catch((error) => this.warnSafe("controller process failed", { key, error: formatError(error) }));
+      }
       if (!favorites.includes(key) || before === undefined) return;
       const failed = view.status === "error" || (view.requiresAttention && view.attentionReason === "error");
       const quota = finished ? (view.quota ?? quotaOf(view.preview?.role === "assistant" ? view.preview.text : "", view.preview?.at ?? null)) : null;
@@ -157,13 +229,15 @@ export class FavoritesController {
     };
   }
 
-  /** Stops listening for agent updates and cancels pending batched alerts during shutdown. */
-  stop(): void {
+  /** Stops listening/starting work, cancels alert timers and drains in-flight work before storage closes. */
+  async stop(): Promise<void> {
     this.stopped = true;
     this.detach?.();
     this.detach = null;
     for (const entry of this.alerts.values()) clearTimeout(entry.timer);
     this.alerts.clear();
+    await Promise.all([...this.inFlight]);
+    await this.configQueue;
   }
 
   state(): { pending: PendingAction[]; log: LogEntry[]; config: FavoritesConfig } {
@@ -189,7 +263,12 @@ export class FavoritesController {
   private queueAlert(view: AgentView, kind: keyof Route["kinds"], line: string): void {
     if (this.stopped) return;
     for (const c of new Set(this.routesFrom(`${view.hostId}:${view.id}`).filter((r) => r.kinds[kind]).map((r) => r.to))) {
-      const entry = this.alerts.get(c) ?? { lines: [], timer: setTimeout(() => void this.flushAlerts(c), ALERT_BATCH_MS) };
+      const entry = this.alerts.get(c) ?? {
+        lines: [],
+        timer: setTimeout(() => {
+          this.track(this.flushAlerts(c).catch((error) => this.warnSafe("controller alert failed", { controller: c, error: formatError(error) })));
+        }, ALERT_BATCH_MS),
+      };
       entry.lines.push(line);
       this.alerts.set(c, entry);
     }
@@ -197,11 +276,16 @@ export class FavoritesController {
   private async flushAlerts(controllerKey: string): Promise<void> {
     const entry = this.alerts.get(controllerKey);
     this.alerts.delete(controllerKey);
-    if (!entry?.lines.length) return;
-    const ref = this.controllerRef(controllerKey);
-    if (!ref) return;
-    const text = `${ALERT_PREFIX}\n${entry.lines.join("\n")}\n\n${HUB_HINT}`;
-    await this.manager.connection(ref.hostId).send(ref.agentId, text, { activeTurnBehavior: "queue" }).catch(() => {});
+    if (this.stopped || !entry?.lines.length) return;
+    try {
+      const ref = this.controllerRef(controllerKey);
+      if (!ref) return;
+      const text = `${ALERT_PREFIX}\n${entry.lines.join("\n")}\n\n${HUB_HINT}`;
+      await this.manager.connection(ref.hostId).send(ref.agentId, text, { activeTurnBehavior: "queue" });
+    } catch (error) {
+      // The host or controller may have been removed while the alert batch was waiting.
+      this.warnSafe("controller alert failed", { controller: controllerKey, error: formatError(error) });
+    }
   }
 
   /** The agent's reply since its last user message (streamed chunks joined), and that message. */
@@ -331,99 +415,119 @@ export class FavoritesController {
 
   /** Reads the controller's last reply and acts on its hub blocks. */
   async process(key: string): Promise<void> {
-    const ref = this.controllerRef(key);
-    if (!ref || this.busy.has(key)) return;
-    const generation = this.generation;
-    this.busy.add(key);
-    try {
-      const { reply, userText, sig } = await this.lastExchange(ref.hostId, ref.agentId);
-      if (generation !== this.generation) return;
-      if (!reply || sig === this.handled.get(key)) return;
-      this.handled.set(key, sig);
-      // Turns the hub started (results, alerts) count toward the automatic-round cap.
-      const fromHub = userText.startsWith(RESULT_PREFIX) || userText.startsWith(ALERT_PREFIX);
-      const rounds = fromHub ? (this.autoRounds.get(key) ?? 0) + 1 : 0;
-      this.autoRounds.set(key, rounds);
-      const { ops, errors } = parseOps(reply);
-      if (!ops.length && !errors.length) return;
-      const results: string[] = errors.map((e) => `오류: ${e}`);
-      for (const op of ops) {
-        let summary: string;
-        try {
-          summary = this.describe(op, key);
-        } catch (e) {
-          results.push(`오류: ${(e as Error).message}`);
-          continue;
-        }
-        if (WRITE_OPS.has(op.op)) {
-          const target = "agent" in op ? this.resolve(op.agent, key) : null;
-          // An auto-allow rule runs it now, unless the hub is already deep in an automatic chain.
-          if (target && rounds < MAX_AUTO_ROUNDS && ruleAllows(this.config.rules, op.op, `${target.hostId}:${target.id}`, key)) {
-            let result: string;
-            try {
-              result = await this.run(op, key, { actor: "controller", source: "controller-rule" });
-            } catch (e) {
-              result = `실패: ${(e as Error).message}`;
-            }
-            if (generation !== this.generation) return;
-            this.log.push({ at: new Date().toISOString(), summary, result, from: key, by: "rule" });
-            results.push(`${summary} → ${result} (자동 허용 규칙)`);
-          } else {
-            this.pending.push({ id: randomUUID().slice(0, 8), op, summary, at: new Date().toISOString(), from: key });
-            results.push(`${summary} → 사용자 확인을 기다립니다`);
-          }
-        } else if (rounds >= MAX_AUTO_ROUNDS) {
-          results.push(`${summary} → 자동 조회가 너무 많아 멈췄습니다. 사용자 메시지를 기다리세요.`);
-        } else {
+    if (this.stopped) return;
+    // Captured before waiting on the gate: a call queued behind a restore is stale and must not
+    // act on the restored controller state using its pre-restore key/reply.
+    const requestedGeneration = this.generation;
+    return this.track(this.gate.run(async () => {
+      if (this.stopped || requestedGeneration !== this.generation) return;
+      const hubAgents = this.hubAgents();
+      if (hubAgents.size > 0 && !hubAgents.has(key)) return;
+      const ref = this.controllerRef(key);
+      if (!ref || this.busy.has(key)) return;
+      const generation = this.generation;
+      this.busy.add(key);
+      try {
+        const { reply, userText, sig } = await this.lastExchange(ref.hostId, ref.agentId);
+        if (this.stopped || generation !== this.generation) return;
+        if (!reply || sig === this.handled.get(key)) return;
+        this.handled.set(key, sig);
+        // Turns the hub started (results, alerts) count toward the automatic-round cap.
+        const fromHub = userText.startsWith(RESULT_PREFIX) || userText.startsWith(ALERT_PREFIX);
+        const rounds = fromHub ? (this.autoRounds.get(key) ?? 0) + 1 : 0;
+        this.autoRounds.set(key, rounds);
+        const { ops, errors } = parseOps(reply);
+        if (!ops.length && !errors.length) return;
+        const results: string[] = errors.map((e) => `오류: ${e}`);
+        for (const op of ops) {
+          let summary: string;
           try {
-            results.push(`${summary}:\n${await this.run(op, key)}`);
+            summary = this.describe(op, key);
           } catch (e) {
-            results.push(`${summary} → 실패: ${(e as Error).message}`);
+            results.push(`오류: ${(e as Error).message}`);
+            continue;
           }
-          if (generation !== this.generation) return;
+          if (WRITE_OPS.has(op.op)) {
+            const target = "agent" in op ? this.resolve(op.agent, key) : null;
+            // An auto-allow rule runs it now, unless the hub is already deep in an automatic chain.
+            if (target && rounds < MAX_AUTO_ROUNDS && ruleAllows(this.config.rules, op.op, `${target.hostId}:${target.id}`, key)) {
+              let result: string;
+              try {
+                result = await this.run(op, key, { actor: "controller", source: "controller-rule" });
+              } catch (e) {
+                result = `실패: ${(e as Error).message}`;
+              }
+              if (this.stopped || generation !== this.generation) return;
+              this.log.push({ at: new Date().toISOString(), summary, result, from: key, by: "rule" });
+              results.push(`${summary} → ${result} (자동 허용 규칙)`);
+            } else {
+              this.pending.push({ id: randomUUID().slice(0, 8), op, summary, at: new Date().toISOString(), from: key });
+              results.push(`${summary} → 사용자 확인을 기다립니다`);
+            }
+          } else if (rounds >= MAX_AUTO_ROUNDS) {
+            results.push(`${summary} → 자동 조회가 너무 많아 멈췄습니다. 사용자 메시지를 기다리세요.`);
+          } else {
+            try {
+              results.push(`${summary}:\n${await this.run(op, key)}`);
+            } catch (e) {
+              results.push(`${summary} → 실패: ${(e as Error).message}`);
+            }
+            if (this.stopped || generation !== this.generation) return;
+          }
         }
+        if (this.stopped || generation !== this.generation) return;
+        // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
+        const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
+        if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) {
+          await this.report(key, results).catch((error) => this.warnSafe("controller report failed", { key, error: formatError(error) }));
+        }
+        if (this.stopped || generation !== this.generation) return;
+        this.changed();
+      } finally {
+        // Only clear our own busy mark: a restore may have bumped the generation and a newer call may own it.
+        if (generation === this.generation) this.busy.delete(key);
       }
-      if (generation !== this.generation) return;
-      // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
-      const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
-      if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) await this.report(key, results);
-      if (generation !== this.generation) return;
-      this.changed();
-    } finally {
-      this.busy.delete(key);
-    }
+    }));
   }
 
   /** The user's 실행 / 취소 on a pending action. */
   async decide(id: string, run: boolean, meta?: { actor?: string; ip?: string }): Promise<string> {
-    const generation = this.generation;
-    const at = this.pending.findIndex((p) => p.id === id);
-    if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
-    const [action] = this.pending.splice(at, 1);
-    let result: string;
-    if (!run) result = "사용자가 취소함";
-    else
-      try {
-        result = await this.run(action.op, action.from, { actor: meta?.actor ?? "controller", ...(meta?.ip ? { ip: meta.ip } : {}), source: "user" });
-      } catch (e) {
-        result = `실패: ${(e as Error).message}`;
+    if (this.stopped) throw Object.assign(new Error("종료 중입니다"), { statusCode: 503 });
+    return this.track(this.gate.run(async () => {
+      if (this.stopped) throw Object.assign(new Error("종료 중입니다"), { statusCode: 503 });
+      const generation = this.generation;
+      const at = this.pending.findIndex((p) => p.id === id);
+      if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
+      const [action] = this.pending.splice(at, 1);
+      let result: string;
+      if (!run) result = "사용자가 취소함";
+      else
+        try {
+          result = await this.run(action.op, action.from, { actor: meta?.actor ?? "controller", ...(meta?.ip ? { ip: meta.ip } : {}), source: "user" });
+        } catch (e) {
+          result = `실패: ${(e as Error).message}`;
+        }
+      if (this.stopped || generation !== this.generation) return result;
+      this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from, by: "user" });
+      this.changed();
+      // Report once that controller's last pending decision is made, so it hears everything together.
+      if (!this.stopped && !this.pending.some((p) => p.from === action.from)) {
+        const done = this.log.slice(-10).filter((l) => l.from === action.from && Date.parse(l.at) >= Date.parse(action.at));
+        await this.report(action.from, done.map((l) => `${l.summary} → ${l.result}`)).catch(() => {});
       }
-    if (generation !== this.generation) return result;
-    this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from, by: "user" });
-    this.changed();
-    // Report once that controller's last pending decision is made, so it hears everything together.
-    if (!this.pending.some((p) => p.from === action.from)) {
-      const done = this.log.slice(-10).filter((l) => l.from === action.from && Date.parse(l.at) >= Date.parse(action.at));
-      await this.report(action.from, done.map((l) => `${l.summary} → ${l.result}`)).catch(() => {});
-    }
-    return result;
+      return result;
+    }));
   }
 
   /** "모두 실행": runs every waiting request (of one controller, or all), in order. */
   async decideAll(run: boolean, from?: string, meta?: { actor?: string; ip?: string }): Promise<number> {
-    const ids = this.pending.filter((p) => !from || p.from === from).map((p) => p.id);
-    for (const id of ids) await this.decide(id, run, meta).catch(() => "");
-    return ids.length;
+    if (this.stopped) return 0;
+    return this.track(this.gate.run(async () => {
+      if (this.stopped) return 0;
+      const ids = this.pending.filter((p) => !from || p.from === from).map((p) => p.id);
+      for (const id of ids) await this.decide(id, run, meta).catch(() => "");
+      return ids.length;
+    }));
   }
 
   /** Drops what one controller (or, without a key, every controller) had waiting. */

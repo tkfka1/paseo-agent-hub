@@ -31,22 +31,23 @@ const MAX_KEYS = 100;
 const MAX_DEPTH = 5;
 /** Key names whose values are never written to the audit trail. */
 const SENSITIVE_KEY =
-  /token|password|passwd|secret|authorization|cookie|connection|api[-_]?key|credential|private[-_]?key|passphrase|dsn|bearer|session|url|(^|[_.-])auth($|[_.-])/i;
+  /token|password|passwd|pwd|secret|authorization|cookie|connection|api[-_]?key|access[-_]?key|secret[-_]?key|credential|private[-_]?key|passphrase|dsn|bearer|session|url|(^|[_.-])auth($|[_.-])/i;
 
 /** A Bearer/Basic token or credential embedded in free text. */
 const VALUE_SECRET_PATTERNS: Array<[RegExp, string]> = [
   // scheme://userinfo@host (connection URLs and DSNs)
   [/\b([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi, `$1${REDACTED}@`],
-  // Authorization header values in free text
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi, `$1 ${REDACTED}`],
-  // key=value / key: value secrets (query strings, env-like strings, JDBC options)
+  // Authorization header values in free text (any non-empty credential, even short ones)
+  [/\b(Bearer|Basic)\s+[^\s,;"'<>)\]}]+/gi, `$1 ${REDACTED}`],
+  // key=value / key: value secrets (query strings, env-like strings, JDBC options).
+  // `_`, `-`, and start-of-string count as separators so client_secret/access_token match.
   [
-    /\b(password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential|authorization|auth|dsn|connection|session|cookie)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&;,\]]+)/gi,
+    /(?<![A-Za-z0-9])(password|passwd|pwd|token|secret[_-]?key|client[_-]?secret|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|access[_-]?key|private[_-]?key|bearer|credential|authorization|auth|dsn|connection|session|cookie)(?![A-Za-z0-9])(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&;,\]]+)/gi,
     `$1$2${REDACTED}`,
   ],
-  // command-line flags such as --token secret
+  // command-line flags such as --token secret or --client-secret secret
   [
-    /(^|[\s"'=])(--?(?:password|passwd|token|secret|api[-_]?key|access[-_]?key|private[-_]?key|auth|credential|bearer)\s+)(?:"[^"]*"|'[^']*'|[^\s&;]+)/gi,
+    /(^|[\s"'=])(--?(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pwd|token|secret[_-]?key|secret|api[_-]?key|access[_-]?key|private[_-]?key|auth|credential|bearer)\s+)(?:"[^"]*"|'[^']*'|[^\s&;]+)/gi,
     `$1$2${REDACTED}`,
   ],
   // common token shapes (API keys, GitHub tokens, Slack tokens, JWTs)
@@ -245,6 +246,8 @@ export class AuditLog {
   /** Bumped on every local change so unchanged/empty flushes do not write and failed writes can retry. */
   private revision = 0;
   private savedRevision = 0;
+  /** Fail closed after an unreadable/corrupt initial load so pending records cannot overwrite stored history. */
+  private loadFailed = false;
 
   constructor(
     private readonly storage: Storage,
@@ -263,25 +266,11 @@ export class AuditLog {
     }
   }
 
-  async load(): Promise<void> {
-    this.revision = 0;
-    this.savedRevision = 0;
-    let raw: unknown;
-    try {
-      raw = await this.storage.get<unknown>(AUDIT_KEY);
-    } catch (error) {
-      this.warnSafe("audit log could not be loaded; starting empty", { error: safeErrorText(error) });
-      this.entries = [];
-      return;
-    }
-    if (raw === undefined || raw === null) {
-      this.entries = [];
-      return;
-    }
+  private parseStored(raw: unknown): { ok: true; entries: AuditEntry[] } | { ok: false } {
+    if (raw === undefined || raw === null) return { ok: true, entries: [] };
     if (!Array.isArray(raw)) {
       this.warnSafe("audit log ignored: stored value is not an array", { type: typeof raw });
-      this.entries = [];
-      return;
+      return { ok: false };
     }
     const valid: AuditEntry[] = [];
     let invalid = 0;
@@ -292,14 +281,46 @@ export class AuditLog {
         invalid += 1;
       }
     }
-    if (invalid > 0) this.warnSafe("audit log entries ignored: invalid stored record", { dropped: invalid });
+    if (invalid > 0) {
+      this.warnSafe("audit log could not be loaded: invalid stored record", { dropped: invalid });
+      return { ok: false };
+    }
     if (valid.length > AUDIT_LIMIT) {
       const dropped = valid.length - AUDIT_LIMIT;
-      this.entries = valid.slice(-AUDIT_LIMIT);
       this.warnSafe("audit log trimmed to the newest entries", { dropped, kept: AUDIT_LIMIT });
-    } else {
-      this.entries = valid;
+      return { ok: true, entries: valid.slice(-AUDIT_LIMIT) };
     }
+    return { ok: true, entries: valid };
+  }
+
+  async load(): Promise<void> {
+    this.revision = 0;
+    this.savedRevision = 0;
+    let raw: unknown;
+    try {
+      raw = await this.storage.get<unknown>(AUDIT_KEY);
+    } catch (error) {
+      this.loadFailed = true;
+      this.warnSafe("audit log could not be loaded; starting empty", { error: safeErrorText(error) });
+      this.entries = [];
+      return;
+    }
+    let parsed: { ok: true; entries: AuditEntry[] } | { ok: false };
+    try {
+      parsed = this.parseStored(raw);
+    } catch (error) {
+      this.loadFailed = true;
+      this.warnSafe("audit log could not be loaded; starting empty", { error: safeErrorText(error) });
+      this.entries = [];
+      return;
+    }
+    if (!parsed.ok) {
+      this.loadFailed = true;
+      this.entries = [];
+      return;
+    }
+    this.loadFailed = false;
+    this.entries = parsed.entries;
   }
 
   list(limit = 200): AuditEntry[] {
@@ -370,17 +391,49 @@ export class AuditLog {
     }
   }
 
+  /** Retries the initial read before the first save; never overwrites stored data that was not loaded. */
+  private async tryLoadForSave(): Promise<boolean> {
+    let raw: unknown;
+    try {
+      raw = await this.storage.get<unknown>(AUDIT_KEY);
+    } catch (error) {
+      this.warnSafe("audit log could not be loaded; preserving stored audit data", { error: safeErrorText(error) });
+      return false;
+    }
+    let parsed: { ok: true; entries: AuditEntry[] } | { ok: false };
+    try {
+      parsed = this.parseStored(raw);
+    } catch (error) {
+      this.warnSafe("audit log save skipped: stored audit data could not be read", { error: safeErrorText(error) });
+      return false;
+    }
+    if (!parsed.ok) return false;
+    this.loadFailed = false;
+    const merged = [...parsed.entries, ...this.entries];
+    this.entries = merged.length > AUDIT_LIMIT ? merged.slice(-AUDIT_LIMIT) : merged;
+    return true;
+  }
+
   private beginSave(): Promise<{ ok: true } | { ok: false; error: unknown }> {
     if (this.revision === this.savedRevision) return this.saving.then(() => ({ ok: true as const }));
-    const revision = this.revision;
-    let snapshot: AuditEntry[];
-    try {
-      snapshot = this.entries.map(cloneEntry);
-    } catch (error) {
-      this.warnSafe("audit log save failed", { error: safeErrorText(error) });
-      return Promise.resolve({ ok: false as const, error });
-    }
     const run = this.saving.then(async (): Promise<{ ok: true } | { ok: false; error: unknown }> => {
+      if (this.revision === this.savedRevision) return { ok: true as const };
+      if (this.loadFailed) {
+        const loaded = await this.tryLoadForSave();
+        if (!loaded) {
+          const error = new Error("stored audit data could not be loaded; refusing to overwrite");
+          this.warnSafe("audit log save skipped: stored audit data has not been loaded", {});
+          return { ok: false as const, error };
+        }
+      }
+      const revision = this.revision;
+      let snapshot: AuditEntry[];
+      try {
+        snapshot = this.entries.map(cloneEntry);
+      } catch (error) {
+        this.warnSafe("audit log save failed", { error: safeErrorText(error) });
+        return { ok: false as const, error };
+      }
       try {
         await this.storage.set(AUDIT_KEY, snapshot);
         if (revision > this.savedRevision) this.savedRevision = revision;

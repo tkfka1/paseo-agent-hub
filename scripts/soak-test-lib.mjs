@@ -239,6 +239,7 @@ export function watchLingerSocket(ws, { timeoutMs, now = () => Date.now() } = {}
   let socketError = null;
   let terminateError = null;
   let openSettled = false;
+  let aborting = false;
   let openTimer = null;
   let resolveOpen;
   let rejectOpen;
@@ -280,17 +281,27 @@ export function watchLingerSocket(ws, { timeoutMs, now = () => Date.now() } = {}
     openedAt = now();
     resolveOpen({ openedAt });
   }
+  function settleBeforeOpen(error) {
+    // ws queues the abort error/close on process.nextTick for a CONNECTING socket. Our next tick
+    // runs after it, so the listeners stay installed through the intentional abort event; then
+    // clean up and reject the open promise.
+    process.nextTick(() => {
+      detach();
+      rejectOpen(error);
+    });
+  }
   function onError(error) {
     const text = errorText(error);
     if (!openSettled) {
       openSettled = true;
+      aborting = true;
       if (openTimer) clearTimeout(openTimer);
       openTimer = null;
-      detach();
       terminate();
-      rejectOpen(new Error(`linger WebSocket error before open: ${text}`));
+      settleBeforeOpen(new Error(`linger WebSocket error before open: ${text}`));
       return;
     }
+    if (aborting && !closeInfo) return;
     if (!closeInfo) socketError = socketError ?? text;
   }
   function onClose(code, reason) {
@@ -327,9 +338,9 @@ export function watchLingerSocket(ws, { timeoutMs, now = () => Date.now() } = {}
     openTimer = null;
     if (openSettled) return;
     openSettled = true;
-    detach();
+    aborting = true;
     terminate();
-    rejectOpen(new Error(`linger WebSocket did not open within ${timeoutMs}ms`));
+    settleBeforeOpen(new Error(`linger WebSocket did not open within ${timeoutMs}ms`));
   }, timeoutMs);
   return {
     opened,
@@ -365,12 +376,14 @@ export function watchLingerSocket(ws, { timeoutMs, now = () => Date.now() } = {}
     },
   };
 }
+/** Allows a small scheduling/timer jitter at the duration boundary without hiding real shortfalls. */
+const ELAPSED_TOLERANCE_MS = 50;
 
 /** Returns whether a measured soak result meets the configured gates, with explicit reasons. */
 export function evaluateSoak(result, config) {
   const reasons = [];
   const traffic = result.traffic;
-  if (!Number.isFinite(result.elapsedMs) || result.elapsedMs < config.durationMs) {
+  if (!Number.isFinite(result.elapsedMs) || result.elapsedMs < config.durationMs - ELAPSED_TOLERANCE_MS) {
     reasons.push(`measured soak elapsed ${String(result.elapsedMs)}ms is shorter than scheduled ${config.durationMs}ms`);
   }
   if (!Number.isFinite(traffic.httpRequests) || traffic.httpRequests <= 0) reasons.push("no HTTP requests were collected");
