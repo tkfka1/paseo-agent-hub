@@ -337,6 +337,66 @@ test("simultaneous slow streaming uploads reserve slots before buffering; the th
   }
 });
 
+test("three simultaneous streaming uploads reserve slots before buffering, so the third gets 429 without reading its body", async () => {
+  let hostCalls = 0;
+  const { app } = await controlledUploadApp(async (bytes, name, mime) => {
+    const index = hostCalls++;
+    return { type: "uploaded_file", id: `u${index + 1}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/u${index + 1}` };
+  });
+  const gated = () => {
+    const started = deferred<void>();
+    let stream!: Readable;
+    stream = new Readable({
+      read() {
+        started.resolve();
+      },
+    });
+    return {
+      stream,
+      started,
+      finish: (text: string) => {
+        stream.push(Buffer.from(text));
+        stream.push(null);
+      },
+    };
+  };
+  try {
+    const first = gated();
+    const second = gated();
+    const firstResponse = app.inject({ method: "POST", url: url(), headers: bin, payload: first.stream });
+    const secondResponse = app.inject({ method: "POST", url: url(), headers: bin, payload: second.stream });
+    await Promise.all([first.started.promise, second.started.promise]);
+    assert.equal(hostCalls, 0, "both requests are still buffering their bodies");
+
+    let thirdReads = 0;
+    const thirdStream = new Readable({
+      read() {
+        thirdReads++;
+        this.push(Buffer.from("c"));
+        this.push(null);
+      },
+    });
+    const third = await app.inject({ method: "POST", url: url(), headers: bin, payload: thirdStream });
+    assert.equal(third.statusCode, 429);
+    assert.equal(third.json().code, "busy");
+    assert.equal(thirdReads, 0, "the third upload was rejected before reading its body");
+    assert.equal(hostCalls, 0);
+
+    first.finish("a");
+    second.finish("b");
+    const [res1, res2] = await Promise.all([firstResponse, secondResponse]);
+    assert.equal(res1.statusCode, 200);
+    assert.equal(res2.statusCode, 200);
+    assert.equal(hostCalls, 2);
+
+    const after = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("d") });
+    assert.equal(after.statusCode, 200, "slots are released after the two buffered uploads complete");
+    assert.equal(hostCalls, 3);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a body that ends before the announced content-length is refused before the host sees it", async () => {
   const { app, given } = await uploadApp();
   try {

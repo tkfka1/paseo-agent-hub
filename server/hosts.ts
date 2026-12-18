@@ -42,6 +42,8 @@ export class HostConnection {
   private attempt = 0;
   /** Bumped by start/stop/password teardown so stale async connect/directory work cannot resurrect state. */
   private epoch = 0;
+  /** True while the initial directory is ready; snapshots after a same-client reconnect can re-arm the queue. */
+  private live = false;
   private pingTimer: NodeJS.Timeout | null = null;
   private providerTimer: NodeJS.Timeout | null = null;
   /** When providers were last refreshed by the hub, and what was still not ready. */
@@ -258,7 +260,10 @@ export class HostConnection {
       if (!this.isCurrent(epoch, client)) return;
       if (state.status === "connected") {
         this.authFailure = null;
-        if (ready) this.setStatus("online");
+        if (ready) {
+          this.setStatus("online");
+          this.queue.rearm();
+        }
       } else if (state.status === "connecting") {
         if (ready) this.setStatus("connecting");
       } else if (state.status === "disconnected") {
@@ -272,6 +277,7 @@ export class HostConnection {
           void this.teardown();
         } else {
           if (!ready) disconnectedBeforeReady = true;
+          this.queue.reset();
           this.setStatus("offline", state.reason ? connectionFailureMessage(new Error(state.reason)) : null);
         }
       }
@@ -307,6 +313,7 @@ export class HostConnection {
     this.attempt = 0;
     this.authFailure = null;
     ready = true;
+    this.live = true;
     this.setStatus("online");
     void this.loadProviderFamilies(client, epoch);
   }
@@ -711,7 +718,10 @@ export class HostConnection {
     };
     applyAgents(agents.entries);
     agents.subscription.subscribe({
-      snapshot: ({ entries }: Any) => applyAgents(entries),
+      snapshot: ({ entries }: Any) => {
+        applyAgents(entries);
+        if (this.live) this.queue.rearm();
+      },
       update: (message: Any) => {
         if (!isCurrent() || message.type !== "agent_update") return;
         const payload = message.payload;
@@ -765,6 +775,7 @@ export class HostConnection {
   private teardown(): Promise<void> {
     const releases = this.releases.splice(0);
     const client = this.client;
+    this.live = false;
     this.client = null;
     this.api = null;
     this.queue.reset();

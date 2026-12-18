@@ -58,17 +58,56 @@ export async function readiness(storage: Storage, options: ReadinessOptions = {}
   }
 }
 
-/** Shares one in-flight probe among concurrent requests so hung checks cannot pile up. */
+/**
+ * Shares one underlying storage read among probes, and keeps that read as the single-flight gate
+ * until it settles. A timed-out read stays pending across later polls: they return storage_timeout
+ * immediately without starting another query (and without repeating the timeout log).
+ */
 export function createReadinessProbe(storage: Storage, options: ReadinessOptions = {}): { check: () => Promise<ReadinessResult> } {
-  let inFlight: Promise<ReadinessResult> | null = null;
+  const timeoutMs = options.timeoutMs ?? READINESS_TIMEOUT_MS;
+  type Attempt = { timedOut: boolean; result: Promise<ReadinessResult> };
+  let active: Attempt | null = null;
+
+  const start = (): Attempt => {
+    const attempt = { timedOut: false } as Attempt;
+    let resolveResult!: (result: ReadinessResult) => void;
+    const result = new Promise<ReadinessResult>((resolve) => (resolveResult = resolve));
+    attempt.result = result;
+    let timer: NodeJS.Timeout | undefined;
+    const read = Promise.resolve().then(() => storage.get("settings"));
+    // Keep the read occupied until it actually settles, even after the timeout result was returned.
+    void read.then(
+      () => {
+        if (timer) clearTimeout(timer);
+        if (active === attempt) active = null;
+        if (attempt.timedOut) return;
+        resolveResult({ ok: true, storage: storage.kind });
+      },
+      (error: unknown) => {
+        if (timer) clearTimeout(timer);
+        if (active === attempt) active = null;
+        if (attempt.timedOut) return;
+        options.onFailure?.({ code: "storage_unavailable", error });
+        resolveResult({ ok: false, storage: storage.kind, error: "storage_unavailable" });
+      },
+    );
+    timer = setTimeout(() => {
+      attempt.timedOut = true;
+      const error = new Error(`storage readiness timed out after ${timeoutMs}ms`);
+      options.onFailure?.({ code: "storage_timeout", error });
+      resolveResult({ ok: false, storage: storage.kind, error: "storage_timeout" });
+    }, timeoutMs);
+    timer.unref?.();
+    return attempt;
+  };
+
+  const timeoutResult = (): ReadinessResult => ({ ok: false, storage: storage.kind, error: "storage_timeout" });
+
   return {
     check() {
-      if (!inFlight) {
-        inFlight = readiness(storage, options).finally(() => {
-          inFlight = null;
-        });
-      }
-      return inFlight;
+      if (!active) active = start();
+      if (active.timedOut) return Promise.resolve(timeoutResult());
+      return active.result;
     },
   };
 }
