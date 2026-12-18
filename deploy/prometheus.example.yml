@@ -1,0 +1,30 @@
+# Example Prometheus scrape config for Paseo Agent Hub.
+# Canonical guidance: docs/robustness/MONITORING.md
+# /etc/prometheus/hub-token must be readable only by the Prometheus process user (0600, least owner).
+# It holds the full HUB_TOKEN (root-equivalent: agents, terminals, backups). Never inline it in
+# prometheus.yml or commit it; prefer HTTPS and restrict /api/metrics and /healthz to the
+# monitoring network (firewall/VPN/authenticating proxy).
+scrape_configs:
+  - job_name: paseo-agent-hub
+    metrics_path: /api/metrics
+    scheme: https
+    static_configs:
+      - targets: ["hub.example.com"]
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/hub-token
+  # Prerequisite for AgentHubNotReady: requires blackbox exporter with the http_2xx module
+  # (exporter config in docs/robustness/MONITORING.md). Without this job the alert never evaluates.
+  - job_name: blackbox-hub-readyz
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["https://hub.example.com/readyz"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

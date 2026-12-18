@@ -8,9 +8,20 @@ test("limiter allows `limit` attempts per window and per key", () => {
   assert.equal(limiter.allow("ip-b"), true);
 });
 
-test("readCookie finds one cookie among several", () => {
+test("readCookie finds one cookie among several and handles edge cases", () => {
   assert.equal(readCookie("a=1; agent_hub_session=abc; b=2", "agent_hub_session"), "abc");
   assert.equal(readCookie(undefined, "x"), undefined);
+  assert.equal(readCookie("", "x"), undefined);
+  assert.equal(readCookie(" ; ; ", "x"), undefined);
+  assert.equal(readCookie("agent_hub_session=%E0%A4%A", "agent_hub_session"), "%E0%A4%A", "malformed percent-encoding does not throw");
+  assert.equal(readCookie("agent_hub_session=signed.value.here", "agent_hub_session"), "signed.value.here");
+  assert.equal(readCookie("agent_hub_session=a=b=c", "agent_hub_session"), "a=b=c", "keeps = inside the value");
+  assert.equal(readCookie("agent_hub_session=a%20b%2Fc", "agent_hub_session"), "a b/c");
+  assert.equal(readCookie(["a=1", "agent_hub_session=from-array"], "agent_hub_session"), "from-array", "array headers are joined");
+  assert.equal(readCookie("agent_hub_session=first; agent_hub_session=second", "agent_hub_session"), "first", "first duplicate wins");
+  assert.equal(readCookie('agent_hub_session="quoted value"', "agent_hub_session"), '"quoted value"', "quotes stay verbatim");
+  assert.equal(readCookie("xagent_hub_session=no; other=1", "agent_hub_session"), undefined, "cookie name is not suffix-matched");
+  assert.equal(readCookie("other=1", "agent_hub_session"), undefined);
 });
 
 test("아이디·비밀번호: set, check, wrong name or password, change signs others out", async () => {

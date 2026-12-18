@@ -1,0 +1,42 @@
+# Example Prometheus alert rules for Paseo Agent Hub.
+# Canonical source: docs/robustness/MONITORING.md (keep these files in sync).
+# Requires the paseo-agent-hub scrape job and the blackbox-hub-readyz scrape job from
+# deploy/prometheus.example.yml (blackbox exporter http_2xx module prerequisite).
+groups:
+  - name: agent-hub
+    rules:
+      - alert: AgentHubDown
+        expr: up{job="paseo-agent-hub"} == 0
+        for: 2m
+        labels: { severity: critical }
+      - alert: AgentHubNotReady
+        expr: probe_success{job="blackbox-hub-readyz"} == 0
+        for: 2m
+        labels: { severity: critical }
+      - alert: AgentHubHostOffline
+        # Disabled hosts are omitted from hub_host_online, so they do not page as offline.
+        expr: hub_host_online{job="paseo-agent-hub"} == 0
+        for: 10m
+        labels: { severity: warning }
+      - alert: AgentHubHttp5xx
+        expr: |
+          sum(rate(hub_http_requests_total{job="paseo-agent-hub",status=~"5.."}[5m]))
+          / clamp_min(sum(rate(hub_http_requests_total{job="paseo-agent-hub"}[5m])), 1e-9) > 0.02
+        for: 5m
+        labels: { severity: warning }
+      - alert: AgentHubSlowP95
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(hub_http_request_duration_seconds_bucket{job="paseo-agent-hub"}[5m])) by (le)
+          ) > 2
+        for: 10m
+        labels: { severity: warning }
+      - alert: AgentHubUploadFailures
+        # result is one of ok/aborted/too_large/no_memory/busy/invalid/not_found/unsupported/host_error.
+        expr: increase(hub_uploads_total{job="paseo-agent-hub",result!="ok"}[15m]) > 0
+        for: 5m
+        labels: { severity: warning }
+      - alert: AgentHubMemoryHigh
+        expr: hub_process_memory_rss_bytes{job="paseo-agent-hub"} > 1.5e9
+        for: 15m
+        labels: { severity: warning }

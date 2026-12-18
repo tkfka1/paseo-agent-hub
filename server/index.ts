@@ -11,9 +11,16 @@ import { HostManager } from "./hostManager.js";
 import { BoardStore } from "./boards.js";
 import { LocalUsage } from "./localusage.js";
 import { AutoApprover } from "./autoapprove.js";
+import { AuditLog } from "./audit.js";
 import { Notifier } from "./notify.js";
 import { ThumbStore } from "./thumbs.js";
-import { openStorage } from "./storage.js";
+import { openStorage, type Storage } from "./storage.js";
+import { registerReadyzRoute } from "./health.js";
+import { createShutdown, createShutdownSignalHandler } from "./lifecycle.js";
+import { registerOriginPolicy } from "./origin.js";
+import { metricsRoutes } from "./routes/metrics.js";
+import { reconcileHostMetrics, trackHostMetrics, forgetHostMetrics } from "./hostMetrics.js";
+import { registerApiAuth, registerHttpMetrics, registerSecurityHeaders, requestIdOf } from "./http.js";
 import { HostStore } from "./store.js";
 import { authRoutes } from "./routes/auth.js";
 import { hostsRoutes } from "./routes/hosts.js";
@@ -39,191 +46,293 @@ import { Automation } from "./automation.js";
 import { RecordStore } from "./records.js";
 import { recordsRoutes } from "./routes/records.js";
 import { automationRoutes } from "./routes/automation.js";
+import { auditRoutes } from "./routes/audit.js";
+import { HubSettingsStore } from "./settings.js";
+import { bindHostStatePersistence, RestoreGate } from "./restore.js";
+import { closeFastifyWithGrace } from "./shutdown.js";
 
 type Any = Record<string, any>;
 
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" }, trustProxy: config.trustProxy as any, bodyLimit: 8 * 1024 * 1024 });
-const storage = await openStorage({
-  databaseUrl: config.databaseUrl,
-  oracle: config.oracle,
-  dataDir: config.dataDir,
-  encryptionKey: config.encryptionKey,
-  oracleKeepAliveMs: Number(process.env.HUB_ORACLE_KEEPALIVE_HOURS ?? 6) * 3_600_000,
-  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
+const app = Fastify({
+  logger: { level: process.env.LOG_LEVEL ?? "info" },
+  trustProxy: config.trustProxy,
+  bodyLimit: 8 * 1024 * 1024,
+  // Shutdown must be bounded even if a WebSocket, upload or terminal stays open; this drops
+  // connections abruptly instead of draining them, so clients simply reconnect.
+  forceCloseConnections: true,
+  genReqId: (request) => requestIdOf(request.headers["x-request-id"]),
 });
-app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
-const manager = new HostManager(new HostStore(storage));
-const boards = new BoardStore(storage);
-const thumbs = new ThumbStore(storage);
 
-const localUsage = new LocalUsage(() => manager.hosts(), (id) => manager.connection(id));
-localUsage.start();
-const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg));
-const notifier = new Notifier(
-  storage,
-  (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
-  (msg, extra) => app.log.warn(extra ?? {}, msg),
-);
-/** Boards changes go to every browser through the same event bus as host updates. */
-const publishBoards = () => manager.emit("boards", boards.get());
-
-const { auth, generated, file: tokenFile } = await TokenAuth.create({
-  token: config.token,
-  dataDir: config.dataDir,
-  storage,
-  sessionDays: config.sessionDays,
-});
-await auth.loadAccount(storage);
-if (generated) {
-  // Printed once, on the start that created it. Afterwards read it from the file.
-  console.log(`\n  Paseo Agent Hub access token (saved to ${tokenFile}):\n\n    ${generated}\n`);
-} else if (tokenFile) {
-  app.log.info({ tokenFile }, "access token loaded from file");
+function describeUnknown(value: unknown): string {
+  try {
+    if (value instanceof Error) return value.stack || value.message || value.name;
+    if (typeof value === "string") return value;
+    if (typeof value === "bigint" || typeof value === "symbol") return value.toString();
+    return String(value);
+  } catch {
+    return "unprintable value";
+  }
 }
 
-/** Static files and the login endpoint are public; everything else under /api needs a session. */
-const PUBLIC_API = new Set(["/api/session", "/api/login", "/api/logout", "/api/version", "/api/passkeys/login/options", "/api/passkeys/login"]);
-// Security headers for every response. The UI is one bundled script and its own styles, talks only to
-// this origin (HTTP and WebSocket), shows images from here or data:/blob: URLs, and is never framed.
-app.addHook("onSend", async (request, reply, payload) => {
-  const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "").split(",")[0].trim();
-  const ws = /^[\w.:[\]-]+$/.test(host) ? ` wss://${host} ws://${host}` : "";
-  // A route that set its own policy (the PDF view) keeps it.
-  if (reply.getHeader("content-security-policy")) return payload;
-  reply.header(
-    "content-security-policy",
-    [
-      "default-src 'self'",
-      "script-src 'self'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob:",
-      "font-src 'self' data:",
-      `connect-src 'self'${ws}`,
-      "worker-src 'self'",
-      "manifest-src 'self'",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-    ].join("; "),
-  );
-  reply.header("x-content-type-options", "nosniff");
-  reply.header("x-frame-options", "DENY");
-  reply.header("referrer-policy", "no-referrer");
-  // Microphone for 말로 입력 on this site only (no other origin, no frames from elsewhere).
-  reply.header("permissions-policy", "camera=(), microphone=(self), geolocation=()");
-  return payload;
-});
-
-app.addHook("onRequest", async (request, reply) => {
-  const url = request.url.split("?")[0];
-  if (!url.startsWith("/api/") || PUBLIC_API.has(url)) return;
-  if (auth.isAuthorized(request.headers)) {
-    auth.seen(auth.sessionOf(request.headers), request.headers["user-agent"], request.ip);
-    return;
+function safeLog(level: "info" | "warn" | "error", message: string, extra?: Record<string, unknown>): void {
+  try {
+    if (level === "error") app.log.error(extra ?? {}, message);
+    else if (level === "warn") app.log.warn(extra ?? {}, message);
+    else app.log.info(extra ?? {}, message);
+  } catch (error) {
+    try {
+      console.error(`[hub] ${message}`, extra ?? {}, describeUnknown(error));
+    } catch {
+      // Last-resort reporting failed; a broken logger must never break request/shutdown handling.
+    }
   }
-  return reply.code(401).send({ error: "로그인이 필요합니다.", code: "unauthorized", detail: null });
-});
-
-app.setErrorHandler((error: Any, request, reply) => {
-  if (error instanceof z.ZodError) {
-    void reply.code(400).send({ error: error.issues[0]?.message ?? "잘못된 요청입니다.", code: "invalid_request", detail: null });
-    return;
-  }
-  const status = error.statusCode ?? (error.code === "invalid_connection" ? 400 : 500);
-  if (status >= 500) request.log.error(error);
-  void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
-});
-
-// Timelines and the state are JSON that shrinks 5-10x; compress anything over 1 KB.
-await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ["br", "gzip"], brotliOptions: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } } });
-await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
-
-app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
-// 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API above).
-await authRoutes(app, { auth, storage });
-
-// ---- routes, by area (server/routes/) ------------------------------------
-const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }));
-await records.load();
-const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records);
-await controller.load();
-controller.start();
-const timelineCache = new TimelineCache(manager, boards);
-timelineCache.start();
-const automation = new Automation(storage, manager, {
-  usage: async () => {
-    const online = manager.hosts().filter((h) => h.status === "online");
-    const paseo = await Promise.all(online.map(async (h) => ({ label: h.label, providers: await manager.connection(h.id).providerUsage(false).catch(() => []) })));
-    const local = await Promise.all(online.map((h) => localUsage.get(h.id, h.label, false)));
-    return [...paseo, ...local] as any;
-  },
-  push: (p) => notifier.send(p),
-  onChange: () => manager.emit("automation", automation.get()),
-  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
-});
-await automation.load();
-automation.start();
-const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation };
-await hostsRoutes(app, ctx);
-await autoapproveRoutes(app, ctx);
-await backupRoutes(app, ctx);
-await pushRoutes(app, ctx);
-await boardsRoutes(app, ctx);
-await agentsRoutes(app, ctx);
-await uploadsRoutes(app, ctx);
-await toolsRoutes(app, ctx);
-await settingsRoutes(app, ctx);
-await filesRoutes(app, ctx);
-await terminalsRoutes(app, ctx);
-await recordsRoutes(app, ctx);
-await automationRoutes(app, ctx);
-await liveRoutes(app, ctx);
-await patchnotesRoutes(app);
-
-// ---- web app -----------------------------------------------------------------
-if (existsSync(config.webDir)) {
-  await app.register(fastifyStatic, {
-    root: config.webDir,
-    wildcard: false,
-    // The page and the service worker must always be fresh; hashed assets can be cached for good.
-    setHeaders: (res, file) => {
-      if (/\.(html|webmanifest)$|sw\.js$/.test(file)) res.header("cache-control", "no-cache");
-      else if (/[\\/]assets[\\/]/.test(file)) res.header("cache-control", "public, max-age=31536000, immutable");
-    },
-    cacheControl: false,
-  });
-  app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
-    if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "Not found" });
-    return reply.sendFile("index.html");
-  });
 }
 
-await boards.load();
-manager.held.load(await storage.get("held"));
-manager.on("held", (items) => void storage.set("held", items).catch(() => {}));
-manager.turns.load(await storage.get("turns"));
-manager.on("turns", (items) => void storage.set("turns", items).catch(() => {}));
-await manager.start();
-await notifier.start(manager);
-await autoApprover.start();
-const versions = new VersionWatcher(storage, {
-  hosts: () => manager.hosts(),
-  connection: (id) => manager.connection(id),
-  notes: () => paseoNotes(),
-  send: (p) => notifier.send(p),
-  enabled: () => notifier.allows("updates"),
-  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
-});
-await versions.start();
-await app.listen({ host: config.host, port: config.port });
+let storageRef: Storage | null = null;
+let managerRef: HostManager | null = null;
+let auditRef: AuditLog | null = null;
+let localUsageRef: LocalUsage | null = null;
+let notifierRef: Notifier | null = null;
+let automationRef: Automation | null = null;
+let controllerRef: FavoritesController | null = null;
+let timelineCacheRef: TimelineCache | null = null;
+let autoApproverRef: AutoApprover | null = null;
+let authRef: TokenAuth | null = null;
+let versionsRef: VersionWatcher | null = null;
 
+const shutdown = createShutdown({
+  steps: [
+    { name: "versions", run: () => versionsRef?.stop() },
+    { name: "http", run: () => closeFastifyWithGrace(app) },
+    { name: "local-usage", run: () => localUsageRef?.stop() },
+    { name: "notifier", run: () => notifierRef?.stop() },
+    { name: "automation", run: () => automationRef?.stop() },
+    { name: "controller", run: () => controllerRef?.stop() },
+    { name: "timeline-cache", run: () => timelineCacheRef?.stop() },
+    { name: "auto-approve", run: () => autoApproverRef?.stop() },
+    { name: "auth", run: () => authRef?.stop() },
+    { name: "hosts", run: () => managerRef?.stop() },
+    { name: "host-metrics", run: () => reconcileHostMetrics([]) },
+    { name: "audit", run: () => auditRef?.flushStrict() },
+    { name: "storage", run: () => storageRef?.close() },
+  ],
+  timeoutMs: config.shutdownTimeoutMs,
+  exit: (code) => process.exit(code),
+  log: (message, extra) => safeLog("warn", message, extra),
+});
+
+const handleSignal = createShutdownSignalHandler(shutdown, {
+  log: (message, extra) => safeLog("warn", message, extra),
+  timeoutMs: config.shutdownTimeoutMs,
+});
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, async () => {
-    versions.stop();
-    await app.close();
-    await manager.stop();
-    await storage.close();
-    process.exit(0);
+  process.on(signal, () => handleSignal(signal));
+}
+
+const reportFatal = (kind: "unhandledRejection" | "uncaughtException", value: unknown): void => {
+  try {
+    safeLog("error", kind === "unhandledRejection" ? "unhandled rejection" : "uncaught exception", { error: describeUnknown(value) });
+    void shutdown(kind, 1);
+  } catch (error) {
+    try {
+      console.error(`[hub] fatal handler failed for ${kind}: ${describeUnknown(error)}`);
+    } catch {
+      // Nothing else can safely be done.
+    }
+    try {
+      process.exitCode = 1;
+    } catch {
+      // Last-resort exit-code write failed.
+    }
+  }
+};
+process.on("unhandledRejection", (reason) => reportFatal("unhandledRejection", reason));
+process.on("uncaughtException", (error) => reportFatal("uncaughtException", error));
+
+try {
+  const storage = await openStorage({
+    databaseUrl: config.databaseUrl,
+    oracle: config.oracle,
+    dataDir: config.dataDir,
+    encryptionKey: config.encryptionKey,
+    oracleKeepAliveMs: Number(process.env.HUB_ORACLE_KEEPALIVE_HOURS ?? 6) * 3_600_000,
+    log: (msg, extra) => app.log.warn(extra ?? {}, msg),
   });
+  storageRef = storage;
+  app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
+  const restoreGate = new RestoreGate();
+  const warn = (msg: string, extra?: object) => app.log.warn(extra ?? {}, msg);
+  const audit = new AuditLog(storage, (msg, extra) => app.log.warn(extra ?? {}, msg));
+  auditRef = audit;
+  await audit.load();
+  const manager = new HostManager(new HostStore(storage, restoreGate, warn), restoreGate);
+  managerRef = manager;
+  manager.on("host", (host: Any) => trackHostMetrics(host));
+  manager.on("host_rm", (payload: Any) => forgetHostMetrics(String(payload.hostId ?? "")));
+  const boards = new BoardStore(storage, restoreGate, warn);
+  const thumbs = new ThumbStore(storage, 300, restoreGate, warn);
+
+  const localUsage = new LocalUsage(() => manager.hosts(), (id) => manager.connection(id));
+  localUsageRef = localUsage;
+  localUsage.start();
+  const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg), { gate: restoreGate }, audit);
+  autoApproverRef = autoApprover;
+  const notifier = new Notifier(
+    storage,
+    (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
+    (msg, extra) => app.log.warn(extra ?? {}, msg),
+    restoreGate,
+  );
+  notifierRef = notifier;
+  const settings = new HubSettingsStore(
+    storage,
+    (value) => notifier.setFilter((kind) => value.notify[kind]),
+    restoreGate,
+    (msg, extra) => app.log.warn(extra ?? {}, msg),
+  );
+  await settings.load();
+  /** Boards changes go to every browser through the same event bus as host updates. */
+  const publishBoards = () => manager.emit("boards", boards.get());
+
+  const { auth, generated, file: tokenFile } = await TokenAuth.create({
+    token: config.token,
+    dataDir: config.dataDir,
+    storage,
+    sessionDays: config.sessionDays,
+  });
+  authRef = auth;
+  await auth.loadAccount(storage);
+  if (generated) {
+    // Printed once, on the start that created it. Afterwards read it from the file.
+    console.log(`\n  Paseo Agent Hub access token (saved to ${tokenFile}):\n\n    ${generated}\n`);
+  } else if (tokenFile) {
+    app.log.info({ tokenFile }, "access token loaded from file");
+  }
+
+  // Register WebSocket support before the request hooks so rejected upgrades are still marked
+  // as WebSocket requests and have their raw upgrade socket cleaned up by the plugin's onResponse hook.
+  await app.register(fastifyWebsocket, { options: { maxPayload: 4 * 1024 * 1024 } });
+
+  // Security headers, same-origin/origin policy, /api auth and HTTP response metrics are shared helpers.
+  registerSecurityHeaders(app);
+  // Cross-site browser requests (including WebSocket upgrades) are refused even if a cookie would be sent.
+  registerOriginPolicy(app, config.publicUrl);
+  registerApiAuth(app, auth);
+
+  // Mutating HTTP requests wait while a restore owns storage; their service calls are also gated.
+  app.addHook("onRequest", async (request) => {
+    if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return;
+    if (request.url.split("?")[0] === "/api/backup/restore") return;
+    await restoreGate.waitUntilOpen();
+  });
+
+  app.setErrorHandler((error: Any, request, reply) => {
+    if (error instanceof z.ZodError) {
+      void reply.code(400).send({ error: error.issues[0]?.message ?? "잘못된 요청입니다.", code: "invalid_request", detail: null });
+      return;
+    }
+    const status = error.statusCode ?? (error.code === "invalid_connection" ? 400 : 500);
+    if (status >= 500) request.log.error(error);
+    void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
+  });
+
+  registerHttpMetrics(app);
+
+  // Timelines and the state are JSON that shrinks 5-10x; compress anything over 1 KB.
+  await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ["br", "gzip"], brotliOptions: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } } });
+
+  app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (storage as Any).lastKeepAlive ?? null, timelineCache: timelineCache?.stats() }));
+  await registerReadyzRoute(app, { storage, log: (message, extra) => app.log.warn(extra ?? {}, message) });
+  await metricsRoutes(app);
+  // 로그인, 계정, 패스키, 로그인한 기기 (public ones are listed in PUBLIC_API in server/http.ts).
+  await authRoutes(app, { auth, storage, audit });
+
+  // ---- routes, by area (server/routes/) ------------------------------------
+  const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }), restoreGate, warn);
+  await records.load();
+  const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records, restoreGate, warn, audit);
+  controllerRef = controller;
+  await controller.load();
+  controller.start();
+  const timelineCache = new TimelineCache(manager, boards);
+  timelineCacheRef = timelineCache;
+  timelineCache.start();
+  const automation = new Automation(
+    storage,
+    manager,
+    {
+      usage: async () => {
+        const online = manager.hosts().filter((h) => h.status === "online");
+        const paseo = await Promise.all(online.map(async (h) => ({ label: h.label, providers: await manager.connection(h.id).providerUsage(false).catch(() => []) })));
+        const local = await Promise.all(online.map((h) => localUsage.get(h.id, h.label, false)));
+        return [...paseo, ...local] as any;
+      },
+      push: (p) => notifier.send(p),
+      onChange: () => manager.emit("automation", automation.get()),
+      log: (msg, extra) => app.log.warn(extra ?? {}, msg),
+    },
+    restoreGate,
+  );
+  automationRef = automation;
+  await automation.load();
+  automation.start();
+  const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation, settings, audit, gate: restoreGate };
+  await hostsRoutes(app, ctx);
+  await autoapproveRoutes(app, ctx);
+  await backupRoutes(app, ctx);
+  await pushRoutes(app, ctx);
+  await boardsRoutes(app, ctx);
+  await agentsRoutes(app, ctx);
+  await uploadsRoutes(app, ctx);
+  await toolsRoutes(app, ctx);
+  await settingsRoutes(app, ctx);
+  await filesRoutes(app, ctx);
+  await terminalsRoutes(app, ctx);
+  await recordsRoutes(app, ctx);
+  await automationRoutes(app, ctx);
+  await auditRoutes(app, ctx);
+  await liveRoutes(app, ctx);
+  await patchnotesRoutes(app);
+
+  // ---- web app -----------------------------------------------------------------
+  if (existsSync(config.webDir)) {
+    await app.register(fastifyStatic, {
+      root: config.webDir,
+      wildcard: false,
+      // The page and the service worker must always be fresh; hashed assets can be cached for good.
+      setHeaders: (res, file) => {
+        if (/\.(html|webmanifest)$|sw\.js$/.test(file)) res.header("cache-control", "no-cache");
+        else if (/[\\/]assets[\\/]/.test(file)) res.header("cache-control", "public, max-age=31536000, immutable");
+      },
+      cacheControl: false,
+    });
+    app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
+      if (request.url.startsWith("/api/")) return reply.code(404).send({ error: "Not found" });
+      return reply.sendFile("index.html");
+    });
+  }
+
+  await boards.load();
+  manager.held.load(await storage.get("held"));
+  manager.turns.load(await storage.get("turns"));
+  bindHostStatePersistence(manager, storage, restoreGate);
+  await manager.start();
+  reconcileHostMetrics(manager.hosts());
+  await notifier.start(manager);
+  await autoApprover.start();
+  const versions = new VersionWatcher(storage, {
+    hosts: () => manager.hosts(),
+    connection: (id) => manager.connection(id),
+    notes: () => paseoNotes(),
+    send: (p) => notifier.send(p),
+    enabled: () => notifier.allows("updates"),
+    log: (msg, extra) => app.log.warn(extra ?? {}, msg),
+  });
+  versionsRef = versions;
+  await versions.start();
+  await app.listen({ host: config.host, port: config.port });
+} catch (error) {
+  safeLog("error", "startup failed", { error: describeUnknown(error) });
+  await shutdown("startup", 1);
+  throw error;
 }

@@ -1,7 +1,8 @@
 import * as webpush from "web-push";
 import type { HostManager } from "./hostManager.js";
 import { questionText, type AgentView } from "./views.js";
-import type { Storage } from "./storage.js";
+import { RestoreGate } from "./restoreGate.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };
 type Vapid = { publicKey: string; privateKey: string };
@@ -30,7 +31,13 @@ export class Notifier {
   private vapid!: Vapid;
   private readonly last = new Map<string, string | null>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private detach: (() => void) | null = null;
   private allow: (kind: AlertKind) => boolean = () => true;
+  private stopped = false;
+  private readonly inFlight = new Set<Promise<unknown>>();
+  /** Bumped on restore so sends/cleanup started before it cannot write the restored subscription list. */
+  private generation = 0;
+  private pushQueue: Promise<void> = Promise.resolve();
 
   /** Whether this kind of alert is switched on (hub settings). */
   allows(kind: AlertKind): boolean {
@@ -46,9 +53,22 @@ export class Notifier {
     private readonly storage: Storage,
     private readonly hostLabel: (hostId: string) => string,
     private readonly log: (msg: string, extra?: object) => void,
+    private readonly gate: RestoreGate = new RestoreGate(),
   ) {}
 
-  async start(manager: HostManager): Promise<void> {
+  private clearTransient(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.last.clear();
+  }
+
+  /** Stops pre-restore alert work before the backup import writes restored keys. */
+  beginRestore(): void {
+    this.generation += 1;
+    this.clearTransient();
+  }
+
+  private async loadVapid(): Promise<void> {
     let vapid = await this.storage.get<Vapid>("vapid");
     if (!vapid) {
       vapid = webpush.generateVAPIDKeys();
@@ -56,29 +76,86 @@ export class Notifier {
     }
     this.vapid = vapid;
     webpush.setVapidDetails("mailto:noreply@paseo-agent-hub.invalid", vapid.publicKey, vapid.privateKey);
-    this.subs = (await this.storage.get<Subscription[]>("push")) ?? [];
-    for (const agent of manager.agents()) this.last.set(`${agent.hostId}:${agent.id}`, attentionOf(agent));
-    manager.on("agent", (agent: AgentView) => this.observe(agent));
-    manager.on("agents", ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.observe(a)));
   }
 
+  async start(manager: HostManager): Promise<void> {
+    this.stopped = false;
+    await this.reload();
+    for (const agent of manager.agents()) this.last.set(`${agent.hostId}:${agent.id}`, attentionOf(agent));
+    this.detach?.();
+    const onAgent = (agent: AgentView) => this.observe(agent);
+    const onAgents = ({ agents }: { agents: AgentView[] }) => agents.forEach((a) => this.observe(a));
+    manager.on("agent", onAgent);
+    manager.on("agents", onAgents);
+    this.detach = () => {
+      if (typeof manager.off === "function") {
+        manager.off("agent", onAgent);
+        manager.off("agents", onAgents);
+      }
+    };
+  }
+
+  /** Stops pending alert timers, detaches listeners and drains in-flight sends before storage closes. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.detach?.();
+    this.detach = null;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    await Promise.all([...this.inFlight]);
+    await this.pushQueue;
+  }
+
+  /** Reloads VAPID keys and subscriptions and re-applies the keys to web-push (used after a restore). */
   async reload(): Promise<void> {
+    this.generation += 1;
+    await this.pushQueue;
+    await this.loadVapid();
     this.subs = (await this.storage.get<Subscription[]>("push")) ?? [];
+    this.clearTransient();
+  }
+
+  private track<T>(task: Promise<T>): Promise<T> {
+    this.inFlight.add(task);
+    void task.then(
+      () => this.inFlight.delete(task),
+      () => this.inFlight.delete(task),
+    );
+    return task;
+  }
+
+  private queuePush<T>(fn: () => Promise<T>): Promise<T> {
+    const operation = this.pushQueue.then(fn);
+    this.pushQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
   }
 
   get publicKey(): string {
     return this.vapid.publicKey;
   }
 
-  async subscribe(sub: webpush.PushSubscription, label?: string): Promise<void> {
-    this.subs = this.subs.filter((s) => s.endpoint !== sub.endpoint);
-    this.subs.push({ ...sub, createdAt: new Date().toISOString(), ...(label ? { label: label.slice(0, 80) } : {}) });
-    await this.storage.set("push", this.subs);
+  subscribe(sub: webpush.PushSubscription, label?: string): Promise<void> {
+    return this.gate.run(() =>
+      this.queuePush(async () => {
+        const next = this.subs.filter((s) => s.endpoint !== sub.endpoint);
+        next.push({ ...sub, createdAt: new Date().toISOString(), ...(label ? { label: label.slice(0, 80) } : {}) });
+        await commitStorageWrite("push subscription write", () => this.storage.set("push", next), this.log);
+        this.subs = next;
+      }),
+    );
   }
 
-  async unsubscribe(endpoint: string): Promise<void> {
-    this.subs = this.subs.filter((s) => s.endpoint !== endpoint);
-    await this.storage.set("push", this.subs);
+  unsubscribe(endpoint: string): Promise<void> {
+    return this.gate.run(() =>
+      this.queuePush(async () => {
+        const next = this.subs.filter((s) => s.endpoint !== endpoint);
+        await commitStorageWrite("push subscription write", () => this.storage.set("push", next), this.log);
+        this.subs = next;
+      }),
+    );
   }
 
   has(endpoint: string): boolean {
@@ -86,6 +163,7 @@ export class Notifier {
   }
 
   private observe(agent: AgentView): void {
+    if (this.stopped) return;
     const key = `${agent.hostId}:${agent.id}`;
     const now = attentionOf(agent);
     if (!this.last.has(key)) {
@@ -101,7 +179,7 @@ export class Notifier {
       key,
       setTimeout(() => {
         this.timers.delete(key);
-        if (this.last.get(key) !== now || !this.allow(KIND_OF[now] ?? "finished")) return;
+        if (this.stopped || this.last.get(key) !== now || !this.allow(KIND_OF[now] ?? "finished")) return;
         void this.send({
           title: `${now} · ${agent.title || "(제목 없음)"}`,
           // A question: what it asks, not the last reply.
@@ -109,12 +187,18 @@ export class Notifier {
           // A question opens with its choices in view (ask=<request id>).
           url: `./#/?open=${encodeURIComponent(agent.hostId)}/${encodeURIComponent(agent.id)}${now === "질문" ? `&ask=${encodeURIComponent(String((agent.pendingPermissions as Array<{ id?: unknown }>)[0]?.id ?? ""))}` : ""}`,
           tag: key,
-        });
+        }).catch((error) => this.log("alert send failed", { error: error instanceof Error ? error.message : String(error) }));
       }, 3000),
     );
   }
 
-  async send(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
+  send(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
+    if (this.stopped) return Promise.resolve(0);
+    return this.track(this.deliver(payload));
+  }
+
+  private async deliver(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
+    const generation = this.generation;
     const data = JSON.stringify(payload);
     let delivered = 0;
     const gone: string[] = [];
@@ -131,8 +215,15 @@ export class Notifier {
       }),
     );
     if (gone.length) {
-      this.subs = this.subs.filter((s) => !gone.includes(s.endpoint));
-      await this.storage.set("push", this.subs);
+      const write = this.gate.runIfOpen(() =>
+        this.queuePush(async () => {
+          if (generation !== this.generation) return;
+          const next = this.subs.filter((s) => !gone.includes(s.endpoint));
+          await commitStorageWrite("push subscription cleanup write", () => this.storage.set("push", next), this.log);
+          this.subs = next;
+        }),
+      );
+      if (write) await write;
     }
     return delivered;
   }

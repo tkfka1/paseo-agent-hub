@@ -2,5 +2,7 @@ node_modules/
 dist-web/
 dist-server/
 *.log
+.stryker-tmp/
+reports/
 prod-modules/
 data/

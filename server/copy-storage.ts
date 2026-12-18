@@ -31,6 +31,7 @@ const STATE_KEYS = [
   "controllerState",
   "automation",
   "automation-sent",
+  "auditLog",
 ];
 
 export async function copyStorage(from: Storage, to: Storage, force = false): Promise<{ keys: number }> {

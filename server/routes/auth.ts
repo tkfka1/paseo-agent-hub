@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AttemptLimiter, SESSION_COOKIE, accountProblem, type TokenAuth } from "../auth.js";
+import { actorOf, recordAudit, type AuditLog } from "../audit.js";
 import { config } from "../config.js";
 import { Passkeys, relyingParty } from "../passkeys.js";
 import type { Storage } from "../storage.js";
@@ -15,7 +16,7 @@ function sessionCookie(request: { protocol: string }, value: string, maxAge: num
  * Routes: 로그인 (아이디·비밀번호 or the access token), 패스키, 계정, 로그인한 기기, 로그아웃.
  * Registered before the session check's other routes; which of these are public is in index.ts PUBLIC_API.
  */
-export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth: TokenAuth; storage: Storage }): Promise<void> {
+export async function authRoutes(app: FastifyInstance, { auth, storage, audit }: { auth: TokenAuth; storage: Storage; audit: AuditLog }): Promise<void> {
   // 10 sign-in attempts a minute per address (password, token, passkey, and checking the current password).
   const loginLimiter = new AttemptLimiter(10, 60_000);
   /** Signs this browser in: a new session cookie, noted in 로그인한 기기. */
@@ -45,11 +46,13 @@ export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth
     const ok = "token" in body ? auth.checkToken(body.token) : await auth.checkPassword(body.username, body.password);
     if (!ok) {
       request.log.warn({ ip: request.ip, by: "token" in body ? "token" : "password" }, "login failed");
+      recordAudit(audit, { action: "auth.login_failed", actor: "token" in body ? "token" : "password", ip: request.ip });
       return "token" in body
         ? reply.code(401).send({ error: "토큰이 맞지 않습니다.", code: "invalid_token", detail: null })
         : reply.code(401).send({ error: "아이디 또는 비밀번호가 맞지 않습니다.", code: "invalid_login", detail: null });
     }
     signIn(request, reply);
+    recordAudit(audit, { action: "auth.login", actor: "token" in body ? "token" : "password", ip: request.ip });
     return { authenticated: true };
   });
 
@@ -65,9 +68,14 @@ export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth
     const body = z.object({ response: z.record(z.string(), z.unknown()), name: z.string().max(80).optional() }).parse(request.body);
     const key = await passkeys.register(rp, body.response as never, body.name ?? "");
     request.log.warn({ ip: request.ip, name: key.name }, "passkey added");
+    recordAudit(audit, { action: "passkey.added", actor: actorOf(request, auth), ip: request.ip, detail: { name: key.name } });
     return { ok: true, passkey: { id: key.id, name: key.name } };
   });
-  app.delete("/api/passkeys/:id", async (request) => ({ ok: await passkeys.remove((request.params as Record<string, string>).id) }));
+  app.delete("/api/passkeys/:id", async (request) => {
+    const ok = await passkeys.remove((request.params as Record<string, string>).id);
+    if (ok) recordAudit(audit, { action: "passkey.removed", actor: actorOf(request, auth), ip: request.ip });
+    return { ok };
+  });
   app.post("/api/passkeys/login/options", async (request, reply) => {
     if (!loginLimiter.allow(request.ip)) return tooMany(reply);
     const rp = rpOf(request);
@@ -75,14 +83,17 @@ export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth
     return passkeys.authenticationOptions(rp);
   });
   app.post("/api/passkeys/login", async (request, reply) => {
+    if (!loginLimiter.allow(request.ip)) return tooMany(reply);
     const rp = rpOf(request);
     if (!rp) return noRp(reply);
     const body = z.object({ response: z.record(z.string(), z.unknown()) }).parse(request.body);
     if (!(await passkeys.authenticate(rp, body.response as never))) {
       request.log.warn({ ip: request.ip }, "passkey login failed");
+      recordAudit(audit, { action: "auth.passkey_login_failed", actor: "passkey", ip: request.ip });
       return reply.code(401).send({ error: "패스키로 들어가지 못했습니다.", code: "invalid_passkey", detail: null });
     }
     signIn(request, reply);
+    recordAudit(audit, { action: "auth.passkey_login", actor: "passkey", ip: request.ip });
     return { authenticated: true };
   });
 
@@ -97,6 +108,7 @@ export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth
     }
     await auth.setAccount(body.username, body.password);
     request.log.warn({ ip: request.ip, username: body.username.trim() }, "login account changed");
+    recordAudit(audit, { action: "account.changed", actor: actorOf(request, auth), ip: request.ip, detail: { username: body.username.trim() } });
     signIn(request, reply);
     return { ok: true, username: auth.accountName() };
   });
@@ -104,6 +116,7 @@ export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth
   app.post("/api/sessions/revoke", async (request, reply) => {
     await auth.signOutEverywhere();
     request.log.warn({ ip: request.ip }, "signed out every other session");
+    recordAudit(audit, { action: "sessions.revoke_all", actor: actorOf(request, auth), ip: request.ip });
     signIn(request, reply);
     return { ok: true };
   });
@@ -114,11 +127,15 @@ export async function authRoutes(app: FastifyInstance, { auth, storage }: { auth
     const mine = auth.listDevices(auth.sessionOf(request.headers)).find((d) => d.current)?.id;
     if (id === mine) return reply.code(400).send({ error: "이 기기는 로그아웃 버튼으로 나가세요.", code: "current_session", detail: null });
     const ok = await auth.revokeDevice(id);
-    if (ok) request.log.warn({ ip: request.ip }, "signed out one device");
+    if (ok) {
+      request.log.warn({ ip: request.ip }, "signed out one device");
+      recordAudit(audit, { action: "sessions.revoke_one", actor: actorOf(request, auth), ip: request.ip });
+    }
     return { ok };
   });
   app.post("/api/logout", async (request, reply) => {
-    await auth.endSession(auth.sessionOf(request.headers));
+    const revoked = await auth.endSession(auth.sessionOf(request.headers));
+    if (revoked) recordAudit(audit, { action: "auth.logout", actor: actorOf(request, auth), ip: request.ip });
     void reply.header("set-cookie", sessionCookie(request, "", 0));
     return { authenticated: false };
   });

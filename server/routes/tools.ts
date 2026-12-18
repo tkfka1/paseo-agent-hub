@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { Ctx } from "./ctx.js";
+import { actorOf, recordAudit } from "../audit.js";
 import { paseoNotes, olderThan } from "../patchnotes.js";
 import { ToolJobs } from "../toolJobs.js";
 import { NpmLatest } from "../toolVersions.js";
@@ -79,7 +80,7 @@ export function mcodexLoginScript(account: number, windows: boolean): string {
  * Routes: AI 도구. What each host has (Claude Code, Codex, …), whether there is a newer version, and
  * installing or updating one from here. Installs run only the commands written in server/tools.ts.
  */
-export async function toolsRoutes(app: FastifyInstance, { manager }: Ctx): Promise<void> {
+export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth }: Ctx): Promise<void> {
   const jobs = new ToolJobs();
   const npm = new NpmLatest();
   /** The hosts' own answers to "is there a newer version", per host and provider, with when they were asked. */
@@ -223,6 +224,7 @@ export async function toolsRoutes(app: FastifyInstance, { manager }: Ctx): Promi
       request.log.warn({ hostId, tool, kind, ip: request.ip }, "tool install/update started from the hub");
       const job = jobs.start({ hostId, tool, kind, run });
       checks.get(hostId)?.delete(tool);
+      recordAudit(audit, { action: `tool.${kind}`, actor: actorOf(request, auth), ip: request.ip, detail: { hostId, tool } });
       return { job };
     };
   /** mcodex's accounts on a host, and which ones need signing in again. */

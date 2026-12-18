@@ -3,40 +3,54 @@ import type { Any, Ctx } from "./ctx.js";
 import { z } from "zod";
 import { COLORS } from "../boards.js";
 import { ALERT_PREFIX, RESULT_PREFIX } from "../controller.js";
+import { actorOf } from "../audit.js";
+import { commitStorageWrite } from "../storage.js";
+import { RestoreGate } from "../restore.js";
 
 /** Routes: boards (user mapping); favorites and their controller agent. */
-export async function boardsRoutes(app: FastifyInstance, { manager, boards, storage, controller, publishBoards }: Ctx): Promise<void> {
+export async function boardsRoutes(app: FastifyInstance, ctx: Ctx): Promise<void> {
+  const { manager, boards, storage, controller, publishBoards, auth } = ctx;
+  const gate = ctx.gate ?? new RestoreGate();
+  const atomic = <T>(fn: () => Promise<T> | T): Promise<T> => gate.run(fn);
   app.get("/api/boards", async () => boards.get());
   const colorInput = z.enum(COLORS as [string, ...string[]]);
   app.post("/api/boards/groups", async (request) => {
     const body = z.object({ name: z.string().max(60), color: colorInput.optional() }).parse(request.body);
-    const group = await boards.addGroup(body.name, body.color);
-    publishBoards();
-    return group;
+    return atomic(async () => {
+      const group = await boards.addGroup(body.name, body.color);
+      publishBoards();
+      return group;
+    });
   });
   app.patch("/api/boards/groups/:groupId", async (request) => {
     const body = z.object({ name: z.string().max(60).optional(), color: colorInput.optional(), hidden: z.boolean().optional() }).parse(request.body);
-    await boards.updateGroup((request.params as Record<string, string>).groupId, body);
-    publishBoards();
-    return boards.get();
+    return atomic(async () => {
+      await boards.updateGroup((request.params as Record<string, string>).groupId, body);
+      publishBoards();
+      return boards.get();
+    });
   });
   app.delete("/api/boards/groups/:groupId", async (request) => {
-    await boards.removeGroup((request.params as Record<string, string>).groupId);
-    publishBoards();
-    return boards.get();
+    return atomic(async () => {
+      await boards.removeGroup((request.params as Record<string, string>).groupId);
+      publishBoards();
+      return boards.get();
+    });
   });
   app.post("/api/boards/order", async (request) => {
     const body = z.object({ ids: z.array(z.string()).max(500) }).parse(request.body);
-    await boards.reorder(body.ids);
-    publishBoards();
-    return boards.get();
+    return atomic(async () => {
+      await boards.reorder(body.ids);
+      publishBoards();
+      return boards.get();
+    });
   });
   // One shared notepad for the whole hub (the small memo next to the dock).
   app.get("/api/scratch", async () => (await storage.get<{ text: string; at: string }>("scratch")) ?? { text: "", at: null });
   app.put("/api/scratch", async (request) => {
     const { text } = z.object({ text: z.string().max(20000) }).parse(request.body);
     const value = { text: text.replace(/\r\n/g, "\n"), at: new Date().toISOString() };
-    await storage.set("scratch", value);
+    await gate.run(() => commitStorageWrite("scratch write", () => storage.set("scratch", value)));
     return value;
   });
 
@@ -57,25 +71,27 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
 
   app.post("/api/favorites/controller", async (request) => {
     const body = z.object({ hostId: z.string().min(1), provider: z.string().min(1), model: z.string().min(1) }).parse(request.body);
-    const conn = manager.connection(body.hostId);
-    // Same folder choice as the usage probe: the most recently active agent's workspace.
-    const recent = [...conn.agents.values()]
-      .filter((a) => !a.archivedAt && a.workspaceId && conn.workspaces.has(a.workspaceId))
-      .sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)))[0];
-    const workspaceId = recent?.workspaceId ?? [...conn.workspaces.keys()][0];
-    if (!workspaceId) throw Object.assign(new Error("이 호스트에 워크스페이스가 없습니다."), { statusCode: 400 });
-    const prompt = `${CONTROLLER_ROLE}\n\n[즐겨찾기 에이전트]\n${controller.brief(null)}\n\n준비됐으면 위 목록을 한 줄씩 짧게 정리해서 보고해라.`;
-    const handle: Any = await manager
-      .api(body.hostId)
-      .workspaces.ref(workspaceId)
-      .agents.create({
-        config: { provider: `${body.provider}/${body.model}` },
-        prompt,
-        title: "즐겨찾기 정리",
-      } as any);
-    await boards.setController(`${body.hostId}:${handle.id}`);
-    publishBoards();
-    return { hostId: body.hostId, agentId: handle.id };
+    return atomic(async () => {
+      const conn = manager.connection(body.hostId);
+      // Same folder choice as the usage probe: the most recently active agent's workspace.
+      const recent = [...conn.agents.values()]
+        .filter((a) => !a.archivedAt && a.workspaceId && conn.workspaces.has(a.workspaceId))
+        .sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)))[0];
+      const workspaceId = recent?.workspaceId ?? [...conn.workspaces.keys()][0];
+      if (!workspaceId) throw Object.assign(new Error("이 호스트에 워크스페이스가 없습니다."), { statusCode: 400 });
+      const prompt = `${CONTROLLER_ROLE}\n\n[즐겨찾기 에이전트]\n${controller.brief(null)}\n\n준비됐으면 위 목록을 한 줄씩 짧게 정리해서 보고해라.`;
+      const handle: Any = await manager
+        .api(body.hostId)
+        .workspaces.ref(workspaceId)
+        .agents.create({
+          config: { provider: `${body.provider}/${body.model}` },
+          prompt,
+          title: "즐겨찾기 정리",
+        } as any);
+      await boards.setController(`${body.hostId}:${handle.id}`);
+      publishBoards();
+      return { hostId: body.hostId, agentId: handle.id };
+    });
   });
 
   /** Sends the controller the current favorites list (the user's "현황 알려주기"). */
@@ -92,7 +108,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   /** "모두 실행" / "모두 취소" for one controller's requests (or all). */
   app.post("/api/favorites/actions", async (request) => {
     const { run, from } = z.object({ run: z.boolean(), from: z.string().max(300).optional() }).parse(request.body);
-    return { count: await controller.decideAll(run, from) };
+    return atomic(async () => ({ count: await controller.decideAll(run, from, { actor: actorOf(request, auth), ip: request.ip }) }));
   });
 
   /** Alerts, auto-allow rules and per-controller scope. */
@@ -114,64 +130,76 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   });
   app.post("/api/favorites/actions/:id", async (request) => {
     const { run } = z.object({ run: z.boolean() }).parse(request.body);
-    return { result: await controller.decide((request.params as Record<string, string>).id, run) };
+    return atomic(async () => ({ result: await controller.decide((request.params as Record<string, string>).id, run, { actor: actorOf(request, auth), ip: request.ip }) }));
   });
 
   app.put("/api/boards/favorites", async (request) => {
     const { keys } = z.object({ keys: z.array(z.string().max(300)).max(200) }).parse(request.body);
-    await boards.orderFavorites(keys);
-    publishBoards();
-    return { ok: true };
+    return atomic(async () => {
+      await boards.orderFavorites(keys);
+      publishBoards();
+      return { ok: true };
+    });
   });
   app.put("/api/boards/controller", async (request) => {
     const { hostId, agentId } = z.object({ hostId: z.string().min(1).max(100).optional(), agentId: z.string().min(1).max(200).optional() }).parse(request.body ?? {});
-    // Switching keeps every controller's waiting requests; each still answers its own.
-    // A chat agent is not a favorite: the two groups stay apart.
-    if (hostId && agentId && boards.get().favorites.includes(`${hostId}:${agentId}`)) await boards.setFavorite(hostId, agentId, false);
-    await boards.setController(hostId && agentId ? `${hostId}:${agentId}` : null);
-    publishBoards();
-    return { ok: true };
+    return atomic(async () => {
+      // Switching keeps every controller's waiting requests; each still answers its own.
+      // A chat agent is not a favorite: the two groups stay apart.
+      if (hostId && agentId && boards.get().favorites.includes(`${hostId}:${agentId}`)) await boards.setFavorite(hostId, agentId, false);
+      await boards.setController(hostId && agentId ? `${hostId}:${agentId}` : null);
+      publishBoards();
+      return { ok: true };
+    });
   });
   /** Takes a controller off the saved list; the agent itself stays. */
   app.delete("/api/boards/controllers/:key", async (request) => {
     const key = z.string().min(3).max(300).parse((request.params as Record<string, string>).key);
-    await boards.removeController(key);
-    controller.reset(key);
-    // Off the chat tabs: alerts no longer go to it (unless it is a favorite too).
-    if (!boards.get().favorites.includes(key)) {
-      const routes = controller.getConfig().routes.filter((r) => r.to !== key);
-      if (routes.length !== controller.getConfig().routes.length) await controller.setConfig({ routes });
-    }
-    publishBoards();
-    return { ok: true };
+    return atomic(async () => {
+      await boards.removeController(key);
+      controller.reset(key);
+      // Off the chat tabs: alerts no longer go to it (unless it is a favorite too).
+      if (!boards.get().favorites.includes(key)) {
+        const routes = controller.getConfig().routes.filter((r) => r.to !== key);
+        if (routes.length !== controller.getConfig().routes.length) await controller.setConfig({ routes });
+      }
+      publishBoards();
+      return { ok: true };
+    });
   });
   app.put("/api/hosts/:hostId/agents/:agentId/favorite", async (request) => {
     const { hostId, agentId } = request.params as Record<string, string>;
     const { on } = z.object({ on: z.boolean() }).parse(request.body);
     const key = `${hostId}:${agentId}`;
-    // Starring a chat agent moves it to the favorites (the two groups stay apart).
-    if (on && boards.get().controllers.includes(key)) await boards.removeController(key);
-    await boards.setFavorite(hostId, agentId, on);
-    // Off the favorites: no alerts from it (a chat agent may still receive).
-    if (!on) {
-      const routes = controller.getConfig().routes.filter((r) => r.from !== key && (r.to !== key || boards.get().controllers.includes(key)));
-      if (routes.length !== controller.getConfig().routes.length) await controller.setConfig({ routes });
-    }
-    publishBoards();
-    return { ok: true };
+    return atomic(async () => {
+      // Starring a chat agent moves it to the favorites (the two groups stay apart).
+      if (on && boards.get().controllers.includes(key)) await boards.removeController(key);
+      await boards.setFavorite(hostId, agentId, on);
+      // Off the favorites: no alerts from it (a chat agent may still receive).
+      if (!on) {
+        const routes = controller.getConfig().routes.filter((r) => r.from !== key && (r.to !== key || boards.get().controllers.includes(key)));
+        if (routes.length !== controller.getConfig().routes.length) await controller.setConfig({ routes });
+      }
+      publishBoards();
+      return { ok: true };
+    });
   });
   app.put("/api/hosts/:hostId/agents/:agentId/note", async (request) => {
     const { hostId, agentId } = request.params as Record<string, string>;
     const { text } = z.object({ text: z.string().max(4000) }).parse(request.body);
-    await boards.setNote(hostId, agentId, text);
-    publishBoards();
-    return { ok: true };
+    return atomic(async () => {
+      await boards.setNote(hostId, agentId, text);
+      publishBoards();
+      return { ok: true };
+    });
   });
   app.post("/api/boards/item-order", async (request) => {
     const body = z.object({ box: z.string().min(1).max(100), keys: z.array(z.string().min(1).max(300)).max(1000) }).parse(request.body);
-    await boards.setOrder(body.box, body.keys);
-    publishBoards();
-    return { ok: true };
+    return atomic(async () => {
+      await boards.setOrder(body.box, body.keys);
+      publishBoards();
+      return { ok: true };
+    });
   });
   app.post("/api/boards/assign", async (request) => {
     const body = z
@@ -182,8 +210,10 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
         groupId: z.string().nullable(),
       })
       .parse(request.body);
-    await boards.assign({ kind: body.kind, hostId: body.hostId, id: body.id }, body.groupId);
-    publishBoards();
-    return boards.get();
+    return atomic(async () => {
+      await boards.assign({ kind: body.kind, hostId: body.hostId, id: body.id }, body.groupId);
+      publishBoards();
+      return boards.get();
+    });
   });
 }

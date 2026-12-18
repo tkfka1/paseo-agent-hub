@@ -1,8 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Automation, isDue, usageHits, zoned } from "../server/automation.ts";
+import { RestoreGate } from "../server/restoreGate.ts";
+import type { Storage } from "../server/storage.ts";
+import { faultyStorage } from "./faultStorage.ts";
+import { memoryStorage } from "./helpers.ts";
 
 const s = (patch: any = {}) => ({ id: "s", enabled: true, agent: "h:a", text: "보고해", time: "09:00", days: [], mode: "queue", ...patch });
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 test("schedules: due at the minute in the hub's time zone, by weekday or once, not twice", () => {
   const at = new Date("2026-12-08T00:00:20Z"); // Tue 09:00 Seoul
@@ -56,9 +61,163 @@ test("schedules run through the host and a one-off turns itself off", async () =
   const at = new Date("2026-12-08T00:00:20Z");
   assert.equal(await a.runSchedules(at), 1);
   assert.equal(await a.runSchedules(at), 0);
+  assert.equal(await a.runSchedules(new Date("2026-12-08T00:01:20Z")), 0, "an adjacent minute does not run the schedule");
   assert.deepEqual(sent, ["h/a: 보고해"]);
   const saved = (mem.get("automation") as any).schedules;
   assert.equal(saved[0].enabled, false);
   assert.equal(saved[0].lastResult, "보냄");
   assert.ok(saved[0].id);
+});
+
+test("Automation serializes concurrent config, schedule, and usage mutations", async () => {
+  const inner = memoryStorage();
+  let automationSets = 0;
+  let firstStarted!: () => void;
+  const started = new Promise<void>((resolve) => (firstStarted = resolve));
+  let firstRelease!: () => void;
+  const release = new Promise<void>((resolve) => (firstRelease = resolve));
+  const storage: Storage = {
+    kind: "faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "automation") {
+        automationSets += 1;
+        if (automationSets === 1) {
+          firstStarted();
+          await release;
+        }
+      }
+      await inner.set(key, value);
+    },
+  };
+  let sendStarted!: () => void;
+  let sendStartedPromise = new Promise<void>((resolve) => (sendStarted = resolve));
+  let sendRelease!: () => void;
+  let sendReleasePromise = new Promise<void>((resolve) => (sendRelease = resolve));
+  const sent: string[] = [];
+  const manager = {
+    connection: (hostId: string) => ({
+      send: async (agentId: string, text: string) => {
+        sendStarted();
+        await sendReleasePromise;
+        sent.push(`${hostId}/${agentId}:${text}`);
+      },
+    }),
+  };
+  const pushes: unknown[] = [];
+  let usageData: Array<{ label: string; providers: any[] }> = [];
+  const hooks = {
+    usage: async () => {
+      await tick();
+      return usageData;
+    },
+    push: async (payload: unknown) => void pushes.push(payload),
+    onChange: () => {},
+    log: () => {},
+  };
+  const automation = new Automation(storage, manager as any, hooks, new RestoreGate());
+  await automation.load();
+
+  const firstSet = automation.set({ timeZone: "UTC" });
+  await started;
+  const secondSet = automation.set({ usageAlert: { enabled: false, threshold: 80 } });
+  await tick();
+  assert.equal(automationSets, 1, "the second config mutation waits for the first write");
+  firstRelease();
+  const [, merged] = await Promise.all([firstSet, secondSet]);
+  assert.equal(merged.timeZone, "UTC");
+  assert.deepEqual(merged.usageAlert, { enabled: false, threshold: 80 });
+  const storedConfig = await inner.get<any>("automation");
+  assert.equal(storedConfig.timeZone, "UTC");
+  assert.deepEqual(storedConfig.usageAlert, { enabled: false, threshold: 80 });
+
+  await automation.set({
+    timeZone: "UTC",
+    usageAlert: { enabled: true, threshold: 90 },
+    schedules: [s({ id: "s1", time: "09:00" }) as any],
+  });
+  sendStartedPromise = new Promise<void>((resolve) => (sendStarted = resolve));
+  sendReleasePromise = new Promise<void>((resolve) => (sendRelease = resolve));
+  const running = automation.runSchedules(new Date("2026-12-08T09:00:20Z"));
+  await sendStartedPromise;
+  const editing = automation.set({ timeZone: "Asia/Seoul" });
+  await tick();
+  assert.deepEqual(sent, [], "the schedule send is still in flight");
+  const edited = await editing;
+  assert.equal(edited.timeZone, "Asia/Seoul", "a config edit completes while the schedule send is in flight");
+  sendRelease();
+  const ran = await running;
+  assert.equal(ran, 1);
+  assert.equal(automation.get().timeZone, "Asia/Seoul");
+  const storedAfterSchedule = await inner.get<any>("automation");
+  assert.equal(storedAfterSchedule.timeZone, "Asia/Seoul", "the schedule commit does not overwrite the concurrent edit");
+  assert.equal(storedAfterSchedule.schedules[0].lastRun, "2026-12-08 09:00");
+  assert.equal(storedAfterSchedule.schedules[0].lastResult, "보냄");
+  assert.deepEqual(sent, ["h/a:보고해"]);
+
+  usageData = [
+    {
+      label: "H",
+      providers: [
+        { providerId: "claude", displayName: "Claude", windows: [{ label: "Session", usedPct: 95, resetsAt: "2026-12-18T10:30:00.000Z" }] },
+      ],
+    },
+  ];
+  pushes.length = 0;
+  const [firstHits, secondHits] = await Promise.all([automation.checkUsage(), automation.checkUsage()]);
+  assert.equal(firstHits.length + secondHits.length, 1, "only one concurrent usage check sends the alert");
+  assert.equal(pushes.length, 1);
+});
+
+test("Automation background timer failures are logged without unhandled rejections", async (t) => {
+  const inner = memoryStorage();
+  let fail = false;
+  const storage = faultyStorage(inner, {
+    set: (key) => (fail && (key === "automation" || key === "automation-sent") ? new Error(`ENOSPC ${key}`) : false),
+  });
+  const logs: string[] = [];
+  const automation = new Automation(
+    storage,
+    { connection: () => ({ send: async () => {} }) } as any,
+    {
+      usage: async () => [
+        {
+          label: "H",
+          providers: [
+            { providerId: "claude", displayName: "Claude", windows: [{ label: "Session", usedPct: 95, resetsAt: "2026-12-18T10:30:00.000Z" }] },
+          ],
+        },
+      ],
+      push: async () => {},
+      onChange: () => {},
+      log: (msg) => void logs.push(msg),
+    },
+    new RestoreGate(),
+  );
+  await automation.load();
+  await automation.set({
+    timeZone: "UTC",
+    usageAlert: { enabled: true, threshold: 90 },
+    schedules: [s({ id: "s1", time: "09:00" }) as any],
+  });
+  fail = true;
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.parse("2026-12-08T08:59:20Z") });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    automation.start();
+    t.mock.timers.tick(40_200);
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(19_800);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.deepEqual(unhandled, []);
+  assert.ok(logs.includes("schedule failed"), `logs: ${JSON.stringify(logs)}`);
+  assert.ok(logs.includes("usage check failed"), `logs: ${JSON.stringify(logs)}`);
 });

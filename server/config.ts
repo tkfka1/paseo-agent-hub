@@ -1,4 +1,6 @@
 import path from "node:path";
+import { parseShutdownTimeoutMs } from "./lifecycle.js";
+import { parsePublicUrl } from "./origin.js";
 
 function list(value: string | undefined): string[] {
   return (value ?? "")
@@ -7,12 +9,21 @@ function list(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/** `true`, `false`, a hop count, or a comma-separated list of proxy addresses/CIDRs (Fastify `trustProxy`). */
-function trustProxy(value: string | undefined): boolean | number | string[] {
-  if (!value || value === "false") return false;
-  if (value === "true") return true;
-  if (/^\d+$/.test(value)) return Number(value);
-  return list(value);
+/**
+ * `true`, `false`, or a comma-separated list of proxy addresses/CIDRs (Fastify `trustProxy`).
+ * Numeric hop counts are rejected because Fastify 5 ignores them (fail-closed), which would disable
+ * X-Forwarded-* trust and break same-origin checks behind a proxy.
+ */
+export function parseTrustProxy(value: string | undefined): boolean | string[] {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed === "false") return false;
+  if (trimmed === "true") return true;
+  if (/^\d+$/.test(trimmed)) {
+    throw new RangeError(
+      "HUB_TRUST_PROXY must be true, false, or a comma-separated list of proxy addresses/CIDRs; numeric hop counts are not supported (Fastify ignores them)",
+    );
+  }
+  return list(trimmed);
 }
 
 export const config = {
@@ -55,10 +66,14 @@ export const config = {
   /** Login session lifetime in days. */
   sessionDays: Number(process.env.HUB_SESSION_DAYS ?? 30),
   /** Reverse proxies to trust for the client address and protocol. Off by default. */
-  trustProxy: trustProxy(process.env.HUB_TRUST_PROXY),
+  trustProxy: parseTrustProxy(process.env.HUB_TRUST_PROXY),
   /**
-   * The hub's address as browsers see it (https://hub.example.com). Passkeys are bound to it. Without it
-   * passkeys work only on localhost (and 127.0.0.1), where the browser's own address can be trusted.
+   * The hub's address as browsers see it (https://hub.example.com), validated and normalized once at
+   * startup (http/https origin only, no path/query/credentials/hash; invalid values fail fast). Passkeys
+   * are bound to it and cross-origin Origin checks accept only this origin. Without it passkeys work only
+   * on localhost (and 127.0.0.1), where the browser's own address can be trusted.
    */
-  publicUrl: process.env.HUB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null,
+  publicUrl: parsePublicUrl(process.env.HUB_PUBLIC_URL),
+  /** Graceful shutdown watchdog in milliseconds; invalid values fail startup with a clear message. */
+  shutdownTimeoutMs: parseShutdownTimeoutMs(process.env.HUB_SHUTDOWN_TIMEOUT_MS),
 };

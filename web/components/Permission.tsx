@@ -4,9 +4,7 @@ import { api } from "../api";
 import { placementOf } from "../boards";
 import { useLive } from "../live";
 import type { Agent, PermissionRequest } from "../types";
-
-const SHELL_TOOLS = new Set(["Bash", "bash", "shell", "Shell", "exec_command", "run_shell_command", "terminal"]);
-const UNSAFE_SHELL = /[;&|`$<>\n\r\\(){}]/;
+import { isShellTool, validateCommandPrefix, type CommandPrefixIssue } from "../../shared/autoApprovePolicy";
 
 const DESTINATION: Record<string, string> = {
   session: "이 세션",
@@ -290,12 +288,27 @@ function ToolPrompt({ agent, request }: { agent: Agent; request: PermissionReque
   );
 }
 
+function commandPrefixError(issue: CommandPrefixIssue): string {
+  switch (issue) {
+    case "path-traversal":
+      return "명령 접두어에 .. 경로 구간은 쓸 수 없습니다.";
+    case "empty":
+      return "명령 접두어를 입력하세요.";
+    case "too-long":
+      return "명령 접두어는 200자 이하여야 합니다.";
+    case "unsafe-characters":
+      return "; & | $ < > ^ % ! ` \\ ( ) { } 와 제어 문자는 쓸 수 없습니다.";
+    case "invalid":
+      return "명령 접두어에 쓸 수 없는 문자가 있습니다.";
+  }
+}
+
 function RuleForm({ agent, request, onDone }: { agent: Agent; request: PermissionRequest; onDone: () => void }) {
   const { agents, boards } = useLive();
   const byKey = useMemo(() => new Map(agents.map((a) => [`${a.hostId}:${a.id}`, a])), [agents]);
   const groupId = placementOf(agent, boards, byKey)?.groupId ?? null;
   const group = boards.groups.find((g) => g.id === groupId);
-  const shell = SHELL_TOOLS.has(request.name);
+  const shell = isShellTool(request.name);
   const command = commandOf(request.input) ?? "";
   const [scope, setScope] = useState<"agent" | "group" | "all">("agent");
   // Default: the command word plus the folder of its first path argument, e.g. "touch /repo/src/".
@@ -305,9 +318,17 @@ function RuleForm({ agent, request, onDone }: { agent: Agent; request: Permissio
     return [word, arg].filter(Boolean).join(" ");
   });
   const [error, setError] = useState<string | null>(null);
-  const unsafe = shell && UNSAFE_SHELL.test(prefix);
+  const prefixCheck = shell ? validateCommandPrefix(prefix) : null;
+  const prefixIssue = prefixCheck && !prefixCheck.ok ? prefixCheck.issue : null;
   const save = async () => {
     setError(null);
+    if (shell) {
+      const check = validateCommandPrefix(prefix);
+      if (!check.ok) {
+        setError(commandPrefixError(check.issue));
+        return;
+      }
+    }
     try {
       await api.addRule({
         scope: scope === "all" ? { type: "all" } : scope === "group" && groupId ? { type: "group", id: groupId } : { type: "agent", hostId: agent.hostId, agentId: agent.id },
@@ -323,7 +344,7 @@ function RuleForm({ agent, request, onDone }: { agent: Agent; request: Permissio
     <div className="permission-rule">
       <div className="small">
         허브가 다음 요청을 자동으로 허용합니다. <strong>{request.name}</strong>
-        {shell ? " 명령 중 아래로 시작하는 것만. 끝이 /이면 그 폴더 아래 전부. ; & | > 같은 기호가 든 명령은 제외." : " 도구 전체"}
+        {shell ? " 명령 중 아래로 시작하는 것만. 끝이 /이면 그 폴더 아래 전부. ; & | $ > < ^ % ! ` \\ ( ) { } · 제어문자 · .. 경로가 든 명령은 제외." : " 도구 전체"}
       </div>
       {shell ? <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="명령 접두어 (예: npm test)" /> : null}
       <div className="row">
@@ -332,14 +353,14 @@ function RuleForm({ agent, request, onDone }: { agent: Agent; request: Permissio
           {group ? <option value="group">그룹 "{group.name}"</option> : null}
           <option value="all">모든 에이전트</option>
         </select>
-        <button className="button primary" disabled={(shell && (!prefix.trim() || unsafe)) || false} onClick={() => void save()}>
+        <button className="button primary" disabled={shell && prefixIssue !== null} onClick={() => void save()}>
           규칙 추가하고 허용
         </button>
         <button className="button" onClick={onDone}>
           취소
         </button>
       </div>
-      {unsafe ? <div className="error small">; & | $ &gt; &lt; 같은 기호는 쓸 수 없습니다.</div> : null}
+      {prefixIssue ? <div className="error small">{commandPrefixError(prefixIssue)}</div> : null}
       {error ? <div className="error small">{error}</div> : null}
     </div>
   );

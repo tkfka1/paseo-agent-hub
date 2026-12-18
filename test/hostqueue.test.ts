@@ -13,14 +13,48 @@ function setup(initial: AgentView[] = [agent("a1")]) {
   held.load({});
   const events: Array<{ event: string; payload: AgentView }> = [];
   const sent: Array<{ agentId: string; text: string; options: Record<string, unknown> }> = [];
-  const paseoQueue: Array<{ id: string; text: string; seq: number; enqueuedAt: string }> = [];
-  const listeners: Array<() => void> = [];
+  const paseoQueue: Array<{ id: string; text: string; seq: number; enqueuedAt: string; attachments?: unknown[] }> = [];
+  const listeners = new Set<() => void>();
   const withdrawn: string[] = [];
   let online = true;
+  const notify = () => {
+    for (const fn of [...listeners]) fn();
+  };
+  const sendMessage = async (agentId: string, text: string, options: Record<string, any> = {}) => {
+    const view = agents.get(agentId);
+    const queued = !view || view.status === "running" || view.status === "initializing";
+    if (queued) {
+      const id = typeof options.messageId === "string" ? options.messageId : `s${paseoQueue.length + 1}`;
+      paseoQueue.push({
+        id,
+        text,
+        seq: Math.max(0, ...paseoQueue.map((q) => q.seq)) + 1,
+        enqueuedAt: "t",
+        ...(Array.isArray(options.attachments) && options.attachments.length ? { attachments: options.attachments } : {}),
+      });
+      notify();
+    }
+    sent.push({ agentId, text, options });
+    return { deliveryStatus: queued ? "queued" : "sent" };
+  };
   const client: QueueClient = {
-    sendAgentMessage: async (agentId, text, options = {}) => void sent.push({ agentId, text, options }),
-    agentQueue: () => ({ getSnapshot: () => ({ data: { items: [...paseoQueue] } }), subscribe: (fn: () => void) => (listeners.push(fn), () => listeners.splice(listeners.indexOf(fn), 1)) }),
-    withdrawAgentQueueItem: async (_a, id) => (paseoQueue.some((q) => q.id === id) ? (withdrawn.push(id), paseoQueue.splice(paseoQueue.findIndex((q) => q.id === id), 1), { withdrawn: true }) : { withdrawn: false }),
+    sendAgentMessage: sendMessage,
+    switchAgentProvider: async () => ({ deliveryStatus: "queued" }),
+    agentQueue: () => ({
+      getSnapshot: () => ({ data: { items: [...paseoQueue] } }),
+      subscribe: (fn: () => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    }),
+    withdrawAgentQueueItem: async (_a, id) => {
+      const at = paseoQueue.findIndex((q) => q.id === id);
+      if (at < 0) return { withdrawn: false };
+      withdrawn.push(id);
+      paseoQueue.splice(at, 1);
+      notify();
+      return { withdrawn: true };
+    },
     promoteAgentQueueItem: async () => ({ promoted: true }),
   };
   const q = new MessageQueue("h1", {
@@ -28,7 +62,7 @@ function setup(initial: AgentView[] = [agent("a1")]) {
     agents,
     held,
     emit: (event, payload) => events.push({ event, payload: payload as AgentView }),
-    send: async (agentId, text, options) => void sent.push({ agentId, text, options }),
+    send: sendMessage,
   });
   return { q, agents, held, events, sent, paseoQueue, listeners, withdrawn, offline: () => (online = false) };
 }
@@ -49,6 +83,7 @@ test("a held message shows on the agent's view, and goes to Paseo only when the 
   q.settle(agents.get("a1")!);
   await flush();
   assert.equal(sent.length, 1, "nothing left to send");
+  q.reset();
 });
 
 test("a held message waits for permissions and for Paseo's own queue to empty, and is not sent twice at once", async () => {
@@ -63,6 +98,7 @@ test("a held message waits for permissions and for Paseo's own queue to empty, a
   q.settle(agents.get("a1")!);
   await flush();
   assert.deepEqual(sent.map((s) => s.text), ["one"], "one at a time, and not again before the 20 s guard");
+  q.reset();
 });
 
 test("files and pictures of a held message go with it", async () => {
@@ -73,6 +109,7 @@ test("files and pictures of a held message go with it", async () => {
   q.resumeHeld();
   await flush();
   assert.deepEqual(sent[0].options, { activeTurnBehavior: "queue", messageId: "m1", attachments: [file] });
+  q.reset();
 });
 
 test("Paseo's queue is followed while the agent is busy and shown before the held ones", () => {
@@ -83,9 +120,9 @@ test("Paseo's queue is followed while the agent is busy and shown before the hel
   listeners.forEach((fn) => fn());
   assert.deepEqual(agents.get("a1")!.queued!.map((m) => m.text), ["paseo one", "held one"]);
   q.watch("a1");
-  assert.equal(listeners.length, 1, "watching twice is one subscription");
+  assert.equal(listeners.size, 1, "watching twice is one subscription");
   q.reset();
-  assert.equal(listeners.length, 0, "reset stops following");
+  assert.equal(listeners.size, 0, "reset stops following");
 });
 
 test("it stops following an idle agent's queue after 30 seconds, not before", (t) => {
@@ -95,9 +132,9 @@ test("it stops following an idle agent's queue after 30 seconds, not before", (t
   agents.set("a1", agent("a1", "idle"));
   q.settle(agents.get("a1")!);
   t.mock.timers.tick(29_000);
-  assert.equal(listeners.length, 1);
+  assert.equal(listeners.size, 1);
   t.mock.timers.tick(2_000);
-  assert.equal(listeners.length, 0);
+  assert.equal(listeners.size, 0);
   mock.timers.reset();
 });
 
@@ -122,9 +159,12 @@ test("editing one of Paseo's own queued messages takes it and the ones behind it
   listeners.forEach((fn) => fn());
   assert.equal(agents.get("a1")!.queued!.length, 3);
   await q.edit("a1", "p2", "second, edited");
-  assert.deepEqual(withdrawn, ["p2", "p3"]);
+  assert.deepEqual(withdrawn, ["p3", "p2"], "withdraws the suffix tail-first so rollback can preserve order");
   assert.deepEqual(sent.map((s) => s.text), ["second, edited", "third"]);
+  assert.deepEqual(paseoQueue.map((m) => [m.id, m.text]), [["p1", "first"], ["p2", "second, edited"], ["p3", "third"]], "final queue keeps order and content");
+  assert.deepEqual(agents.get("a1")!.queued!.map((m) => m.text), ["first", "second, edited", "third"]);
   await assert.rejects(q.edit("a1", "gone", "x"), /이미 전달되었거나/);
+  q.reset();
 });
 
 test("without a connection, queue actions say so", async () => {
