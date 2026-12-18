@@ -151,8 +151,10 @@ export function parseBackup(input: unknown, sealer: Sealer): Backup {
   if (typeof input === "string") {
     try {
       parsed = JSON.parse(sealer.open(input.trim()));
-    } catch (error) {
-      throw backupError(`백업을 열 수 없습니다: ${formatError(error)}`);
+    } catch {
+      // Do not include parser/decryptor error text: JSON.parse errors quote a prefix of the
+      // input, which may itself be secret material in a malformed upload.
+      throw backupError("백업을 열 수 없습니다.");
     }
   }
   return validateBackup(parsed);
@@ -283,8 +285,83 @@ const schemas: Record<BackupKey, z.ZodType> = {
   "automation-sent": mapOf(z.string()),
 };
 
+/** Field names defined by the backup schemas. Any other string path segment is an untrusted map key. */
+const KNOWN_FIELDS = new Set([
+  "id",
+  "connection",
+  "label",
+  "enabled",
+  "createdAt",
+  "groups",
+  "assign",
+  "notes",
+  "order",
+  "favorites",
+  "controller",
+  "controllers",
+  "publicKey",
+  "privateKey",
+  "endpoint",
+  "notify",
+  "permission",
+  "finished",
+  "error",
+  "updates",
+  "text",
+  "at",
+  "startedAt",
+  "endedAt",
+  "title",
+  "body",
+  "content",
+  "tag",
+  "rules",
+  "op",
+  "agent",
+  "from",
+  "scopes",
+  "wiki",
+  "routes",
+  "to",
+  "kinds",
+  "pending",
+  "summary",
+  "log",
+  "result",
+  "usageAlert",
+  "threshold",
+  "schedules",
+  "time",
+  "days",
+  "once",
+  "mode",
+  "lastRun",
+  "lastResult",
+  "snippets",
+  "timeZone",
+  "type",
+  "scope",
+  "tool",
+  "commandPrefix",
+  "hostId",
+  "agentId",
+  "ruleId",
+  "agentTitle",
+]);
+
+function safeIssuePath(path: readonly PropertyKey[]): string {
+  if (!path.length) return "root";
+  return path
+    .map((segment) => {
+      if (typeof segment === "number") return String(segment);
+      if (typeof segment === "string" && KNOWN_FIELDS.has(segment)) return segment;
+      return "[key]";
+    })
+    .join(".");
+}
+
 function issueText(error: z.ZodError): string {
-  return error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`).join("; ");
+  return error.issues.map((issue) => `${safeIssuePath(issue.path)}: ${issue.message}`).join("; ");
 }
 
 function ownField(object: Record<string, unknown>, key: string): unknown {
@@ -313,7 +390,7 @@ export function validateBackup(input: unknown): Backup {
       throw backupError("백업 내용이 손상되었거나 체크섬과 일치하지 않습니다.", 400, "backup_corrupt");
   }
   for (const key of Object.keys(rawData)) {
-    if (!(KEYS as readonly string[]).includes(key)) throw backupError(`알 수 없는 백업 키: ${key}`);
+    if (!(KEYS as readonly string[]).includes(key)) throw backupError("알 수 없는 백업 키가 있습니다.");
     if (ownField(rawData, key) === null) throw backupError(`백업의 "${key}" 값은 null일 수 없습니다.`);
   }
   const data: Backup["data"] = {};
@@ -350,33 +427,95 @@ function isCommittedError(error: unknown, seen = new Set<unknown>()): boolean {
   }
 }
 
-interface RollbackFailure {
-  key: BackupKey;
+export interface BackupImport {
+  written: string[];
+  /** Values of the keys present in the backup before the import; used to roll the import back. */
+  previous: Map<string, unknown>;
+}
+
+export interface RollbackReport {
+  errors: string[];
+  /** Keys whose rollback write/delete failed non-committed and may still hold imported values. */
+  failedKeys: string[];
+  /** Per-key rollback failures used to build the structured rollback error. */
+  failures: RollbackFailure[];
+}
+
+export interface BackupRollbackError extends Error {
+  rollbackFailed: true;
+  rollbackErrors: string[];
+  possiblyModifiedKeys: string[];
+  failedKeys?: string[];
+  rollbackFailures?: Array<{ key: string; error: string }>;
+  detail?: Record<string, unknown>;
+  originalCode?: string;
+  originalStatusCode?: number;
+  code?: string;
+  statusCode?: number;
+  cause?: unknown;
+}
+
+export interface RollbackFailure {
+  key: string;
   error: string;
 }
 
-function rollbackFailedError(primary: unknown, failures: RollbackFailure[]): Error {
+export function rollbackFailedError(primary: unknown, failures: RollbackFailure[]): Error {
   const primaryRecord = typeof primary === "object" && primary !== null ? (primary as { statusCode?: unknown; code?: unknown }) : undefined;
   const originalStatusCode = typeof primaryRecord?.statusCode === "number" ? primaryRecord.statusCode : undefined;
   const originalCode = typeof primaryRecord?.code === "string" ? primaryRecord.code : undefined;
+  const failedKeys = failures.map(({ key }) => key);
+  const rollbackErrors = failures.map(({ key, error }) => `${key}: ${error}`);
   const details = {
     rollbackFailed: true,
-    failedKeys: failures.map(({ key }) => key),
+    failedKeys,
     rollbackFailures: failures,
     ...(originalCode !== undefined ? { originalCode } : {}),
     ...(originalStatusCode !== undefined ? { originalStatusCode } : {}),
   };
-  const parts = failures.map(({ key, error }) => `${key}: ${error}`);
   const error = backupError(
-    `백업 복원을 되돌리지 못했습니다: ${formatError(primary)} (rollback: ${parts.join("; ")})`,
+    `백업 복원을 되돌리지 못했습니다: ${formatError(primary)} (rollback: ${rollbackErrors.join("; ")})`,
     originalStatusCode ?? 500,
     "restore_rollback_failed",
   );
-  return Object.assign(error, { cause: primary, ...details, detail: details });
+  return Object.assign(error, {
+    cause: primary,
+    rollbackErrors,
+    possiblyModifiedKeys: failedKeys,
+    ...details,
+    detail: details,
+  });
 }
 
-/** Writes a previously validated backup transactionally (rolls back earlier keys on failure). */
-export async function importValidatedBackup(storage: Storage, backup: Backup): Promise<string[]> {
+async function rollbackEntries(storage: Storage, entries: Array<[string, unknown]>): Promise<RollbackReport> {
+  const failures: RollbackFailure[] = [];
+  for (const [key, old] of entries) {
+    try {
+      if (old === undefined) await storage.delete(key);
+      else await storage.set(key, old);
+    } catch (rollbackError) {
+      // A committed rollback write/delete already changed the key despite the sync failure.
+      if (!isCommittedError(rollbackError)) failures.push({ key, error: formatError(rollbackError) });
+    }
+  }
+  return {
+    errors: failures.map(({ key, error }) => `${key}: ${error}`),
+    failedKeys: failures.map(({ key }) => key),
+    failures,
+  };
+}
+
+/** Reverts every key from an earlier import to the values captured before it. */
+export async function rollbackImportedKeys(storage: Storage, previous: ReadonlyMap<string, unknown>): Promise<string[]> {
+  return (await rollbackImportedKeysDetailed(storage, previous)).errors;
+}
+
+/** Reverts imported keys and reports both the errors and the keys that may still be modified. */
+export async function rollbackImportedKeysDetailed(storage: Storage, previous: ReadonlyMap<string, unknown>): Promise<RollbackReport> {
+  return rollbackEntries(storage, [...previous.entries()].reverse());
+}
+
+async function importValidatedBackupWithPrevious(storage: Storage, backup: Backup): Promise<BackupImport> {
   const present = KEYS.filter((key) => backup.data[key] !== undefined);
   const previous = new Map<BackupKey, unknown>();
   for (const key of present) previous.set(key, await storage.get(key));
@@ -408,7 +547,17 @@ export async function importValidatedBackup(storage: Storage, backup: Backup): P
     if (rollbackErrors.length) throw rollbackFailedError(error, rollbackErrors);
     throw error;
   }
-  return written;
+  return { written, previous };
+}
+
+/** Writes a previously validated backup transactionally (rolls back earlier keys on failure). */
+export async function importValidatedBackup(storage: Storage, backup: Backup): Promise<string[]> {
+  return (await importValidatedBackupWithPrevious(storage, backup)).written;
+}
+
+/** Writes every key present in the backup transactionally and returns the pre-import snapshot. */
+export async function importBackupWithPrevious(storage: Storage, input: unknown): Promise<BackupImport> {
+  return importValidatedBackupWithPrevious(storage, validateBackup(input));
 }
 
 /** Writes every key present in the backup transactionally (rolls back earlier keys on failure). */
@@ -448,12 +597,13 @@ async function uploadS3(target: S3Target, name: string, body: string, keep: numb
   }
 }
 
-async function writeDir(dir: string, name: string, body: string, keep: number): Promise<void> {
+async function writeDir(dir: string, name: string, body: string, keep: number): Promise<string[]> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const final = join(dir, name);
   const tmp = join(dir, `.${name}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   let created = false;
+  const warnings: string[] = [];
   try {
     handle = await open(tmp, "wx", 0o600);
     created = true;
@@ -463,7 +613,12 @@ async function writeDir(dir: string, name: string, body: string, keep: number): 
     handle = null;
     await rename(tmp, final);
     created = false;
-    await syncDirectory(dir);
+    try {
+      await syncDirectory(dir);
+    } catch (error) {
+      // The backup file is already in place; report the durability warning without claiming no file exists.
+      warnings.push(`backup file "${final}" was written but directory sync failed: ${formatError(error)}`);
+    }
   } catch (error) {
     const cleanupErrors: unknown[] = [];
     if (handle) await handle.close().catch((closeError) => cleanupErrors.push(closeError));
@@ -473,6 +628,7 @@ async function writeDir(dir: string, name: string, body: string, keep: number): 
   }
   const files = (await readdir(dir)).filter((f) => NAME.test(f)).sort();
   for (const old of files.slice(0, Math.max(0, files.length - keep))) await rm(join(dir, old));
+  return warnings;
 }
 
 let backupQueue: Promise<void> = Promise.resolve();
@@ -483,7 +639,7 @@ export function runBackup(
   sealer: Sealer,
   targets: { dir: string | null; s3: S3Target | null },
   keep: number,
-): Promise<{ name: string; targets: string[] }> {
+): Promise<{ name: string; targets: string[]; warnings: string[] }> {
   // Serialize runs so a manual run and the daily schedule cannot prune each other's files or race writes.
   const run = backupQueue.then(() => runBackupOnce(storage, sealer, targets, keep));
   backupQueue = run.then(
@@ -498,21 +654,22 @@ async function runBackupOnce(
   sealer: Sealer,
   targets: { dir: string | null; s3: S3Target | null },
   keep: number,
-): Promise<{ name: string; targets: string[] }> {
+): Promise<{ name: string; targets: string[]; warnings: string[] }> {
   const backup = await exportBackup(storage);
   const plain = JSON.stringify(backup, null, 2);
   const sealed = sealer.seal(plain);
   const name = `agent-hub-${backup.createdAt.slice(0, 10)}.json${sealed === plain ? "" : ".enc"}`;
   const done: string[] = [];
+  const warnings: string[] = [];
   if (targets.dir) {
-    await writeDir(targets.dir, name, sealed, keep);
+    warnings.push(...(await writeDir(targets.dir, name, sealed, keep)));
     done.push("dir");
   }
   if (targets.s3) {
     await uploadS3(targets.s3, name, sealed, keep);
     done.push("s3");
   }
-  return { name, targets: done };
+  return { name, targets: done, warnings };
 }
 
 /** Daily backup, first run a minute after start. Cleanup stops timers and waits for an in-flight backup. */

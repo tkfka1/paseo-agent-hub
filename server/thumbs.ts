@@ -1,4 +1,5 @@
-import type { Storage } from "./storage.js";
+import { RestoreGate } from "./restoreGate.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 /** What the conversation view shows for a file attached to a message: its name, size and kind. */
 export type AttachedFile = { fileName: string; size: number; mimeType: string };
@@ -13,6 +14,8 @@ export class ThumbStore {
   constructor(
     private readonly storage: Storage,
     private readonly max = 300,
+    private readonly gate: RestoreGate = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
   ) {}
 
   async load(): Promise<void> {
@@ -21,24 +24,31 @@ export class ThumbStore {
 
   /** Marks a message as the newest; the oldest ones beyond `max` are forgotten with everything kept for them. */
   private async touch(messageId: string): Promise<void> {
-    this.index = [...this.index.filter((id) => id !== messageId), messageId];
-    const drop = this.index.slice(0, Math.max(0, this.index.length - this.max));
-    this.index = this.index.slice(drop.length);
+    const withNew = [...this.index.filter((id) => id !== messageId), messageId];
+    const drop = withNew.slice(0, Math.max(0, withNew.length - this.max));
+    const nextIndex = withNew.slice(drop.length);
+    // Persist the index first so a non-committed failure leaves memory and stored index unchanged;
+    // cleanup of already-evicted entries is harmless if it fails after the index no longer refers to them.
+    await commitStorageWrite("thumbs index write", () => this.storage.set("thumbs-index", nextIndex), this.warn);
+    this.index = nextIndex;
     for (const id of drop) {
-      await this.storage.set(`thumb-${id}`, null);
-      await this.storage.set(`files-${id}`, null);
+      await commitStorageWrite(`thumb cleanup write for ${id}`, () => this.storage.set(`thumb-${id}`, null), this.warn);
+      await commitStorageWrite(`files cleanup write for ${id}`, () => this.storage.set(`files-${id}`, null), this.warn);
     }
-    await this.storage.set("thumbs-index", this.index);
   }
 
-  async put(messageId: string, thumbs: string[]): Promise<void> {
-    await this.storage.set(`thumb-${messageId}`, thumbs);
-    await this.touch(messageId);
+  put(messageId: string, thumbs: string[]): Promise<void> {
+    return this.gate.run(async () => {
+      await commitStorageWrite("thumb write", () => this.storage.set(`thumb-${messageId}`, thumbs), this.warn);
+      await this.touch(messageId);
+    });
   }
 
-  async putFiles(messageId: string, files: AttachedFile[]): Promise<void> {
-    await this.storage.set(`files-${messageId}`, files);
-    await this.touch(messageId);
+  putFiles(messageId: string, files: AttachedFile[]): Promise<void> {
+    return this.gate.run(async () => {
+      await commitStorageWrite("files write", () => this.storage.set(`files-${messageId}`, files), this.warn);
+      await this.touch(messageId);
+    });
   }
 
   async get(ids: string[]): Promise<Record<string, string[]>> {

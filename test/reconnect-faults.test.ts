@@ -15,8 +15,8 @@ const deferred = <T = void,>() => {
   return { promise, resolve, reject };
 };
 
-const agentEntry = (id = "a1") => ({
-  agent: { id, provider: "claude", status: "idle", cwd: "/tmp", createdAt: "2026-12-09T00:00:00Z", updatedAt: "2026-12-09T00:00:00Z" },
+const agentEntry = (id = "a1", status = "idle") => ({
+  agent: { id, provider: "claude", status, cwd: "/tmp", createdAt: "2026-12-09T00:00:00Z", updatedAt: "2026-12-09T00:00:00Z" },
 });
 const workspaceEntry = (id = "w1") => ({ id, name: "work", workspaceDirectory: "/tmp" });
 
@@ -40,6 +40,10 @@ function fakeDaemon() {
     releases: { status: 0, agents: 0, workspaces: 0 },
     subscriptions: { status: 0, agents: 0, workspaces: 0 },
     listeners: new Set<(s: Status) => void>(),
+    agentSnapshots: new Set<(payload: { entries: Any[] }) => void>(),
+    pushAgentSnapshot(entries: Any[]) {
+      for (const notify of [...d.agentSnapshots]) notify({ entries });
+    },
     sent: [] as Array<{ generation: number; agentId: string; text: string }>,
     failNextSend: false,
     upload: async (_options: { fileName: string; mimeType: string; bytes: Uint8Array }): Promise<{ file: UploadedFile | null; error: string | null }> => ({
@@ -94,11 +98,19 @@ function fakeDaemon() {
               d.listFails -= 1;
               throw new Error("directory unavailable");
             }
+            let listener: ((payload: { entries: Any[] }) => void) | undefined;
             return {
               entries: d.agentEntries,
               subscription: {
-                subscribe: () => void (d.subscriptions.agents += 1),
-                release: () => void (d.releases.agents += 1),
+                subscribe: (handlers: Any) => {
+                  d.subscriptions.agents += 1;
+                  listener = handlers?.snapshot;
+                  if (listener) d.agentSnapshots.add(listener);
+                },
+                release: () => {
+                  d.releases.agents += 1;
+                  if (listener) d.agentSnapshots.delete(listener);
+                },
               },
             };
           },
@@ -235,6 +247,33 @@ test("a failed send propagates without silent retry, and the next send after rec
   await c.send("a1", "one", {});
   assert.deepEqual(d.sent.map((s) => [s.agentId, s.text]), [["a1", "one"]]);
   assert.equal(d.made, 1, "the SDK reconnects on the same client");
+  await c.stop();
+});
+
+test("a held message is sent exactly once after a same-client reconnect re-delivers an idle agent snapshot", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const d = fakeDaemon();
+  d.agentEntries = [agentEntry("a1", "running")];
+  const { c } = connection(d);
+  c.start();
+  await settle(t);
+  assert.equal(c.status, "online");
+  c.hold("a1", "held message");
+  assert.equal(d.sent.length, 0, "the running agent leaves the message held");
+
+  d.push({ status: "disconnected", reason: "Transport closed" });
+  d.push({ status: "connecting" });
+  d.push({ status: "connected" });
+  assert.equal(c.status, "online");
+  assert.equal(d.made, 1, "the SDK reconnects the same client");
+
+  d.agentEntries = [agentEntry("a1", "idle")];
+  d.pushAgentSnapshot(d.agentEntries);
+  await settle(t);
+  assert.deepEqual(d.sent.map((s) => [s.agentId, s.text]), [["a1", "held message"]]);
+  d.pushAgentSnapshot(d.agentEntries);
+  await settle(t);
+  assert.equal(d.sent.length, 1, "a repeated snapshot does not duplicate the held message");
   await c.stop();
 });
 

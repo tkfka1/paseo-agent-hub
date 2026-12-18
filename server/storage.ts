@@ -16,6 +16,30 @@ export interface Storage {
   close(): Promise<void>;
 }
 
+/** True when a write changed storage before failing (for example after rename, during directory sync). */
+export function isCommittedWriteError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { committed?: unknown }).committed === true);
+}
+
+export type WriteWarning = (msg: string, extra?: object) => void;
+
+/**
+ * Runs one storage mutation. A committed write error (the value changed, then a durability sync
+ * failed) is reported as a warning and treated as success, so callers keep memory and live state
+ * in sync with what was actually saved. Any other error propagates unchanged.
+ */
+export async function commitStorageWrite(description: string, write: () => Promise<void>, warn?: WriteWarning): Promise<void> {
+  try {
+    await write();
+  } catch (error) {
+    if (!isCommittedWriteError(error)) throw error;
+    const message = `${description} was committed but directory sync failed`;
+    const extra = { error: error instanceof Error ? error.message : String(error) };
+    if (warn) warn(message, extra);
+    else console.warn(message, extra);
+  }
+}
+
 /** AES-256-GCM for stored documents, so daemon passwords are not readable in the database. */
 export class Sealer {
   private readonly key: Buffer | null;
@@ -159,6 +183,7 @@ class FileStorage implements Storage {
       try {
         await syncDirectory(this.dir);
       } catch (error) {
+        // The unlink already committed the deletion; report the durability failure as committed.
         throw Object.assign(new Error(`FileStorage.delete committed "${file}" but directory sync failed: ${(error as Error).message}`), {
           cause: error,
           committed: true,

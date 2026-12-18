@@ -23,7 +23,7 @@ function harness(
   storage: Storage,
   respond: (requestId: string, attempt: number) => Promise<void>,
   options: AutoApproverOptions = {},
-  extra: { apiError?: () => unknown; warnHandler?: (msg: string, extra?: object) => void } = {},
+  extra: { apiError?: () => unknown; warnHandler?: (msg: string, extra?: object) => void; audit?: unknown } = {},
 ) {
   const listeners = new Map<string, Array<(payload: any) => void>>();
   let attempts = 0;
@@ -65,6 +65,7 @@ function harness(
       extra.warnHandler?.(msg, detail);
     },
     options,
+    extra.audit as any,
   );
   return {
     app,
@@ -309,6 +310,46 @@ test("retry timers are cleaned up when the request is pruned or its rule is remo
   assert.equal(h.attempts(), 2, "no retry after the rule was removed");
 });
 
+test("editing or removing an unrelated rule preserves retry backoff and attempt count", async () => {
+  const inner = memoryStorage();
+  const unrelated: AutoRule = { id: "r2", enabled: true, scope: { type: "all" }, tool: "Write", createdAt: "2026-12-17T00:00:00.000Z" };
+  await inner.set("autoApprove", [rule, unrelated]);
+  let now = 1000;
+  const h = harness(
+    inner,
+    async () => {
+      throw new Error("daemon offline");
+    },
+    { maxAttempts: 3, retryBaseMs: 100, retryMaxMs: 150, now: () => now },
+  );
+  h.agents.push(agent([request("p1")]));
+  await h.app.start();
+  await flush();
+  assert.equal(h.attempts(), 1);
+  assert.equal(timersOf(h.app).size, 1);
+  const entry = [...handledOf(h.app).values()][0] as { state: string; attempts: number; nextAttemptAt: number };
+  assert.equal(entry.state, "retry");
+  assert.equal(entry.attempts, 1);
+  const nextAttemptAt = entry.nextAttemptAt;
+
+  await h.app.update("r2", { enabled: false });
+  await h.app.remove("r2");
+  await flush();
+  assert.equal([...handledOf(h.app).values()][0], entry, "the retrying request entry is preserved");
+  assert.equal(entry.attempts, 1);
+  assert.equal(entry.nextAttemptAt, nextAttemptAt);
+  assert.equal(timersOf(h.app).size, 1, "the retry timer stays armed");
+  h.emitAgent();
+  await flush();
+  assert.equal(h.attempts(), 1, "the rule edits do not bypass the retry backoff");
+
+  now += 100;
+  h.emitAgent();
+  await flush();
+  assert.equal(h.attempts(), 2, "the due retry runs after its original backoff");
+  assert.equal(h.warnings[1]?.extra?.attempt, 2, "the attempt counter was not reset");
+});
+
 test("retry timers are cleaned up on reload and after an agent disappears", async () => {
   const inner = memoryStorage();
   await inner.set("autoApprove", [rule]);
@@ -403,7 +444,7 @@ test("concurrent approvals serialize log saves and never persist an older snapsh
   assert.equal(h.app.list().log.length, 2);
 });
 
-test("handled tracking keeps in-flight entries, evicts only the oldest approved one at the cap, and prunes removed requests", async () => {
+test("handled tracking keeps pending approved entries without re-approving them and prunes removed requests", async () => {
   const inner = memoryStorage();
   await inner.set("autoApprove", [rule]);
   const h = harness(
@@ -422,25 +463,27 @@ test("handled tracking keeps in-flight entries, evicts only the oldest approved 
   await flush();
   assert.deepEqual(h.byRequest(), { p1: 1, p2: 1 });
 
-  // Adding p3 exceeds the cap; p1 is in flight and must stay, so the oldest approved entry (p2) is evicted.
+  // Adding p3 exceeds the cap; p1 is in flight and p2 is a still-pending approval, so neither is evicted.
   h.emitAgent(agent([p1, p2, p3]));
   await flush();
   assert.deepEqual(h.byRequest(), { p1: 1, p2: 1, p3: 1 });
+  assert.equal(handledOf(h.app).size, 3, "pending approved entries may exceed the cap until they leave the snapshot");
 
-  // p3 leaves the snapshot and is pruned; p2 (evicted) is approved again because it is still pending.
+  // p3 leaves the snapshot and is pruned; p2 stays pending and is not approved a second time.
   h.emitAgent(agent([p1, p2]));
   await flush();
-  assert.deepEqual(h.byRequest(), { p1: 1, p2: 2, p3: 1 });
+  assert.deepEqual(h.byRequest(), { p1: 1, p2: 1, p3: 1 });
+  assert.equal(handledOf(h.app).size, 2);
 
-  // Once a finished request leaves the snapshot, its handled mark is pruned.
+  // Once a finished request leaves the snapshot, its handled mark is pruned and it can be handled again later.
   h.emitAgent(agent([]));
   await flush();
   h.emitAgent(agent([p2]));
   await flush();
-  assert.deepEqual(h.byRequest(), { p1: 1, p2: 3, p3: 1 });
+  assert.deepEqual(h.byRequest(), { p1: 1, p2: 2, p3: 1 });
 });
 
-test("handled cap preserves pending failed and retry entries instead of evicting them", async () => {
+test("handled cap preserves pending failed, retry and approved entries instead of evicting them", async () => {
   const inner = memoryStorage();
   await inner.set("autoApprove", [rule]);
   const h = harness(
@@ -460,17 +503,19 @@ test("handled cap preserves pending failed and retry entries instead of evicting
   assert.equal(h.byRequest().p1, 1);
   assert.equal(h.byRequest().p2, 1);
 
-  // Both entries are pending (failed/retry) and cannot be evicted even though the cap is 2.
+  // All three entries are pending (failed/retry/approved) and cannot be evicted even though the cap is 2.
   h.emitAgent(agent([p1, p2, p3]));
   await flush();
-  assert.equal(handledOf(h.app).size, 2, "only p3's completed approval was evicted at the cap");
+  assert.equal(handledOf(h.app).size, 3, "pending approved p3 is kept alongside pending failed/retry entries");
   assert.equal(h.byRequest().p3, 1);
   assert.equal(timersOf(h.app).size, 1, "retry timer for p2 remains");
 
   h.emitAgent(agent([p1, p2]));
   await flush();
+  assert.equal(handledOf(h.app).size, 2, "p3 is pruned after it leaves the snapshot");
   assert.equal(h.byRequest().p1, 1, "pending permanent failure is not re-approved");
   assert.equal(h.byRequest().p2, 1, "pending transient retry waits for its backoff");
+  assert.equal(h.byRequest().p3, 1, "p3 was not re-approved while still pending");
   h.emitAgent(agent([]));
   assert.equal(timersOf(h.app).size, 0);
   assert.equal(handledOf(h.app).size, 0);
@@ -486,3 +531,97 @@ test("malformed pendingPermissions entries do not throw during pruning", async (
   });
   assert.equal(h.attempts(), 0);
 });
+
+test("stop waits for an in-flight approval and its log write before resolving", async () => {
+  const inner = memoryStorage();
+  await inner.set("autoApprove", [rule]);
+  let resolveRpc!: () => void;
+  let rpcStarted!: () => void;
+  const rpcStartedPromise = new Promise<void>((resolve) => (rpcStarted = resolve));
+  const rpc = new Promise<void>((resolve) => (resolveRpc = resolve));
+  let resolveLog!: () => void;
+  let logStarted!: () => void;
+  const logStartedPromise = new Promise<void>((resolve) => (logStarted = resolve));
+  const logWrite = new Promise<void>((resolve) => (resolveLog = resolve));
+  const storage: Storage = {
+    kind: "delayed",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "autoApproveLog") {
+        logStarted();
+        await logWrite;
+      }
+      await inner.set(key, value);
+    },
+  };
+  const auditRecords: string[] = [];
+  const h = harness(
+    storage,
+    async () => {
+      rpcStarted();
+      await rpc;
+    },
+    {},
+    { audit: { record: (entry: { action: string }) => void auditRecords.push(entry.action) } },
+  );
+  h.agents.push(agent([request("p1")]));
+  await h.app.start();
+  await rpcStartedPromise;
+  let stopped = false;
+  const stopping = h.app.stop().then(() => {
+    stopped = true;
+  });
+  await flush();
+  assert.equal(stopped, false, "stop waits for the RPC");
+  resolveRpc();
+  await logStartedPromise;
+  await flush();
+  assert.equal(stopped, false, "stop waits for the audit/log commit");
+  resolveLog();
+  await stopping;
+  assert.equal(stopped, true);
+  assert.equal(auditRecords.filter((action) => action === "auto_approve.approved").length, 1);
+  assert.deepEqual((await inner.get<Array<{ summary: string }>>("autoApproveLog"))?.map((entry) => entry.summary), ["/tmp/p1"]);
+});
+
+test("a transient failure after stop does not retry or write failure audit/warnings", async () => {
+  const inner = memoryStorage();
+  await inner.set("autoApprove", [rule]);
+  let rejectRpc!: (error: Error) => void;
+  let rpcStarted!: () => void;
+  const rpcStartedPromise = new Promise<void>((resolve) => (rpcStarted = resolve));
+  const auditRecords: string[] = [];
+  const h = harness(
+    inner,
+    () => {
+      rpcStarted();
+      return new Promise<void>((_, reject) => {
+        rejectRpc = reject;
+      });
+    },
+    { retryBaseMs: 10, maxAttempts: 3, requestTimeoutMs: 60_000 },
+    { audit: { record: (entry: { action: string }) => void auditRecords.push(entry.action) } },
+  );
+  h.agents.push(agent([request("p1")]));
+  await h.app.start();
+  await rpcStartedPromise;
+  let stopped = false;
+  const stopping = h.app.stop().then(() => {
+    stopped = true;
+  });
+  await flush();
+  assert.equal(stopped, false);
+  rejectRpc(new Error("daemon offline"));
+  await stopping;
+  assert.equal(timersOf(h.app).size, 0, "no retry timer is scheduled after stop");
+  assert.equal(h.attempts(), 1);
+  assert.deepEqual(auditRecords, []);
+  assert.equal(h.warnings.length, 0);
+  await wait(30);
+  h.emitAgent();
+  await flush();
+  assert.equal(h.attempts(), 1, "no approval starts after stop");
+});
+

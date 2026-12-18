@@ -39,6 +39,7 @@ function setup(initial: AgentView[] = [agent("a1")]) {
   };
   const client: QueueClient = {
     sendAgentMessage: sendMessage,
+    switchAgentProvider: async () => ({ deliveryStatus: "queued" }),
     agentQueue: () => ({
       getSnapshot: () => ({ data: { items: [...paseoQueue] } }),
       subscribe: (fn: () => void) => {

@@ -7,7 +7,7 @@
  * before, so each gets its own turn (Paseo would deliver everything it holds together).
  */
 import type { AgentView } from "./views.js";
-import { attachmentOptions, type HeldImages, type HeldStore } from "./stores.js";
+import type { HeldImages, HeldStore, QueuedMessageSender, QueuedProviderSwitch } from "./stores.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = Record<string, any>;
@@ -15,6 +15,7 @@ type Any = Record<string, any>;
 /** What the queue needs of the daemon client. */
 export interface QueueClient {
   sendAgentMessage(agentId: string, text: string, options?: Any): Promise<unknown>;
+  switchAgentProvider(agentId: string, options: Any): Promise<unknown>;
   agentQueue(agentId: string): Any;
   withdrawAgentQueueItem(agentId: string, id: string): Promise<Any>;
   promoteAgentQueueItem(agentId: string, id: string, behavior: "steer" | "interrupt"): Promise<Any>;
@@ -31,11 +32,18 @@ export interface QueueDeps {
   send: (agentId: string, text: string, options: Any) => Promise<unknown>;
 }
 
-type QueuedItem = { id: string; text: string; at: string; held?: boolean; attachments?: unknown[] };
+type QueueMeta = { sender?: QueuedMessageSender; providerSwitch?: QueuedProviderSwitch };
+type QueuedItem = { id: string; text: string; at: string; held?: boolean; attachments?: unknown[] } & QueueMeta;
 type Dispatch = { id: string; token: symbol };
 
 type RestoreFailure = { item: QueueItemSnapshot; error: unknown; held: boolean; heldError?: unknown };
-type QueueItemSnapshot = { id: string; text: string; at: string; held?: boolean; attachments?: unknown[] };
+type QueueItemSnapshot = { id: string; text: string; at: string; held?: boolean; attachments?: unknown[] } & QueueMeta;
+type Delivery = {
+  id?: string;
+  text: string;
+  images?: HeldImages["images"];
+  attachments?: unknown[];
+} & QueueMeta;
 
 const busy = (view: AgentView | undefined) => Boolean(view && (view.status === "running" || view.status === "initializing"));
 const notConnected = () => Object.assign(new Error("Host is not connected"), { statusCode: 503 });
@@ -58,9 +66,9 @@ export class MessageQueue {
 
   /** Paseo's own queue first (it goes in next), then what the hub is holding back. */
   queuedOf(agentId: string): AgentView["queued"] {
-    // Pictures and files stay on the hub; browsers only need to know how many there are.
-    const paseo = (this.queued.get(agentId) ?? []).map(({ attachments: _attachments, ...q }) => q);
-    const hub = this.io.held.list(this.hostId, agentId).map(({ images, files, attachments, messageId: _id, ...q }) => {
+    // Pictures, files and send metadata stay on the hub; browsers only need the display fields.
+    const paseo = (this.queued.get(agentId) ?? []).map(({ attachments: _attachments, sender: _sender, providerSwitch: _providerSwitch, ...q }) => q);
+    const hub = this.io.held.list(this.hostId, agentId).map(({ images, files, attachments, messageId: _id, sender: _sender, providerSwitch: _providerSwitch, ...q }) => {
       const fileCount = (files?.length ?? 0) + (attachments?.length ?? 0);
       return {
         ...q,
@@ -99,12 +107,17 @@ export class MessageQueue {
         .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
         .map((q) => {
           const attachments = Array.isArray(q.attachments) && q.attachments.length ? q.attachments : undefined;
+          const sender =
+            q.sender && typeof q.sender === "object" && typeof q.sender.kind === "string" ? (q.sender as QueuedMessageSender) : undefined;
+          const providerSwitch = q.providerSwitch && typeof q.providerSwitch === "object" ? (q.providerSwitch as QueuedProviderSwitch) : undefined;
           return {
             id: String(q.id),
             text: String(q.text ?? ""),
             at: q.enqueuedAt ?? new Date().toISOString(),
             ...(data?.meta?.held ? { held: true } : {}),
             ...(attachments ? { attachments } : {}),
+            ...(sender ? { sender } : {}),
+            ...(providerSwitch ? { providerSwitch } : {}),
           };
         });
       const before = JSON.stringify(this.queued.get(agentId) ?? []);
@@ -138,6 +151,58 @@ export class MessageQueue {
     this.refresh(agentId);
   }
 
+  /** Converts a held item back into the Paseo send shape, keeping queued metadata. */
+  private fromHeld(item: { id: string; text: string } & Partial<HeldImages>): Delivery {
+    const attachments = [...(item.files ?? []), ...(item.attachments ?? [])];
+    return {
+      ...(item.messageId ? { id: item.messageId } : {}),
+      text: item.text,
+      ...(item.images?.length ? { images: item.images } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      ...(item.sender ? { sender: item.sender } : {}),
+      ...(item.providerSwitch ? { providerSwitch: item.providerSwitch } : {}),
+    };
+  }
+
+  /** Sends one message with the API that preserves its queued sender/provider-switch semantics. */
+  private async deliver(agentId: string, item: Delivery, behavior: "queue" | "steer" | "interrupt", throughConnection = false): Promise<unknown> {
+    const sender = item.sender?.kind === "agent_message" ? item.sender : undefined;
+    if (item.providerSwitch) {
+      if (behavior !== "queue") throw conflict("프로바이더 전환 항목은 지금 보내기로 전달할 수 없습니다.");
+      if (item.sender && item.sender.kind !== "user") throw conflict("발신자 정보가 있는 프로바이더 전환 항목은 다시 보낼 수 없습니다.");
+      const client = this.io.client();
+      if (!client) throw notConnected();
+      const ps = item.providerSwitch;
+      const result = (await client.switchAgentProvider(agentId, {
+        provider: ps.provider,
+        ...(ps.model !== undefined ? { model: ps.model } : {}),
+        ...(ps.modeId !== undefined ? { modeId: ps.modeId } : {}),
+        ...(ps.thinkingOptionId !== undefined ? { thinkingOptionId: ps.thinkingOptionId } : {}),
+        ...(ps.providerOptions !== undefined ? { providerOptions: ps.providerOptions } : {}),
+        text: item.text,
+        ...(item.id ? { messageId: item.id } : {}),
+        activeTurnBehavior: "queue",
+        ...(item.images?.length ? { images: item.images } : {}),
+        ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+      })) as Any;
+      if (result?.deliveryStatus === "queued") this.watch(agentId);
+      return result;
+    }
+    const options: Any = {
+      activeTurnBehavior: behavior,
+      ...(item.id ? { messageId: item.id } : {}),
+      ...(item.images?.length ? { images: item.images } : {}),
+      ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+      ...(sender ? { sourceAgentId: sender.agentId, ...(sender.serverId ? { sourceAgentServerId: sender.serverId } : {}) } : {}),
+    };
+    if (throughConnection) return this.io.send(agentId, item.text, options);
+    const client = this.io.client();
+    if (!client) throw notConnected();
+    const result = (await client.sendAgentMessage(agentId, item.text, options)) as Any;
+    if (result?.deliveryStatus === "queued") this.watch(agentId);
+    return result;
+  }
+
   private dispatchNext(view: AgentView): void {
     if (this.locks.has(view.id) || this.dispatching.has(view.id)) return;
     const client = this.io.client();
@@ -148,22 +213,17 @@ export class MessageQueue {
     const token = Symbol(view.id);
     this.dispatching.set(view.id, { id: next.id, token });
     const isCurrent = () => this.dispatching.get(view.id)?.token === token;
-    void client
-      .sendAgentMessage(view.id, next.text, {
-        activeTurnBehavior: "queue",
-        ...attachmentOptions(next),
-      })
-      .then(
-        () => {
-          if (!isCurrent()) return;
-          this.dispatching.delete(view.id);
-          this.io.held.remove(this.hostId, view.id, next.id);
-          this.refresh(view.id);
-        },
-        () => {
-          if (isCurrent()) this.dispatching.delete(view.id);
-        },
-      );
+    void this.deliver(view.id, this.fromHeld(next), "queue").then(
+      () => {
+        if (!isCurrent()) return;
+        this.dispatching.delete(view.id);
+        this.io.held.remove(this.hostId, view.id, next.id);
+        this.refresh(view.id);
+      },
+      () => {
+        if (isCurrent()) this.dispatching.delete(view.id);
+      },
+    );
   }
 
   /** An agent changed: follow the queue of a busy one; for an idle one hand over the next held message. */
@@ -183,6 +243,11 @@ export class MessageQueue {
   /** On connect, hand over anything held for agents that are already idle. */
   resumeHeld(): void {
     for (const view of this.io.agents.values()) if (this.io.held.list(this.hostId, view.id).length) this.dispatchNext(view);
+  }
+
+  /** After a reconnect, re-watch busy agents and hand held messages to idle ones. */
+  rearm(): void {
+    for (const view of this.io.agents.values()) this.settle(view);
   }
 
   /** Runs queued mutations for one agent one at a time; settles skipped while busy run afterwards. */
@@ -238,10 +303,7 @@ export class MessageQueue {
       const mine = this.io.held.list(this.hostId, agentId).find((q) => q.id === id);
       if (mine) {
         if (this.dispatching.get(agentId)?.id === id) return false;
-        await client.sendAgentMessage(agentId, mine.text, {
-          activeTurnBehavior: behavior,
-          ...attachmentOptions(mine),
-        });
+        await this.deliver(agentId, this.fromHeld(mine), behavior);
         this.io.held.remove(this.hostId, agentId, id);
         this.refresh(agentId);
         return true;
@@ -251,17 +313,39 @@ export class MessageQueue {
     });
   }
 
-  /** Paseo send options for a re-queued item: keep its attachments and identity. */
-  private paseoOptions(q: QueueItemSnapshot): Any {
-    return {
-      activeTurnBehavior: "queue",
-      messageId: q.id,
-      ...(q.attachments?.length ? { attachments: q.attachments } : {}),
-    };
+  /** Why a queued item cannot be faithfully re-sent through the current Paseo client API, or null. */
+  private unresendableLabel(item: QueueItemSnapshot): string | null {
+    const sender = item.sender;
+    if (sender && sender.kind !== "user") {
+      if (sender.kind === "agent_message") {
+        if (!sender.agentId) return "에이전트 메시지";
+        if (item.providerSwitch) return "발신자 정보가 있는 프로바이더 전환";
+        return null;
+      }
+      if (sender.kind === "agent_notification") return "에이전트 알림";
+      if (sender.kind === "change_request_update") return "변경 요청 업데이트";
+      return "지원하지 않는 발신자";
+    }
+    if (item.providerSwitch && !item.providerSwitch.provider) return "프로바이더 전환";
+    return null;
   }
 
-  private heldAttachments(q: QueueItemSnapshot): HeldImages | undefined {
-    return q.attachments?.length ? { attachments: q.attachments, messageId: q.id } : undefined;
+  private editUnsupported(label: string): Error {
+    const error = conflict(
+      `이 메시지나 뒤의 대기 항목에 수정할 수 없는 항목(${label})이 포함되어 있어 수정하지 않았습니다. 해당 항목을 삭제한 뒤 다시 시도해 주세요.`,
+    );
+    (error as Any).code = "queue_edit_unsupported";
+    return error;
+  }
+
+  private heldAttachments(q: QueueItemSnapshot): HeldImages {
+    const sender = q.sender && q.sender.kind !== "user" ? q.sender : undefined;
+    return {
+      ...(q.attachments?.length ? { attachments: q.attachments } : {}),
+      ...(sender ? { sender } : {}),
+      ...(q.providerSwitch ? { providerSwitch: q.providerSwitch } : {}),
+      messageId: q.id,
+    };
   }
 
   /**
@@ -273,7 +357,7 @@ export class MessageQueue {
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       try {
-        await this.io.send(agentId, item.text, this.paseoOptions(item));
+        await this.deliver(agentId, item, "queue", true);
       } catch (error) {
         const failure: RestoreFailure = { item, error, held: false };
         failures.push(failure);
@@ -337,6 +421,8 @@ export class MessageQueue {
       const at = list.findIndex((q) => q.id === id);
       if (at < 0) throw conflict("이미 전달되었거나 없는 메시지입니다.");
       const tail = list.slice(at);
+      const unsupported = tail.map((q) => this.unresendableLabel(q)).find((label): label is string => label !== null);
+      if (unsupported) throw this.editUnsupported(unsupported);
       const taken: QueueItemSnapshot[] = [];
       try {
         // Withdraw from the tail backwards so a partially withdrawn suffix can be re-appended in order.
@@ -356,7 +442,7 @@ export class MessageQueue {
       let sentCount = 0;
       try {
         for (const q of taken) {
-          await this.io.send(agentId, q.id === id ? text : q.text, this.paseoOptions(q));
+          await this.deliver(agentId, q.id === id ? { ...q, text } : q, "queue", true);
           sentCount += 1;
         }
       } catch (error) {
