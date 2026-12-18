@@ -146,6 +146,11 @@ test("underscore-prefixed secret names and short Bearer/Basic credentials are re
   ]) {
     assert.equal(serialized.includes(secret), false, `secret ${secret} is not stored`);
   }
+  const detailText = String(stored[0].detail?.text);
+  assert.equal(detailText.includes("abc"), false, "short Bearer credential abc is not stored");
+  assert.equal(detailText.includes("xy"), false, "short Basic credential xy is not stored");
+  assert.equal(detailText.includes("Bearer abc"), false, "short Bearer header is redacted");
+  assert.equal(detailText.includes("Basic xy"), false, "short Basic header is redacted");
   assert.equal(stored[0].detail?.my_password, undefined);
   assert.equal(stored[0].detail?.pwd, undefined);
   assert.equal(stored[0].detail?.access_key, undefined);
@@ -204,9 +209,17 @@ test("malformed, non-array, unreadable and oversized stored audit logs are sanit
   warnings = [];
   const mixed = new AuditLog(storage, (msg) => warnings.push(msg));
   await mixed.load();
-  assert.deepEqual(mixed.list().map((e) => e.id), ["ok-2", "ok-1"]);
+  assert.deepEqual(mixed.list(), [], "a mixed array with invalid entries fails closed instead of loading a subset");
   assert.ok(warnings.some((w) => /invalid stored record/.test(w)));
-  assert.equal(JSON.stringify(mixed.list()).includes("storedsecretvalue"), false, "loaded details are scrubbed again");
+  assert.equal((storage.data.get(AUDIT_KEY) as unknown[]).length, 6, "mixed stored array is preserved");
+
+  await storage.set(AUDIT_KEY, [
+    { id: "ok-1", at: "2026-12-17T00:00:00.000Z", action: "a.1", actor: "token", detail: { note: "Bearer storedsecretvalue" } },
+  ]);
+  warnings = [];
+  const scrubbed = new AuditLog(storage, (msg) => warnings.push(msg));
+  await scrubbed.load();
+  assert.equal(JSON.stringify(scrubbed.list()).includes("storedsecretvalue"), false, "loaded details are scrubbed again");
 
   const many = Array.from({ length: AUDIT_LIMIT + 5 }, (_, i) => ({ id: `id-${i}`, at: "2026-12-17T00:00:00.000Z", action: `a.${i}`, actor: "token" }));
   await storage.set(AUDIT_KEY, many);
@@ -274,6 +287,32 @@ test("corrupt stored audit value is preserved instead of being overwritten by a 
   await audit.flush();
   assert.deepEqual(storage.data.get(AUDIT_KEY), { corrupt: "forensic-data" });
   assert.ok(warnings.some((warning) => /not an array/.test(warning)));
+});
+
+test("corrupt audit arrays with invalid entries are preserved fail-closed until valid data is restored", async () => {
+  const storage = memoryStorage();
+  const allInvalid = [{ invalid: "forensic-data" }, null];
+  await storage.set(AUDIT_KEY, allInvalid);
+  const warnings: string[] = [];
+  const audit = new AuditLog(storage, (msg) => warnings.push(msg));
+  await audit.load();
+  assert.deepEqual(audit.list(), []);
+  assert.ok(warnings.some((warning) => /invalid stored record/.test(warning)));
+  audit.record({ action: "auth.login", actor: "token" });
+  await audit.flush();
+  assert.deepEqual(storage.data.get(AUDIT_KEY), allInvalid, "all-invalid stored array is preserved");
+  assert.deepEqual(audit.list().map((entry) => entry.action), ["auth.login"], "pending record stays in memory");
+
+  const validStored = { id: "old-entry", at: "2026-12-17T00:00:00.000Z", action: "host.added", actor: "token" };
+  const mixed = [validStored, { invalid: "forensic-data" }];
+  await storage.set(AUDIT_KEY, mixed);
+  await audit.flush();
+  assert.deepEqual(storage.data.get(AUDIT_KEY), mixed, "mixed array is preserved while it still contains invalid entries");
+
+  await storage.set(AUDIT_KEY, [validStored]);
+  await audit.flush();
+  const saved = storage.data.get(AUDIT_KEY) as Array<{ action: string }>;
+  assert.deepEqual(saved.map((entry) => entry.action), ["host.added", "auth.login"], "successful retry merges restored history with pending records");
 });
 
 test("actorOf only labels a request as token when the credential actually authenticates", async () => {

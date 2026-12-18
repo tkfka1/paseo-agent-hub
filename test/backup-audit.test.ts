@@ -169,6 +169,44 @@ test("malformed restore body does not leak the raw input into the response or au
   }
 });
 
+test("malformed restore validation errors do not leak unknown or map keys into response or audit", async () => {
+  const { backupRoutes } = await import("../server/routes/backup.ts");
+  const storage = memoryStorage();
+  const audit = new AuditLog(storage);
+  await audit.load();
+  const token = "v".repeat(24);
+  const { auth } = await TokenAuth.create({ token, dataDir: "/tmp", sessionDays: 7, storage });
+  await auth.loadAccount(storage);
+  const app = Fastify();
+  try {
+    await backupRoutes(app, { storage, audit, auth } as never);
+    const secret = "supersecretpassword";
+    const payloads = [
+      { format: "paseo-agent-hub-backup", version: 1, createdAt: "x", data: { [secret]: 1 } },
+      { format: "paseo-agent-hub-backup", version: 1, createdAt: "x", data: { held: { [secret]: "notarray" } } },
+    ];
+    for (const [index, payload] of payloads.entries()) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/backup/restore",
+        headers: { authorization: `Bearer ${token}`, "content-type": "text/plain" },
+        payload: JSON.stringify(payload),
+      });
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.body.includes(secret), false, "response does not echo the untrusted key");
+      if (index === 0) assert.match(res.body, /알 수 없는 백업 키/);
+      if (index === 1) assert.match(res.body, /\[key\]/);
+      const entry = audit.list().find((item) => item.action === "backup.restore_failed")!;
+      assert.ok(entry);
+      assert.equal(JSON.stringify(entry).includes(secret), false, "audit entry does not echo the untrusted key");
+    }
+    await audit.flush();
+    assert.equal(JSON.stringify(storage.data.get("auditLog")).includes(secret), false);
+  } finally {
+    await app.close();
+  }
+});
+
 test("restore rollback failure audit records structured possibly modified keys", async () => {
   const { backupRoutes } = await import("../server/routes/backup.ts");
   const inner = memoryStorage();

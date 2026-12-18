@@ -188,8 +188,83 @@ const schemas: Record<BackupKey, z.ZodType> = {
   "automation-sent": mapOf(z.string()),
 };
 
+/** Field names defined by the backup schemas. Any other string path segment is an untrusted map key. */
+const KNOWN_FIELDS = new Set([
+  "id",
+  "connection",
+  "label",
+  "enabled",
+  "createdAt",
+  "groups",
+  "assign",
+  "notes",
+  "order",
+  "favorites",
+  "controller",
+  "controllers",
+  "publicKey",
+  "privateKey",
+  "endpoint",
+  "notify",
+  "permission",
+  "finished",
+  "error",
+  "updates",
+  "text",
+  "at",
+  "startedAt",
+  "endedAt",
+  "title",
+  "body",
+  "content",
+  "tag",
+  "rules",
+  "op",
+  "agent",
+  "from",
+  "scopes",
+  "wiki",
+  "routes",
+  "to",
+  "kinds",
+  "pending",
+  "summary",
+  "log",
+  "result",
+  "usageAlert",
+  "threshold",
+  "schedules",
+  "time",
+  "days",
+  "once",
+  "mode",
+  "lastRun",
+  "lastResult",
+  "snippets",
+  "timeZone",
+  "type",
+  "scope",
+  "tool",
+  "commandPrefix",
+  "hostId",
+  "agentId",
+  "ruleId",
+  "agentTitle",
+]);
+
+function safeIssuePath(path: readonly PropertyKey[]): string {
+  if (!path.length) return "root";
+  return path
+    .map((segment) => {
+      if (typeof segment === "number") return String(segment);
+      if (typeof segment === "string" && KNOWN_FIELDS.has(segment)) return segment;
+      return "[key]";
+    })
+    .join(".");
+}
+
 function issueText(error: z.ZodError): string {
-  return error.issues.map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`).join("; ");
+  return error.issues.map((issue) => `${safeIssuePath(issue.path)}: ${issue.message}`).join("; ");
 }
 
 /** Validates the whole envelope and every present key's shape without transforming the stored values. */
@@ -200,7 +275,7 @@ export function validateBackup(input: unknown): Backup {
   if (typeof input.createdAt !== "string" || !input.createdAt) throw backupError("백업 파일에 생성 시각이 없습니다.");
   const rawData = input.data;
   for (const key of Object.keys(rawData)) {
-    if (!(KEYS as readonly string[]).includes(key)) throw backupError(`알 수 없는 백업 키: ${key}`);
+    if (!(KEYS as readonly string[]).includes(key)) throw backupError("알 수 없는 백업 키가 있습니다.");
     if (rawData[key] === null) throw backupError(`백업의 "${key}" 값은 null일 수 없습니다.`);
   }
   const data: Backup["data"] = {};

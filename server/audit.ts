@@ -281,7 +281,10 @@ export class AuditLog {
         invalid += 1;
       }
     }
-    if (invalid > 0) this.warnSafe("audit log entries ignored: invalid stored record", { dropped: invalid });
+    if (invalid > 0) {
+      this.warnSafe("audit log could not be loaded: invalid stored record", { dropped: invalid });
+      return { ok: false };
+    }
     if (valid.length > AUDIT_LIMIT) {
       const dropped = valid.length - AUDIT_LIMIT;
       this.warnSafe("audit log trimmed to the newest entries", { dropped, kept: AUDIT_LIMIT });
