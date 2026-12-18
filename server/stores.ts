@@ -29,12 +29,28 @@ export class TurnStore {
 
 /** A file the user attached (uploaded to the agent's host): Paseo's `uploaded_file` attachment. */
 export type UploadedFile = { type: "uploaded_file"; id: string; fileName: string; mimeType: string; size: number; path: string };
-/** Pictures and files of a held message, handed to Paseo with it (same shape as a send). */
+/** Provenance of a Paseo-queued message; user messages are sent as plain user sends. */
+export type QueuedMessageSender =
+  | { kind: "user" }
+  | { kind: "agent_message"; agentId: string; serverId?: string; title?: string }
+  | { kind: "agent_notification"; agentId: string; serverId?: string; title?: string; event: "finished" | "closed" | "errored" | "permission-required" }
+  | { kind: "change_request_update"; url: string };
+/** A queued provider/model/mode switch carried by a Paseo-queued item. */
+export type QueuedProviderSwitch = {
+  provider: string;
+  model?: string | null;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+  providerOptions?: Record<string, unknown>;
+};
+/** Pictures, files and queued-message metadata of a held message, handed to Paseo with it. */
 export type HeldImages = {
   images?: Array<{ data: string; mimeType: string }>;
   files?: UploadedFile[];
   /** Attachments preserved from a Paseo-queued message (uploaded_file and other queue attachment kinds). */
   attachments?: unknown[];
+  sender?: QueuedMessageSender;
+  providerSwitch?: QueuedProviderSwitch;
   messageId: string;
 };
 type HeldItem = { id: string; text: string; at: string } & Partial<HeldImages>;
@@ -63,7 +79,10 @@ export class HeldStore {
     return this.items[this.key(hostId, agentId)] ?? [];
   }
   private item(text: string, attached?: HeldImages): HeldItem {
-    const kept = attached?.images?.length || attached?.files?.length || attached?.attachments?.length ? attached : undefined;
+    const kept =
+      attached?.images?.length || attached?.files?.length || attached?.attachments?.length || attached?.sender || attached?.providerSwitch || attached?.messageId
+        ? attached
+        : undefined;
     return { id: `h_${Math.random().toString(36).slice(2, 10)}`, text, at: new Date().toISOString(), ...(kept ?? {}) };
   }
   add(hostId: string, agentId: string, text: string, attached?: HeldImages): void {
