@@ -220,11 +220,14 @@ export function parseMetrics(text, { allowAbsentWs = false } = {}) {
   return { rss, heap, ws };
 }
 
+/** Allows a small scheduling/timer jitter at the duration boundary without hiding real shortfalls. */
+const ELAPSED_TOLERANCE_MS = 50;
+
 /** Returns whether a measured soak result meets the configured gates, with explicit reasons. */
 export function evaluateSoak(result, config) {
   const reasons = [];
   const traffic = result.traffic;
-  if (!Number.isFinite(result.elapsedMs) || result.elapsedMs < config.durationMs) {
+  if (!Number.isFinite(result.elapsedMs) || result.elapsedMs < config.durationMs - ELAPSED_TOLERANCE_MS) {
     reasons.push(`measured soak elapsed ${String(result.elapsedMs)}ms is shorter than scheduled ${config.durationMs}ms`);
   }
   if (!Number.isFinite(traffic.httpRequests) || traffic.httpRequests <= 0) reasons.push("no HTTP requests were collected");

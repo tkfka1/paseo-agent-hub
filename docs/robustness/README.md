@@ -59,7 +59,7 @@ npm audit --audit-level=high
 - `mutation`: `npm run test:mutation`(Stryker) 후 `reports/mutation`을 artifact로 보관. `thresholds.break` 미달 시 실패한다.
 - `security`: CI와 같은 `npm run audit`(high/critical) 게이트.
 - `restore-drill`: `npm run drill:restore -- --help`와 `test/backup-drill.test.ts`(암호화/평문/실패/CLI 포함) 실행.
-- `soak`: `npm run build` 후 `SOAK_DURATION_SEC=120 npm run test:soak` 실행, 성공/실패와 무관하게 결과 JSON과 stderr 진단 로그를 artifact로 보관.
+- `soak`: `npm run build` 후 `SOAK_DURATION_SEC=120 node scripts/soak-test.mjs`를 직접 실행해(npm 스크립트 배너 없이 순수 JSON stdout) 성공/실패와 무관하게 결과 JSON과 stderr 진단 로그를 artifact로 보관.
 - `dependency-scan`: CI와 같은 SHA·정책으로 OSV 스캔.
 
 ## 2단계에서 한 일

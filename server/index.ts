@@ -45,6 +45,7 @@ import { recordsRoutes } from "./routes/records.js";
 import { automationRoutes } from "./routes/automation.js";
 import { HubSettingsStore } from "./settings.js";
 import { bindHostStatePersistence, RestoreGate } from "./restore.js";
+import { closeFastifyWithGrace } from "./shutdown.js";
 
 type Any = Record<string, any>;
 
@@ -220,7 +221,7 @@ await app.listen({ host: config.host, port: config.port });
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {
     versions.stop();
-    await app.close();
+    await closeFastifyWithGrace(app);
     await manager.stop();
     reconcileHostMetrics([]);
     await storage.close();
