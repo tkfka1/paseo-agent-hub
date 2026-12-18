@@ -8,6 +8,7 @@ import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import { TokenAuth } from "../server/auth.ts";
+import { parseTrustProxy } from "../server/config.ts";
 import { registerApiAuth, registerHttpMetrics, registerSecurityHeaders, requestIdOf } from "../server/http.ts";
 import { registerOriginPolicy } from "../server/origin.ts";
 import { renderMetrics, resetMetrics } from "../server/metrics.ts";
@@ -158,7 +159,7 @@ test("origin policy protects static, health, 404 and API routes with 403 headers
 });
 
 test("trustProxy controls X-Forwarded-Host/Proto with Fastify last-entry and spoof semantics", async () => {
-  const makeApp = (trustProxy: boolean | string, publicUrl: string | null = null) => {
+  const makeApp = (trustProxy: boolean | string | string[], publicUrl: string | null = null) => {
     const app = Fastify({ trustProxy, logger: false });
     registerOriginPolicy(app, publicUrl);
     app.get("/ok", async () => ({ ok: true }));
@@ -168,6 +169,7 @@ test("trustProxy controls X-Forwarded-Host/Proto with Fastify last-entry and spo
   const noProxy = makeApp(false);
   const untrustedPeer = makeApp("10.0.0.1");
   const trustedProxy = makeApp(true);
+  const trustedProxyList = makeApp(parseTrustProxy("127.0.0.1, 10.0.0.0/8"));
   const publicUrlApp = makeApp(false, "https://hub.example.com");
   try {
     // Untrusted peers cannot spoof X-Forwarded-Host (even with matching Origin) or X-Forwarded-Proto.
@@ -220,6 +222,19 @@ test("trustProxy controls X-Forwarded-Host/Proto with Fastify last-entry and spo
     });
     assert.equal(trustedLastEntry.statusCode, 200);
 
+    // A proxy address/CIDR list from HUB_TRUST_PROXY trusts XFH/XFP so HTTPS browser Origins pass.
+    const trustedListedProxy = await trustedProxyList.inject({
+      method: "GET",
+      url: "/ok",
+      headers: {
+        host: "hub.example.com",
+        origin: "https://hub.example.com",
+        "x-forwarded-host": "hub.example.com",
+        "x-forwarded-proto": "https",
+      },
+    });
+    assert.equal(trustedListedProxy.statusCode, 200);
+
     const trustedSchemeMismatch = await trustedProxy.inject({
       method: "GET",
       url: "/ok",
@@ -266,7 +281,7 @@ test("trustProxy controls X-Forwarded-Host/Proto with Fastify last-entry and spo
     assert.throws(() => registerOriginPolicy(invalidApp, "https://hub.example.com/path"), /HUB_PUBLIC_URL must be an http\(s\) origin only/);
     await invalidApp.close();
   } finally {
-    await Promise.all([noProxy.close(), untrustedPeer.close(), trustedProxy.close(), publicUrlApp.close()]);
+    await Promise.all([noProxy.close(), untrustedPeer.close(), trustedProxy.close(), trustedProxyList.close(), publicUrlApp.close()]);
   }
 });
 

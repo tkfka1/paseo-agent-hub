@@ -55,7 +55,7 @@ type Any = Record<string, any>;
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? "info" },
-  trustProxy: config.trustProxy as any,
+  trustProxy: config.trustProxy,
   bodyLimit: 8 * 1024 * 1024,
   // Shutdown must be bounded even if a WebSocket, upload or terminal stays open; this drops
   // connections abruptly instead of draining them, so clients simply reconnect.

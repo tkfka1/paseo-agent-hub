@@ -9,12 +9,21 @@ function list(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/** `true`, `false`, a hop count, or a comma-separated list of proxy addresses/CIDRs (Fastify `trustProxy`). */
-function trustProxy(value: string | undefined): boolean | number | string[] {
-  if (!value || value === "false") return false;
-  if (value === "true") return true;
-  if (/^\d+$/.test(value)) return Number(value);
-  return list(value);
+/**
+ * `true`, `false`, or a comma-separated list of proxy addresses/CIDRs (Fastify `trustProxy`).
+ * Numeric hop counts are rejected because Fastify 5 ignores them (fail-closed), which would disable
+ * X-Forwarded-* trust and break same-origin checks behind a proxy.
+ */
+export function parseTrustProxy(value: string | undefined): boolean | string[] {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed === "false") return false;
+  if (trimmed === "true") return true;
+  if (/^\d+$/.test(trimmed)) {
+    throw new RangeError(
+      "HUB_TRUST_PROXY must be true, false, or a comma-separated list of proxy addresses/CIDRs; numeric hop counts are not supported (Fastify ignores them)",
+    );
+  }
+  return list(trimmed);
 }
 
 export const config = {
@@ -57,7 +66,7 @@ export const config = {
   /** Login session lifetime in days. */
   sessionDays: Number(process.env.HUB_SESSION_DAYS ?? 30),
   /** Reverse proxies to trust for the client address and protocol. Off by default. */
-  trustProxy: trustProxy(process.env.HUB_TRUST_PROXY),
+  trustProxy: parseTrustProxy(process.env.HUB_TRUST_PROXY),
   /**
    * The hub's address as browsers see it (https://hub.example.com), validated and normalized once at
    * startup (http/https origin only, no path/query/credentials/hash; invalid values fail fast). Passkeys

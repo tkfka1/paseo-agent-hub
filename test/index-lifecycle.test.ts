@@ -122,6 +122,27 @@ test("server fails fast on invalid HUB_PUBLIC_URL before listening", async () =>
   }
 });
 
+test("server fails fast on numeric HUB_TRUST_PROXY hop count before listening", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hub-index-trust-proxy-"));
+  try {
+    for (const value of ["0", "1", "2"]) {
+      const result = spawnSync(process.execPath, ["--import", "tsx", "server/index.ts"], {
+        cwd: root,
+        env: serverEnv(await freePort(), join(dir, "data"), { HUB_TRUST_PROXY: value }),
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      assert.notEqual(result.status, 0, `numeric HUB_TRUST_PROXY=${value} must fail startup`);
+      assert.match(
+        `${result.stderr}\n${result.stdout}`,
+        /HUB_TRUST_PROXY must be true, false, or a comma-separated list of proxy addresses\/CIDRs; numeric hop counts are not supported/,
+      );
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("server handles SIGTERM gracefully and ignores repeated signals while shutting down", async () => {
   const dir = await mkdtemp(join(tmpdir(), "hub-index-sigterm-"));
   const port = await freePort();
