@@ -535,6 +535,39 @@ test("a client abort after the body was parsed does not register the host upload
 });
 
 
+test("upload metrics count pre-route media-type, malformed JSON and body-limit errors exactly once", async () => {
+  resetMetrics();
+  let nextId = 0;
+  const { app } = await controlledUploadApp(async (bytes, name, mime) => {
+    nextId++;
+    return { type: "uploaded_file", id: `p${nextId}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/p${nextId}` };
+  });
+  try {
+    let res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "multipart/form-data; boundary=x" }, payload: "--x--" });
+    assert.equal(res.statusCode, 415);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 1 }, "multipart upload rejected before route is counted once");
+
+    res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "application/x-www-form-urlencoded" }, payload: "name=x" });
+    assert.equal(res.statusCode, 415);
+    assert.equal(metrics.uploads.get({ result: "unsupported" }), 2);
+
+    res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "application/json" }, payload: "{not json" });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 2, invalid: 1 }, "malformed JSON is counted as invalid once");
+
+    res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "application/json" }, payload: Buffer.alloc(1_100_000, "x") });
+    assert.equal(res.statusCode, 413);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 2, invalid: 1, too_large: 1 }, "pre-route body limit is counted as too_large once");
+
+    res = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("ok") });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 2, invalid: 1, too_large: 1, ok: 1 }, "no double counting for normal uploads");
+  } finally {
+    await app.close();
+    resetMetrics();
+  }
+});
+
 test("upload metrics count every parser and route outcome exactly once with bounded labels", async () => {
   resetMetrics();
   let failHost = false;

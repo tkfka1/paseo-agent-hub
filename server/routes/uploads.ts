@@ -135,6 +135,12 @@ export async function uploadsRoutes(app: FastifyInstance, { manager, uploads }: 
     metrics.uploads.inc({ result });
   };
   const isUploadRequest = (request: FastifyRequest) => request.method === "POST" && uploadPath.test(request.url);
+  // Fastify rejects unsupported media types, malformed JSON and over-limit bodies before the route
+  // handler (or the octet-stream parser) runs. Count those through the same bounded mapping; the
+  // per-request guard keeps parser/handler outcomes exactly once.
+  app.addHook("onError", async (request, _reply, error) => {
+    if (isUploadRequest(request)) countOutcome(request, uploadResultOf(error));
+  });
   // The file's bytes, as is. The body is read straight into one buffer of the announced size (no
   // second copy while it arrives). An admission slot is reserved here before any bytes are buffered,
   // so simultaneous slow uploads beyond the limit are refused with 429 before they allocate memory;
