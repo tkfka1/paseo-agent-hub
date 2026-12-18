@@ -72,20 +72,31 @@ export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void
     } catch (error) {
       // restoreBackup attaches keys that were imported before a later reload failure, or keys
       // that may remain modified when rollback itself failed.
-      const field = (name: string): unknown => {
+      const field = (name: string, source: unknown = error): unknown => {
         try {
-          return error && typeof error === "object" ? (error as Record<string, unknown>)[name] : undefined;
+          return source && typeof source === "object" ? (source as Record<string, unknown>)[name] : undefined;
         } catch {
           return undefined;
         }
       };
       const keysOf = (value: unknown): string[] | undefined =>
         Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : undefined;
+      const failuresOf = (value: unknown): Array<{ key: string; error: string }> | undefined => {
+        if (!Array.isArray(value)) return undefined;
+        const failures: Array<{ key: string; error: string }> = [];
+        for (const item of value) {
+          const key = field("key", item);
+          const failureError = field("error", item);
+          if (typeof key === "string" && typeof failureError === "string") failures.push({ key, error: failureError });
+        }
+        return failures.length ? failures : undefined;
+      };
       const rollbackFailed = field("rollbackFailed") === true;
       const failedKeys = keysOf(field("failedKeys")) ?? (rollbackFailed ? keysOf(field("possiblyModifiedKeys")) : undefined);
       const errorKeys = keysOf(field("restoredKeys")) ?? keysOf(field("possiblyModifiedKeys"));
       const importedKeys = written ?? errorKeys;
       const code = field("code");
+      const rollbackFailures = failuresOf(field("rollbackFailures"));
       recordAudit(audit, {
         action: "backup.restore_failed",
         actor,
@@ -96,6 +107,7 @@ export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void
           ...(failedKeys && failedKeys.length ? { failedKeys } : {}),
           ...(rollbackFailed ? { rollbackFailed: true } : {}),
           ...(typeof code === "string" ? { code } : {}),
+          ...(rollbackFailures ? { rollbackFailures } : {}),
           error: formatError(error),
         },
       });

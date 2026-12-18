@@ -437,6 +437,8 @@ export interface RollbackReport {
   errors: string[];
   /** Keys whose rollback write/delete failed non-committed and may still hold imported values. */
   failedKeys: string[];
+  /** Per-key rollback failures used to build the structured rollback error. */
+  failures: RollbackFailure[];
 }
 
 export interface BackupRollbackError extends Error {
@@ -453,12 +455,12 @@ export interface BackupRollbackError extends Error {
   cause?: unknown;
 }
 
-interface RollbackFailure {
-  key: BackupKey;
+export interface RollbackFailure {
+  key: string;
   error: string;
 }
 
-function rollbackFailedError(primary: unknown, failures: RollbackFailure[]): Error {
+export function rollbackFailedError(primary: unknown, failures: RollbackFailure[]): Error {
   const primaryRecord = typeof primary === "object" && primary !== null ? (primary as { statusCode?: unknown; code?: unknown }) : undefined;
   const originalStatusCode = typeof primaryRecord?.statusCode === "number" ? primaryRecord.statusCode : undefined;
   const originalCode = typeof primaryRecord?.code === "string" ? primaryRecord.code : undefined;
@@ -486,21 +488,21 @@ function rollbackFailedError(primary: unknown, failures: RollbackFailure[]): Err
 }
 
 async function rollbackEntries(storage: Storage, entries: Array<[string, unknown]>): Promise<RollbackReport> {
-  const errors: string[] = [];
-  const failedKeys: string[] = [];
+  const failures: RollbackFailure[] = [];
   for (const [key, old] of entries) {
     try {
       if (old === undefined) await storage.delete(key);
       else await storage.set(key, old);
     } catch (rollbackError) {
       // A committed rollback write/delete already changed the key despite the sync failure.
-      if (!isCommittedError(rollbackError)) {
-        errors.push(`${key}: ${formatError(rollbackError)}`);
-        failedKeys.push(key);
-      }
+      if (!isCommittedError(rollbackError)) failures.push({ key, error: formatError(rollbackError) });
     }
   }
-  return { errors, failedKeys };
+  return {
+    errors: failures.map(({ key, error }) => `${key}: ${error}`),
+    failedKeys: failures.map(({ key }) => key),
+    failures,
+  };
 }
 
 /** Reverts every key from an earlier import to the values captured before it. */

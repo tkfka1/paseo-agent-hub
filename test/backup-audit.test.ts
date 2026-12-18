@@ -296,7 +296,125 @@ test("restore rollback failure audit records structured possibly modified keys",
     assert.ok(entry);
     assert.deepEqual(entry.detail?.keys, ["hosts"], "rollback-failure keys are structured even when import did not return written");
     assert.equal(entry.detail?.rollbackFailed, true);
+    assert.equal(entry.detail?.code, "restore_rollback_failed");
+    const failures = entry.detail?.rollbackFailures as Array<{ key: string; error: string }>;
+    assert.equal(failures?.[0]?.key, "hosts");
+    assert.match(failures?.[0]?.error ?? "", /ENOSPC writing hosts during rollback/);
     assert.match(String(entry.detail?.error), /되돌리지 못했습니다/);
+    assert.deepEqual(await inner.get("hosts"), [{ id: "new", connection: "tcp://new:1" }]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("reload-triggered rollback failure returns and audits structured restore_rollback_failed", async () => {
+  const { backupRoutes } = await import("../server/routes/backup.ts");
+  const inner = memoryStorage();
+  await inner.set("hosts", [{ id: "old", connection: "tcp://old:1" }]);
+  let hostSets = 0;
+  const storage: Storage = {
+    kind: "faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "hosts") {
+        hostSets += 1;
+        if (hostSets === 2) throw Object.assign(new Error("ENOSPC writing hosts during rollback"), { code: "ENOSPC" });
+      }
+      await inner.set(key, value);
+    },
+  };
+  const audit = new AuditLog(storage);
+  await audit.load();
+  const token = "u".repeat(24);
+  const { auth } = await TokenAuth.create({ token, dataDir: "/tmp", sessionDays: 7, storage });
+  await auth.loadAccount(storage);
+  const noop = async () => {};
+  const reloadError = Object.assign(new Error("reload failed after import committed"), {
+    statusCode: 503,
+    code: "reload_unavailable",
+  });
+  const ctx = {
+    storage,
+    audit,
+    auth,
+    manager: {
+      stop: noop,
+      start: noop,
+      reloadStore: noop,
+      held: { load: () => ({}) },
+      turns: { load: () => ({}) },
+      emit: () => {},
+      hosts: () => [],
+    },
+    boards: { load: noop },
+    records: { reload: noop },
+    thumbs: { load: noop },
+    settings: { reload: noop },
+    notifier: { reload: noop, beginRestore: noop },
+    autoApprover: {
+      beginRestore: noop,
+      reload: async () => {
+        throw reloadError;
+      },
+    },
+    automation: { reload: noop, beginRestore: noop },
+    controller: { reload: noop, beginRestore: noop },
+    publishBoards: () => {},
+  } as never;
+  const app = Fastify();
+  app.setErrorHandler((error: Error & { statusCode?: number; code?: string; detail?: unknown }, _request, reply) => {
+    const status = error.statusCode ?? 500;
+    void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
+  });
+  try {
+    await backupRoutes(app, ctx);
+    const payload = JSON.stringify({
+      format: "paseo-agent-hub-backup",
+      version: 1,
+      createdAt: "2026-12-18T00:00:00.000Z",
+      data: { hosts: [{ id: "new", connection: "tcp://new:1" }] },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/backup/restore",
+      headers: { authorization: `Bearer ${token}`, "content-type": "text/plain" },
+      payload,
+    });
+    assert.equal(res.statusCode, 503);
+    const body = res.json() as {
+      error: string;
+      code: string;
+      detail: {
+        rollbackFailed?: boolean;
+        failedKeys?: string[];
+        rollbackFailures?: Array<{ key: string; error: string }>;
+        originalCode?: string;
+        originalStatusCode?: number;
+      };
+    };
+    assert.equal(body.code, "restore_rollback_failed");
+    assert.match(body.error, /reload failed after import committed/);
+    assert.match(body.error, /ENOSPC writing hosts during rollback/);
+    assert.equal(body.detail.rollbackFailed, true);
+    assert.deepEqual(body.detail.failedKeys, ["hosts"]);
+    assert.equal(body.detail.rollbackFailures?.[0]?.key, "hosts");
+    assert.match(body.detail.rollbackFailures?.[0]?.error ?? "", /ENOSPC writing hosts during rollback/);
+    assert.equal(body.detail.originalCode, "reload_unavailable");
+    assert.equal(body.detail.originalStatusCode, 503);
+
+    const entry = audit.list().find((item) => item.action === "backup.restore_failed")!;
+    assert.ok(entry);
+    assert.equal(entry.detail?.code, "restore_rollback_failed");
+    assert.equal(entry.detail?.rollbackFailed, true);
+    assert.deepEqual(entry.detail?.keys, ["hosts"]);
+    assert.deepEqual(entry.detail?.failedKeys, ["hosts"]);
+    const failures = entry.detail?.rollbackFailures as Array<{ key: string; error: string }>;
+    assert.equal(failures?.[0]?.key, "hosts");
+    assert.match(failures?.[0]?.error ?? "", /ENOSPC writing hosts during rollback/);
+    assert.match(String(entry.detail?.error), /되돌리지 못했습니다/);
+    assert.match(String(entry.detail?.error), /reload failed after import committed/);
     assert.deepEqual(await inner.get("hosts"), [{ id: "new", connection: "tcp://new:1" }]);
   } finally {
     await app.close();

@@ -2,6 +2,7 @@ import { formatError, type AutoApprover } from "./autoapprove.js";
 import type { Automation } from "./automation.js";
 import {
   importBackupWithPrevious,
+  rollbackFailedError,
   rollbackImportedKeysDetailed,
   validateBackup,
   type BackupImport,
@@ -176,29 +177,25 @@ export async function restoreBackup(services: RestoreServices, input: unknown): 
       } catch (reloadError) {
         // The import changed storage but services could not all load it. Put the pre-import values
         // back; the caller then reloads every service from whatever storage actually remains.
-        let rollback: RollbackReport = { errors: [], failedKeys: [] };
+        let rollback: RollbackReport = { errors: [], failedKeys: [], failures: [] };
         try {
           rollback = await rollbackImportedKeysDetailed(services.storage, imported.previous);
         } catch (rollbackError) {
-          rollback = { errors: [`rollback threw: ${formatError(rollbackError)}`], failedKeys: [...imported.previous.keys()] };
+          const message = `rollback threw: ${formatError(rollbackError)}`;
+          const keys = [...imported.previous.keys()];
+          rollback = {
+            errors: [message],
+            failedKeys: keys,
+            failures: keys.map((key) => ({ key, error: message })),
+          };
         }
-        if (rollback.errors.length) {
+        if (rollback.failures.length) {
           console.warn("[restore] could not restore every pre-import key", {
             errors: rollback.errors,
             possiblyModifiedKeys: rollback.failedKeys,
             original: formatError(reloadError),
           });
-          if (reloadError && typeof reloadError === "object") {
-            try {
-              Object.assign(reloadError, {
-                rollbackFailed: true,
-                rollbackErrors: [...rollback.errors],
-                possiblyModifiedKeys: [...rollback.failedKeys],
-              });
-            } catch {
-              // Non-extensible error object; outer audit still receives the imported keys.
-            }
-          }
+          throw rollbackFailedError(reloadError, rollback.failures);
         }
         throw reloadError;
       }

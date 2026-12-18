@@ -738,6 +738,53 @@ test("import rollback failure reloads services from actual storage before reopen
   assert.ok(stored?.some((note) => note.id === added.id));
 });
 
+test("reload-triggered rollback failure keeps structured fields when the reload error is not an object", async () => {
+  const inner = memoryStorage();
+  const oldNotes = [{ id: "old-note", title: "Old", body: "old", pinned: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }];
+  const restoredNotes = [{ id: "restored-note", title: "Restored", body: "restored", pinned: false, createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z" }];
+  await inner.set("records-notes", oldNotes);
+  await inner.set("hosts", [host("old")]);
+  let noteSets = 0;
+  const target: Storage = {
+    kind: "faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "records-notes") {
+        noteSets += 1;
+        if (noteSets === 2) throw new Error("rollback notes write failed");
+      }
+      await inner.set(key, value);
+    },
+  };
+  const h = createHarness(target);
+  await h.load();
+  h.services.autoApprover.reload = async () => {
+    throw "primitive reload failure";
+  };
+  const error = await restoreBackup(h.services, backupWith({ "records-notes": restoredNotes })).then(
+    () => null,
+    (failure: unknown) => failure,
+  );
+  assert.ok(error instanceof Error, "a structured Error is constructed for non-object reload errors");
+  const structured = error as Error & {
+    code?: string;
+    rollbackFailed?: boolean;
+    failedKeys?: string[];
+    cause?: unknown;
+    detail?: { failedKeys?: string[] };
+  };
+  assert.equal(structured.code, "restore_rollback_failed");
+  assert.equal(structured.rollbackFailed, true);
+  assert.deepEqual(structured.failedKeys, ["records-notes"]);
+  assert.deepEqual(structured.detail?.failedKeys, ["records-notes"]);
+  assert.equal(structured.cause, "primitive reload failure");
+  assert.match(structured.message, /primitive reload failure/);
+  assert.match(structured.message, /rollback notes write failed/);
+  assert.deepEqual(await inner.get("records-notes"), restoredNotes);
+});
+
 test("single recovery reload failure fails closed permanently instead of retrying", async () => {
   const inner = memoryStorage();
   const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
