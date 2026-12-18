@@ -1,6 +1,7 @@
 import * as webpush from "web-push";
 import type { HostManager } from "./hostManager.js";
 import { questionText, type AgentView } from "./views.js";
+import { RestoreGate } from "./restoreGate.js";
 import type { Storage } from "./storage.js";
 
 type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };
@@ -31,6 +32,8 @@ export class Notifier {
   private readonly last = new Map<string, string | null>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private allow: (kind: AlertKind) => boolean = () => true;
+  /** Bumped on restore so sends/cleanup started before it cannot write the restored subscription list. */
+  private generation = 0;
 
   /** Whether this kind of alert is switched on (hub settings). */
   allows(kind: AlertKind): boolean {
@@ -46,7 +49,20 @@ export class Notifier {
     private readonly storage: Storage,
     private readonly hostLabel: (hostId: string) => string,
     private readonly log: (msg: string, extra?: object) => void,
+    private readonly gate: RestoreGate = new RestoreGate(),
   ) {}
+
+  private clearTransient(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.last.clear();
+  }
+
+  /** Stops pre-restore alert work before the backup import writes restored keys. */
+  beginRestore(): void {
+    this.generation += 1;
+    this.clearTransient();
+  }
 
   private async loadVapid(): Promise<void> {
     let vapid = await this.storage.get<Vapid>("vapid");
@@ -67,26 +83,31 @@ export class Notifier {
 
   /** Reloads VAPID keys and subscriptions and re-applies the keys to web-push (used after a restore). */
   async reload(): Promise<void> {
+    this.generation += 1;
     await this.loadVapid();
     this.subs = (await this.storage.get<Subscription[]>("push")) ?? [];
-    for (const timer of this.timers.values()) clearTimeout(timer);
-    this.timers.clear();
-    this.last.clear();
+    this.clearTransient();
   }
 
   get publicKey(): string {
     return this.vapid.publicKey;
   }
 
-  async subscribe(sub: webpush.PushSubscription, label?: string): Promise<void> {
-    this.subs = this.subs.filter((s) => s.endpoint !== sub.endpoint);
-    this.subs.push({ ...sub, createdAt: new Date().toISOString(), ...(label ? { label: label.slice(0, 80) } : {}) });
-    await this.storage.set("push", this.subs);
+  subscribe(sub: webpush.PushSubscription, label?: string): Promise<void> {
+    return this.gate.run(async () => {
+      const next = this.subs.filter((s) => s.endpoint !== sub.endpoint);
+      next.push({ ...sub, createdAt: new Date().toISOString(), ...(label ? { label: label.slice(0, 80) } : {}) });
+      await this.storage.set("push", next);
+      this.subs = next;
+    });
   }
 
-  async unsubscribe(endpoint: string): Promise<void> {
-    this.subs = this.subs.filter((s) => s.endpoint !== endpoint);
-    await this.storage.set("push", this.subs);
+  unsubscribe(endpoint: string): Promise<void> {
+    return this.gate.run(async () => {
+      const next = this.subs.filter((s) => s.endpoint !== endpoint);
+      await this.storage.set("push", next);
+      this.subs = next;
+    });
   }
 
   has(endpoint: string): boolean {
@@ -123,6 +144,7 @@ export class Notifier {
   }
 
   async send(payload: { title: string; body: string; url: string; tag: string }): Promise<number> {
+    const generation = this.generation;
     const data = JSON.stringify(payload);
     let delivered = 0;
     const gone: string[] = [];
@@ -139,8 +161,13 @@ export class Notifier {
       }),
     );
     if (gone.length) {
-      this.subs = this.subs.filter((s) => !gone.includes(s.endpoint));
-      await this.storage.set("push", this.subs);
+      const write = this.gate.runIfOpen(async () => {
+        if (generation !== this.generation) return;
+        const next = this.subs.filter((s) => !gone.includes(s.endpoint));
+        await this.storage.set("push", next);
+        this.subs = next;
+      });
+      if (write) await write;
     }
     return delivered;
   }

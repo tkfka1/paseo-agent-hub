@@ -56,6 +56,57 @@ test("controller requests, log and settings survive a restart", async () => {
   assert.equal((mem.get("controllerState") as any).pending.length, 0);
 });
 
+test("an old controller process finishing after reload does not clear the new call's busy mark", async () => {
+  const { FavoritesController } = await import("../server/controller.ts");
+  const { BoardStore } = await import("../server/boards.ts");
+  const storage: any = { kind: "memory", get: async () => undefined, set: async () => {}, delete: async () => {}, close: async () => {} };
+  const boards = new BoardStore(storage);
+  await boards.load();
+  const pendingRefetches: Array<() => void> = [];
+  const manager: any = {
+    on() {},
+    agents: () => [],
+    hosts: () => [],
+    connection: () => ({
+      send: async () => {},
+      api: {
+        agents: {
+          ref: () => ({
+            timeline: {
+              refetch: () =>
+                new Promise((resolve) => {
+                  pendingRefetches.push(() => resolve({ entries: [] }));
+                }),
+            },
+          }),
+        },
+      },
+    }),
+  };
+  const c = new FavoritesController(manager, boards, () => {}, storage);
+  await c.load();
+
+  const first = c.process("h:ctrl");
+  assert.equal(pendingRefetches.length, 1);
+  await c.reload();
+  const second = c.process("h:ctrl");
+  assert.equal(pendingRefetches.length, 2);
+
+  // The pre-reload call settles first; it must not delete the busy entry owned by the new call.
+  pendingRefetches[0]!();
+  await first;
+  const third = c.process("h:ctrl");
+  assert.equal(pendingRefetches.length, 2, "a second process for the same controller is still blocked while the new call is busy");
+  await third;
+
+  pendingRefetches[1]!();
+  await second;
+  const fourth = c.process("h:ctrl");
+  assert.equal(pendingRefetches.length, 3, "busy is released once the current call finishes");
+  pendingRefetches[2]!();
+  await fourth;
+});
+
 test("alerts: the master switch turns every route off", async () => {
   const { FavoritesController } = await import("../server/controller.ts");
   const { BoardStore } = await import("../server/boards.ts");

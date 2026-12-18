@@ -1,3 +1,4 @@
+import { RestoreGate } from "./restoreGate.js";
 import type { Storage } from "./storage.js";
 
 /** What the conversation view shows for a file attached to a message: its name, size and kind. */
@@ -13,6 +14,7 @@ export class ThumbStore {
   constructor(
     private readonly storage: Storage,
     private readonly max = 300,
+    private readonly gate: RestoreGate = new RestoreGate(),
   ) {}
 
   async load(): Promise<void> {
@@ -31,14 +33,18 @@ export class ThumbStore {
     await this.storage.set("thumbs-index", this.index);
   }
 
-  async put(messageId: string, thumbs: string[]): Promise<void> {
-    await this.storage.set(`thumb-${messageId}`, thumbs);
-    await this.touch(messageId);
+  put(messageId: string, thumbs: string[]): Promise<void> {
+    return this.gate.run(async () => {
+      await this.storage.set(`thumb-${messageId}`, thumbs);
+      await this.touch(messageId);
+    });
   }
 
-  async putFiles(messageId: string, files: AttachedFile[]): Promise<void> {
-    await this.storage.set(`files-${messageId}`, files);
-    await this.touch(messageId);
+  putFiles(messageId: string, files: AttachedFile[]): Promise<void> {
+    return this.gate.run(async () => {
+      await this.storage.set(`files-${messageId}`, files);
+      await this.touch(messageId);
+    });
   }
 
   async get(ids: string[]): Promise<Record<string, string[]>> {

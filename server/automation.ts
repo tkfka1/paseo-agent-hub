@@ -8,6 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { HostManager } from "./hostManager.js";
+import { RestoreGate } from "./restoreGate.js";
 import type { Storage } from "./storage.js";
 
 type Any = Record<string, any>;
@@ -100,6 +101,8 @@ export class Automation {
   /** Usage warnings already sent: key → the reset time they were for (warn again after a reset). */
   private sent: Record<string, string> = {};
   private timer: NodeJS.Timeout | null = null;
+  /** Bumped on restore so usage checks started before it cannot write the restored sent/config state. */
+  private generation = 0;
 
   constructor(
     private readonly storage: Storage,
@@ -111,6 +114,7 @@ export class Automation {
       onChange: () => void;
       log: (msg: string, extra?: object) => void;
     },
+    private readonly gate: RestoreGate = new RestoreGate(),
   ) {}
 
   async load(): Promise<void> {
@@ -121,8 +125,14 @@ export class Automation {
     this.sent = (await this.storage.get<Record<string, string>>(SENT_KEY)) ?? {};
   }
 
+  /** Stops pre-restore usage work before the backup import writes restored keys. */
+  beginRestore(): void {
+    this.generation += 1;
+  }
+
   /** Clears in-memory config/sent and re-reads storage, then tells browsers (used after a restore). */
   async reload(): Promise<void> {
+    this.generation += 1;
     await this.load();
     this.hooks.onChange();
   }
@@ -131,13 +141,15 @@ export class Automation {
     return structuredClone(this.config);
   }
 
-  async set(patch: Partial<AutomationConfig>): Promise<AutomationConfig> {
-    this.config = { ...this.config, ...patch };
-    // New schedules get an id; keep what ran.
-    this.config.schedules = this.config.schedules.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
-    this.config.snippets = this.config.snippets.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
-    await this.save();
-    return this.get();
+  set(patch: Partial<AutomationConfig>): Promise<AutomationConfig> {
+    return this.gate.run(async () => {
+      this.config = { ...this.config, ...patch };
+      // New schedules get an id; keep what ran.
+      this.config.schedules = this.config.schedules.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
+      this.config.snippets = this.config.snippets.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
+      await this.save();
+      return this.get();
+    });
   }
 
   private async save(): Promise<void> {
@@ -158,28 +170,31 @@ export class Automation {
     setTimeout(() => void this.checkUsage(), 60_000).unref();
   }
 
-  async runSchedules(now: Date): Promise<number> {
-    let ran = 0;
-    for (const s of this.config.schedules) {
-      if (!isDue(s, now, this.config.timeZone)) continue;
-      const z = zoned(now, this.config.timeZone);
-      s.lastRun = `${z.date} ${z.time}`;
-      const i = s.agent.indexOf(":");
-      try {
-        await this.manager.connection(s.agent.slice(0, i)).send(s.agent.slice(i + 1), s.text, { activeTurnBehavior: s.mode });
-        s.lastResult = "보냄";
-      } catch (e) {
-        s.lastResult = `실패: ${(e as Error).message}`;
-        this.hooks.log("schedule failed", { id: s.id, error: (e as Error).message });
+  runSchedules(now: Date): Promise<number> {
+    return this.gate.run(async () => {
+      let ran = 0;
+      for (const s of this.config.schedules) {
+        if (!isDue(s, now, this.config.timeZone)) continue;
+        const z = zoned(now, this.config.timeZone);
+        s.lastRun = `${z.date} ${z.time}`;
+        const i = s.agent.indexOf(":");
+        try {
+          await this.manager.connection(s.agent.slice(0, i)).send(s.agent.slice(i + 1), s.text, { activeTurnBehavior: s.mode });
+          s.lastResult = "보냄";
+        } catch (e) {
+          s.lastResult = `실패: ${(e as Error).message}`;
+          this.hooks.log("schedule failed", { id: s.id, error: (e as Error).message });
+        }
+        if (s.once) s.enabled = false;
+        ran++;
       }
-      if (s.once) s.enabled = false;
-      ran++;
-    }
-    if (ran) await this.save();
-    return ran;
+      if (ran) await this.save();
+      return ran;
+    });
   }
 
   async checkUsage(): Promise<UsageHit[]> {
+    const generation = this.generation;
     const a = this.config.usageAlert;
     if (!a.enabled) return [];
     let hosts: Array<{ label: string; providers: Any[] }>;
@@ -190,12 +205,21 @@ export class Automation {
     }
     // A reset time that moves by seconds between reads is the same window: compare to the hour.
     const windowOf = (h: UsageHit) => (h.resetsAt ? h.resetsAt.slice(0, 13) : "-");
-    const fresh = usageHits(hosts, a.threshold).filter((h) => (this.sent[h.key] ?? "").slice(0, 13) !== windowOf(h));
-    if (!fresh.length) return [];
-    for (const h of fresh) this.sent[h.key] = windowOf(h);
-    await this.storage.set(SENT_KEY, this.sent);
+    let fresh: UsageHit[] = [];
+    let threshold = a.threshold;
+    await this.gate.run(async () => {
+      if (generation !== this.generation) return;
+      const current = this.config.usageAlert;
+      if (!current.enabled) return;
+      threshold = current.threshold;
+      fresh = usageHits(hosts, current.threshold).filter((h) => (this.sent[h.key] ?? "").slice(0, 13) !== windowOf(h));
+      if (!fresh.length) return;
+      for (const h of fresh) this.sent[h.key] = windowOf(h);
+      await this.storage.set(SENT_KEY, this.sent);
+    });
+    if (!fresh.length || generation !== this.generation) return [];
     const lines = fresh.map((h) => `${h.label} ${h.used}%`);
-    await this.hooks.push({ title: `사용량 ${a.threshold}% 넘음`, body: lines.join(" · ").slice(0, 180), url: "./#/usage", tag: "usage-alert" }).catch(() => {});
+    await this.hooks.push({ title: `사용량 ${threshold}% 넘음`, body: lines.join(" · ").slice(0, 180), url: "./#/usage", tag: "usage-alert" }).catch(() => {});
     return fresh;
   }
 }

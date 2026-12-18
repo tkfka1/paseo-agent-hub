@@ -135,6 +135,9 @@ export class HostManager extends EventEmitter {
     await this.connections.get(id)?.stop();
     this.connections.delete(id);
     await this.store.remove(id);
+    // A restore may have reconnected restored hosts while the gated store write waited; close any new one.
+    await this.connections.get(id)?.stop();
+    this.connections.delete(id);
     this.emit("host_rm", { hostId: id });
   }
 

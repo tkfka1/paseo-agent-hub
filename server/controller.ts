@@ -17,6 +17,7 @@ import type { BoardStore } from "./boards.js";
 import { tailOf } from "./hostOps.js";
 import type { HostManager } from "./hostManager.js";
 import { questionText, quotaOf, type AgentView } from "./views.js";
+import { RestoreGate } from "./restoreGate.js";
 import type { Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
 
@@ -57,7 +58,24 @@ export class FavoritesController {
     private readonly onChange: () => void,
     private readonly storage?: Storage,
     private readonly records?: RecordStore,
+    private readonly gate: RestoreGate = new RestoreGate(),
   ) {}
+
+  private clearTransient(): void {
+    for (const entry of this.alerts.values()) clearTimeout(entry.timer);
+    this.alerts.clear();
+    this.lastPerms.clear();
+    this.handled.clear();
+    this.autoRounds.clear();
+    this.busy.clear();
+    this.last.clear();
+  }
+
+  /** Invalidates in-flight controller work before the backup import writes restored state. */
+  beginRestore(): void {
+    this.generation += 1;
+    this.clearTransient();
+  }
 
   private async readState(): Promise<void> {
     if (!this.storage) return;
@@ -82,20 +100,21 @@ export class FavoritesController {
   /** Re-reads restored state, clears stale transient work, and tells browsers (used after a restore). */
   async reload(): Promise<void> {
     this.generation += 1;
-    for (const entry of this.alerts.values()) clearTimeout(entry.timer);
-    this.alerts.clear();
-    this.lastPerms.clear();
-    this.handled.clear();
-    this.autoRounds.clear();
-    this.busy.clear();
-    this.last.clear();
+    this.clearTransient();
     await this.readState();
     this.onChange();
   }
 
   private saveState(): void {
     this.log = this.log.slice(-LOG_MAX);
-    void this.storage?.set(STATE_KEY, { pending: this.pending, log: this.log }).catch(() => {});
+    if (!this.storage) return;
+    const generation = this.generation;
+    const snapshot = { pending: this.pending, log: this.log };
+    const write = this.gate.runIfOpen(async () => {
+      if (generation !== this.generation) return;
+      await this.storage!.set(STATE_KEY, snapshot);
+    });
+    if (write) void write.catch(() => {});
   }
   private changed(): void {
     this.saveState();
@@ -105,11 +124,14 @@ export class FavoritesController {
   getConfig(): FavoritesConfig {
     return structuredClone(this.config);
   }
-  async setConfig(patch: Partial<FavoritesConfig>): Promise<FavoritesConfig> {
-    this.config = { ...this.config, ...patch };
-    await this.storage?.set(CONFIG_KEY, this.config);
-    this.onChange();
-    return this.getConfig();
+  setConfig(patch: Partial<FavoritesConfig>): Promise<FavoritesConfig> {
+    return this.gate.run(async () => {
+      const next = { ...this.config, ...patch };
+      await this.storage?.set(CONFIG_KEY, next);
+      this.config = next;
+      this.onChange();
+      return this.getConfig();
+    });
   }
 
   start(): void {
@@ -360,7 +382,8 @@ export class FavoritesController {
       if (generation !== this.generation) return;
       this.changed();
     } finally {
-      this.busy.delete(key);
+      // Only clear our own busy mark: a restore may have bumped the generation and a newer call may own it.
+      if (generation === this.generation) this.busy.delete(key);
     }
   }
 

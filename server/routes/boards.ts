@@ -5,7 +5,7 @@ import { COLORS } from "../boards.js";
 import { ALERT_PREFIX, RESULT_PREFIX } from "../controller.js";
 
 /** Routes: boards (user mapping); favorites and their controller agent. */
-export async function boardsRoutes(app: FastifyInstance, { manager, boards, storage, controller, publishBoards }: Ctx): Promise<void> {
+export async function boardsRoutes(app: FastifyInstance, { manager, boards, storage, controller, publishBoards, gate }: Ctx): Promise<void> {
   app.get("/api/boards", async () => boards.get());
   const colorInput = z.enum(COLORS as [string, ...string[]]);
   app.post("/api/boards/groups", async (request) => {
@@ -36,7 +36,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   app.put("/api/scratch", async (request) => {
     const { text } = z.object({ text: z.string().max(20000) }).parse(request.body);
     const value = { text: text.replace(/\r\n/g, "\n"), at: new Date().toISOString() };
-    await storage.set("scratch", value);
+    await gate.run(() => storage.set("scratch", value));
     return value;
   });
 

@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { HostManager } from "./hostManager.js";
 import type { AgentView } from "./views.js";
 import type { BoardStore } from "./boards.js";
-import type { Storage } from "./storage.js";
+import { RestoreGate } from "./restoreGate.js";
+import { isCommittedWriteError, type Storage } from "./storage.js";
 import {
   hasPathTraversal,
   hasUnsafeShellChars,
@@ -53,10 +54,12 @@ export interface AutoApproverOptions {
   retryMaxMs?: number;
   /** A hanging daemon RPC is treated as a failed attempt after this long (a timeout is not retried automatically). */
   requestTimeoutMs?: number;
-  /** Bound on approved handled entries (insertion-order eviction); pending in-flight/failed/retry entries are kept. */
+  /** Bound on approved handled entries no longer pending (insertion-order eviction); pending entries are kept. */
   handledLimit?: number;
   /** Clock for deterministic tests. */
   now?: () => number;
+  /** Shared restore gate so rule/log mutations drain before a restore imports data. */
+  gate?: RestoreGate;
 }
 
 type Request = { id: string; kind?: string; name?: string; input?: Record<string, unknown> };
@@ -286,6 +289,8 @@ interface HandledEntry {
   state: "in-flight" | "approved" | "failed" | "retry";
   attempts: number;
   nextAttemptAt: number;
+  /** Whether the request was present in its agent's latest pending snapshot. */
+  pending: boolean;
 }
 
 interface RetryTimer {
@@ -311,6 +316,7 @@ export class AutoApprover {
   private readonly requestTimeoutMs: number;
   private readonly handledLimit: number;
   private readonly now: () => number;
+  private readonly gate: RestoreGate;
 
   constructor(
     private readonly storage: Storage,
@@ -325,6 +331,7 @@ export class AutoApprover {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.handledLimit = options.handledLimit ?? 5000;
     this.now = options.now ?? (() => Date.now());
+    this.gate = options.gate ?? new RestoreGate();
     if (!Number.isInteger(this.maxAttempts) || this.maxAttempts < 1) throw new RangeError("maxAttempts must be a positive integer");
     if (!Number.isFinite(this.retryBaseMs) || this.retryBaseMs < 0) throw new RangeError("retryBaseMs must be >= 0");
     if (!Number.isFinite(this.retryMaxMs) || this.retryMaxMs < this.retryBaseMs) throw new RangeError("retryMaxMs must be >= retryBaseMs");
@@ -413,6 +420,11 @@ export class AutoApprover {
     await this.reload();
   }
 
+  /** Invalidates in-flight approvals before the backup import writes restored rules/log. */
+  beginRestore(): void {
+    this.generation += 1;
+  }
+
   /** Reloads rules/log from storage and clears handled marks and retry timers (used after a restore). */
   async reload(): Promise<void> {
     await this.loadState();
@@ -424,12 +436,26 @@ export class AutoApprover {
   }
 
   private mutateRules<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.rulesQueue.then(fn);
-    this.rulesQueue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
+    return this.gate.run(() => {
+      const run = this.rulesQueue.then(fn);
+      this.rulesQueue = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    });
+  }
+
+  private async persistRules(nextRules: AutoRule[], generation: number): Promise<void> {
+    // Persist first; only commit in-memory state after the durable write succeeds.
+    this.assertCurrentGeneration(generation);
+    try {
+      await this.storage.set("autoApprove", cloneRules(nextRules));
+    } catch (error) {
+      if (!isCommittedWriteError(error)) throw error;
+      this.warnSafe("auto-approve rule write was committed but directory sync failed", { error: formatError(error) });
+    }
+    this.assertCurrentGeneration(generation);
   }
 
   private assertCurrentGeneration(generation: number): void {
@@ -454,10 +480,7 @@ export class AutoApprover {
         createdAt: new Date().toISOString(),
       });
       const nextRules = [...this.rules, rule];
-      // Persist first; only commit in-memory state after the durable write succeeds.
-      this.assertCurrentGeneration(generation);
-      await this.storage.set("autoApprove", cloneRules(nextRules));
-      this.assertCurrentGeneration(generation);
+      await this.persistRules(nextRules, generation);
       this.rules = nextRules;
       this.checkAll();
       return cloneRule(rule);
@@ -476,11 +499,9 @@ export class AutoApprover {
       const current = this.rules[index];
       const nextRule = parsed.data.enabled === undefined ? current : { ...current, enabled: parsed.data.enabled };
       const nextRules = this.rules.map((rule, i) => (i === index ? nextRule : rule));
-      this.assertCurrentGeneration(generation);
-      await this.storage.set("autoApprove", cloneRules(nextRules));
-      this.assertCurrentGeneration(generation);
+      await this.persistRules(nextRules, generation);
       this.rules = nextRules;
-      this.cancelRetries();
+      this.reconcileRetries();
       if (this.rules.some((rule) => rule.enabled)) this.checkAll();
     });
   }
@@ -492,11 +513,9 @@ export class AutoApprover {
       if (typeof id !== "string" || !id) throw badRequest("규칙 id가 올바르지 않습니다.");
       const nextRules = this.rules.filter((rule) => rule.id !== id);
       if (nextRules.length === this.rules.length) return;
-      this.assertCurrentGeneration(generation);
-      await this.storage.set("autoApprove", cloneRules(nextRules));
-      this.assertCurrentGeneration(generation);
+      await this.persistRules(nextRules, generation);
       this.rules = nextRules;
-      this.cancelRetries();
+      this.reconcileRetries();
       if (this.rules.some((rule) => rule.enabled)) this.checkAll();
     });
   }
@@ -550,9 +569,24 @@ export class AutoApprover {
     this.handled.delete(key);
   }
 
-  private cancelRetries(): void {
-    for (const [key, entry] of [...this.handled]) if (entry.state === "retry") this.deleteHandled(key);
-    for (const key of [...this.retryTimers.keys()]) this.clearRetryTimer(key);
+  /**
+   * After a rule change, drop retry state only for requests no active matching rule covers.
+   * Still-covered retrying requests keep their attempt count, backoff timestamp and timer.
+   */
+  private reconcileRetries(): void {
+    const pending = new Map<string, { agent: AgentView; request: Request }>();
+    for (const agent of this.manager.agents()) {
+      const requests = Array.isArray(agent.pendingPermissions) ? (agent.pendingPermissions as Request[]) : [];
+      for (const request of requests) if (request && typeof request === "object" && typeof request.id === "string" && request.id) pending.set(this.keyOf(agent, request), { agent, request });
+    }
+    for (const [key, entry] of [...this.handled]) {
+      if (entry.state !== "retry") continue;
+      const match = pending.get(key);
+      const stillMatches = match && this.rules.some((rule) => ruleMatches(rule, match.request) && this.inScope(rule, match.agent));
+      if (!stillMatches) this.deleteHandled(key);
+      else if (!this.retryTimers.has(key)) this.scheduleRetry(key, match.agent.hostId, match.agent.id, match.request.id, entry);
+    }
+    for (const key of [...this.retryTimers.keys()]) if (this.handled.get(key)?.state !== "retry") this.clearRetryTimer(key);
   }
 
   private pruneHandled(agent: AgentView, pending: Request[]): void {
@@ -563,17 +597,19 @@ export class AutoApprover {
     }
     for (const [key, entry] of this.handled) {
       if (!key.startsWith(prefix)) continue;
+      const inPending = pendingIds.has(key.slice(prefix.length));
+      entry.pending = inPending;
       if (entry.state === "in-flight") continue;
-      if (!pendingIds.has(key.slice(prefix.length))) this.deleteHandled(key);
+      if (!inPending) this.deleteHandled(key);
     }
   }
 
-  /** Map iteration is insertion order (not LRU); only completed approvals are evicted at the cap. */
+  /** Map iteration is insertion order (not LRU); only completed approvals no longer pending are evicted at the cap. */
   private ensureHandledCapacity(): void {
     if (this.handled.size <= this.handledLimit) return;
     for (const [key, entry] of this.handled) {
       if (this.handled.size <= this.handledLimit) break;
-      if (entry.state === "approved") this.deleteHandled(key);
+      if (entry.state === "approved" && !entry.pending) this.deleteHandled(key);
     }
   }
 
@@ -600,7 +636,7 @@ export class AutoApprover {
         existing.nextAttemptAt = 0;
         entry = existing;
       } else {
-        entry = { state: "in-flight", attempts: 0, nextAttemptAt: 0 };
+        entry = { state: "in-flight", attempts: 0, nextAttemptAt: 0, pending: true };
         this.handled.set(key, entry);
         this.ensureHandledCapacity();
       }
@@ -685,23 +721,26 @@ export class AutoApprover {
   private saveLog(generation: number): Promise<void> {
     // Snapshot before awaiting and serialize writes so a slower earlier save cannot overwrite a newer one.
     const snapshot = this.log.map((entry) => ({ ...entry }));
-    const run = this.logQueue.then(async () => {
-      // A restore/reload supersedes any log save started before it.
-      if (generation !== this.generation) return;
-      await this.storage.set("autoApproveLog", snapshot);
+    return this.gate.run(() => {
+      const run = this.logQueue.then(async () => {
+        // A restore/reload supersedes any log save started before it.
+        if (generation !== this.generation) return;
+        await this.storage.set("autoApproveLog", snapshot);
+      });
+      this.logQueue = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
     });
-    this.logQueue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
   }
 
-  private scheduleRetry(key: string, hostId: string, agentId: string, requestId: string, entry: HandledEntry): void {
+  private scheduleRetry(key: string, hostId: string, agentId: string, requestId: string, entry: HandledEntry, generation = this.generation): void {
     this.clearRetryTimer(key);
     const delay = Math.max(0, entry.nextAttemptAt - this.now());
     const timer = setTimeout(() => {
       this.retryTimers.delete(key);
+      if (generation !== this.generation) return;
       this.retryDue(key, hostId, agentId, requestId);
     }, delay);
     timer.unref();
@@ -754,7 +793,7 @@ export class AutoApprover {
       const delay = Math.min(this.retryMaxMs, this.retryBaseMs * 2 ** (entry.attempts - 1));
       entry.state = "retry";
       entry.nextAttemptAt = this.now() + delay;
-      if (generation === this.generation) this.scheduleRetry(key, agent.hostId, agent.id, request.id, entry);
+      if (generation === this.generation) this.scheduleRetry(key, agent.hostId, agent.id, request.id, entry, generation);
       this.warnSafe("auto-approve failed", { ...context, retryInMs: delay });
     }
     this.ensureHandledCapacity();

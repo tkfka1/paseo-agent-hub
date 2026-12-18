@@ -16,6 +16,11 @@ export interface Storage {
   close(): Promise<void>;
 }
 
+/** True when a write changed storage before failing (for example after rename, during directory sync). */
+export function isCommittedWriteError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { committed?: unknown }).committed === true);
+}
+
 /** AES-256-GCM for stored documents, so daemon passwords are not readable in the database. */
 export class Sealer {
   private readonly key: Buffer | null;
