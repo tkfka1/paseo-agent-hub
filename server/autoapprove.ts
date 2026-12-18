@@ -152,19 +152,32 @@ function cloneScope(scope: AutoRule["scope"]): AutoRule["scope"] {
 }
 
 function cloneRule(rule: AutoRule): AutoRule {
-  return { ...rule, scope: cloneScope(rule.scope) };
+  return keepLegacy(rule, { ...rule, scope: cloneScope(rule.scope) });
 }
 
 function cloneRules(rules: AutoRule[]): AutoRule[] {
   return rules.map(cloneRule);
 }
 
+/**
+ * The tools the hub treated as shell before v0.21.0. A rule saved back then without a command
+ * prefix for a tool that only later counted as shell (Kiro's "execute") was valid and approved that
+ * tool's every request. Such stored rules keep working as they did; new ones need a prefix.
+ */
+const OLD_SHELL_TOOLS = new Set(["Bash", "bash", "shell", "Shell", "exec_command", "run_shell_command", "terminal"]);
+export function isLegacyAnyCommandRule(rule: Pick<AutoRule, "tool" | "commandPrefix">): boolean {
+  return !rule.commandPrefix && isShellTool(rule.tool) && !OLD_SHELL_TOOLS.has(rule.tool);
+}
+/** Rules loaded from storage that keep the old any-command behavior (never a rule made now). */
+const legacyRules = new WeakSet<AutoRule>();
+const keepLegacy = (from: AutoRule, to: AutoRule): AutoRule => (legacyRules.has(from) && legacyRules.add(to), to);
+
 /** Validates a rule and enforces the prefix/shell-tool invariants. Throws a 400-tagged Error. */
-function buildRule(raw: z.infer<typeof autoRuleSchema>): AutoRule {
+function buildRule(raw: z.infer<typeof autoRuleSchema>, stored = false): AutoRule {
   const tool = raw.tool.trim();
   if (!tool || tool.length > 100) throw badRequest("도구 이름은 1~100자여야 합니다.");
   const prefix = raw.commandPrefix === undefined ? undefined : normalizeCommandPrefix(raw.commandPrefix);
-  if (isShellTool(tool) && prefix === undefined) throw badRequest("셸 명령은 명령 접두어를 정해야 합니다.");
+  if (isShellTool(tool) && prefix === undefined && !(stored && isLegacyAnyCommandRule({ tool }))) throw badRequest("셸 명령은 명령 접두어를 정해야 합니다.");
   if (!isShellTool(tool) && prefix !== undefined) throw badRequest("명령 접두어는 셸 도구에만 붙일 수 있습니다.");
   return {
     id: raw.id,
@@ -194,7 +207,9 @@ export function validateAutoRuleStructure(value: unknown): AutoRule {
 }
 
 function parseStoredRule(value: unknown): AutoRule {
-  return buildRule(validateAutoRuleStructure(value));
+  const rule = buildRule(validateAutoRuleStructure(value), true);
+  if (isLegacyAnyCommandRule(rule)) legacyRules.add(rule);
+  return rule;
 }
 
 export function validateAutoLogEntry(value: unknown): AutoLogEntry {
@@ -227,6 +242,8 @@ export function ruleMatches(rule: AutoRule, request: Request): boolean {
   if (!rule || !rule.enabled || !request || request.kind !== "tool" || typeof request.name !== "string" || !request.name) return false;
   if (request.name !== rule.tool) return false;
   const hasPrefix = typeof rule.commandPrefix === "string" && rule.commandPrefix.length > 0;
+  // A rule saved before "execute" etc. counted as shell: approves that tool as it always did.
+  if (!hasPrefix && legacyRules.has(rule) && isLegacyAnyCommandRule(rule)) return true;
   if (!hasPrefix) {
     // Unknown shell-like tools must not match broadly just because their name is not in the set.
     if (isShellTool(request.name)) return false;
@@ -524,7 +541,7 @@ export class AutoApprover {
       if (index < 0) throw Object.assign(new Error("규칙이 없습니다."), { statusCode: 404 });
       const current = this.rules[index];
       if (parsed.data.enabled === undefined || parsed.data.enabled === current.enabled) return false;
-      const nextRule = { ...current, enabled: parsed.data.enabled };
+      const nextRule = keepLegacy(current, { ...current, enabled: parsed.data.enabled });
       const nextRules = this.rules.map((rule, i) => (i === index ? nextRule : rule));
       await this.persistRules(nextRules, generation);
       this.rules = nextRules;

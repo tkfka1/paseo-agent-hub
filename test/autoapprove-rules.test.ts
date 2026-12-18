@@ -369,10 +369,11 @@ test("AutoApprover sanitizes imported legacy backup rules, normalizing valid pre
   await h.app.start();
   await flush();
   const rules = h.app.list().rules;
-  assert.deepEqual(rules.map((r) => r.id), ["spaced", "dup"]);
-  assert.equal(rules[0].commandPrefix, "npm test", "valid legacy prefix is normalized");
-  assert.equal(rules[1].tool, "Read", "first duplicate id wins");
-  assert.equal(h.warnings.filter((w) => /rule ignored/.test(w)).length, 5);
+  // "sh" without a prefix was a valid rule before it counted as shell: it is kept (see OLD_SHELL_TOOLS).
+  assert.deepEqual(rules.map((r) => r.id), ["new-shell", "spaced", "dup"]);
+  assert.equal(rules[1].commandPrefix, "npm test", "valid legacy prefix is normalized");
+  assert.equal(rules[2].tool, "Read", "first duplicate id wins");
+  assert.equal(h.warnings.filter((w) => /rule ignored/.test(w)).length, 4);
   assert.equal(h.approved.length, 1, "the surviving valid legacy rule is active");
 });
 
@@ -389,4 +390,19 @@ test("non-array persisted rules/logs warn and fall back to empty state without c
   assert.equal(h.app.list().log.length, 0);
   assert.equal(h.approved.length, 0);
   assert.equal(h.warnings.filter((w) => /not an array/.test(w)).length, 2);
+});
+
+test("a stored rule from before \"execute\" counted as shell keeps approving it; a new one still needs a prefix", async () => {
+  const { ruleMatches } = await import("../server/autoapprove.ts");
+  const storage = memoryStorage();
+  await storage.set("autoApprove", [storedRule({ id: "old", tool: "execute" })]);
+  const h = harness(storage);
+  await h.app.start();
+  await flush();
+  const [old] = h.app.list().rules;
+  assert.equal(old?.id, "old", "the old rule is loaded, not dropped");
+  const req = { id: "x", kind: "tool", name: "execute", input: { command: "ls -la" } } as never;
+  assert.equal(ruleMatches(old, req), true, "and approves the tool as before");
+  assert.equal(ruleMatches({ ...old }, req), false, "the same rule made now does not");
+  await assert.rejects(() => h.app.add({ scope: { type: "all" }, tool: "execute" } as never), /접두어/);
 });

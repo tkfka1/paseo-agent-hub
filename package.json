@@ -1,6 +1,6 @@
 {
   "name": "paseo-agent-hub",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "Paseo 에이전트허브: a web dashboard that collects agents from several Paseo daemons into one place",
   "license": "MIT",
   "private": true,
