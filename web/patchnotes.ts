@@ -12,6 +12,14 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.21.3",
+    date: "2026-12-18",
+    title: "로그인 풀린 mCodex 계정은 사용량에서 바로 다시 로그인",
+    items: [
+      "사용량에서 로그인이 풀린 mCodex 계정이 '한도 조회 실패 (HTTP 429)'로만 보여 원인을 알 수 없었습니다. 이제 '다시 로그인해야 합니다'로 보이고, 옆의 '다시 로그인'을 누르면 AI 도구의 mCodex 계정 목록이 바로 열립니다.",
+    ],
+  },
+  {
     version: "0.21.2",
     date: "2026-12-18",
     title: "Kiro 셸 명령도 자동 승인 규칙으로",

@@ -346,7 +346,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           {route.page === "ideas" ? <IdeasPage id={route.id} /> : null}
           {route.page === "wiki" ? <WikiPage slug={route.slug} edit={!!route.edit} /> : null}
           {route.page === "settings" ? <Settings /> : null}
-          {route.page === "tools" ? <Tools /> : null}
+          {route.page === "tools" ? <Tools focus={route.focus} /> : null}
           {route.page === "patchnotes" ? <PatchNotes /> : null}
           {route.page === "agent" ? <AgentPage key={`${route.hostId}:${route.agentId}`} hostId={route.hostId} agentId={route.agentId} /> : null}
         </div>

@@ -104,4 +104,10 @@ test("codex-multi-auth pool: one entry per account with 5-hour and weekly window
   assert.deepEqual(a.windows.map((w) => [w.label, w.usedPct]), [["5시간", 40], ["주간", 51]]);
   assert.equal(b.status, "error");
   assert.match(b.error!, /401/);
+  // With what `status --json` says: a signed-out account says to sign in again, with the way to it.
+  const status = Buffer.from(JSON.stringify({ accounts: [{ index: 0, reason: null }, { index: 1, reason: "token-invalid — re-login needed" }] })).toString("base64");
+  const [, c] = parseProbe(`__MCODEX__\n${wrapped}\n__MCODEX_END__\n__MCODEX_STATUS__\n${status}\n__MCODEX_STATUS_END__\n__HUB_DONE__`, NOW);
+  assert.equal(c.status, "error");
+  assert.match(c.error!, /다시 로그인/);
+  assert.deepEqual(c.action, { label: "다시 로그인", href: "#/tools/mcodex" });
 });

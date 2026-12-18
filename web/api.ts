@@ -278,6 +278,8 @@ export interface UsageProvider {
   balances: Array<{ id: string; label: string; used?: number | null; remaining?: number | null; limit?: number | null; unit: string }>;
   details: Array<{ id: string; label: string; value: string }>;
   error?: string | null;
+  /** Something to do about it on the hub, e.g. sign an mCodex account in again. */
+  action?: { label: string; href: string };
 }
 export interface UsageHost {
   hostId: string;

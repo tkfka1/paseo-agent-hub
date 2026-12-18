@@ -56,3 +56,4 @@ table.usage-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; }
   .usage-tbl td.uw.muted:not(:has(*)) { display: none; }
   .usage-tbl td.ua { text-align: left; color: var(--muted); font-size: 12px; padding-bottom: 8px; }
 }
+.usage-action { display: inline-block; margin-top: 2px; font-weight: 600; }

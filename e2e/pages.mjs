@@ -115,8 +115,8 @@ export default async function ({ p, w, h, label, dark }) {
         r.fulfill({ json: { job } });
       });
       await v.route("**/api/tool-jobs", (r) => r.fulfill({ json: { jobs: job ? [job] : [] } }));
-      await v.goto(B + "/#/tools");
-      await v.locator('[data-tool="mcodex"] button', { hasText: "계정" }).click();
+      // The usage page's "다시 로그인" link opens the accounts right away.
+      await v.goto(B + "/#/tools/mcodex");
       await v.waitForSelector(".mcodex-account");
       const first = await v.locator('.mcodex-account[data-account="1"]').innerText();
       assert(/Account 1/.test(first) && /로그인 필요/.test(first), first);

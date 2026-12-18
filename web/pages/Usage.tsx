@@ -131,6 +131,11 @@ function UsageTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]; 
                     {rows.some((r) => r.note && Object.keys(r.cells).length) ? (
                       <span className={`sub ${p.status === "error" ? "error" : "muted"}`}>{rows.find((r) => r.note && Object.keys(r.cells).length)!.note}</span>
                     ) : null}
+                    {p.action ? (
+                      <a className="sub usage-action" href={p.action.href}>
+                        {p.action.label}
+                      </a>
+                    ) : null}
                   </span>
                 </span>
               </td>
@@ -228,6 +233,11 @@ function AccountTable({ hosts, now, showEmpty, at, local }: { hosts: UsageHost[]
                   </span>
                   {rows.some((r) => r.note && Object.keys(r.cells).length) ? (
                     <span className={`sub ${p.status === "error" ? "error" : "muted"}`}>{rows.find((r) => r.note && Object.keys(r.cells).length)!.note}</span>
+                    ) : null}
+                    {p.action ? (
+                      <a className="sub usage-action" href={p.action.href}>
+                        {p.action.label}
+                      </a>
                   ) : null}
                 </span>
               </span>

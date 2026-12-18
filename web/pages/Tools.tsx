@@ -11,7 +11,7 @@ import { deviceLogin } from "../mcodexLogin";
 type Ask = { key: string; text: string; run: () => void };
 const keyOf = (hostId: string, tool: string) => `${hostId}:${tool}`;
 
-export function Tools() {
+export function Tools({ focus }: { focus?: string } = {}) {
   const [view, setView] = useState<ToolsView | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +175,7 @@ export function Tools() {
             </div>
           ) : null}
           {host.tools.map((t) => (
-            <ToolLine key={t.id} host={host} tool={t} job={jobs.get(keyOf(host.hostId, t.id)) ?? t.job} ask={ask} setAsk={setAsk} start={start} busy={running || !!bulk} onJob={(j) => merge([j])} />
+            <ToolLine key={t.id} host={host} tool={t} job={jobs.get(keyOf(host.hostId, t.id)) ?? t.job} ask={ask} setAsk={setAsk} start={start} busy={running || !!bulk} onJob={(j) => merge([j])} focus={focus === t.id} />
           ))}
         </section>
       ))}
@@ -199,10 +199,15 @@ function ConfirmLine({ ask, onCancel }: { ask: Ask; onCancel: () => void }) {
   );
 }
 
-function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob }: { host: HostTools; tool: ToolRow; job: ToolJob | null; ask: Ask | null; setAsk: (a: Ask | null) => void; start: (hostId: string, tool: string, kind: "install" | "update") => Promise<void>; busy: boolean; onJob: (job: ToolJob) => void }) {
+function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob, focus = false }: { host: HostTools; tool: ToolRow; job: ToolJob | null; ask: Ask | null; setAsk: (a: Ask | null) => void; start: (hostId: string, tool: string, kind: "install" | "update") => Promise<void>; busy: boolean; onJob: (job: ToolJob) => void; focus?: boolean }) {
   const key = keyOf(host.hostId, t.id);
   // mCodex: its accounts, to sign one in again.
-  const [accountsOpen, setAccountsOpen] = useState(false);
+  // Opened from a "다시 로그인" link elsewhere (#/tools/mcodex): the accounts are shown right away.
+  const [accountsOpen, setAccountsOpen] = useState(focus && t.installed);
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus && t.installed) rowRef.current?.scrollIntoView({ block: "center" });
+  }, [focus, t.installed]);
   const loginJob = job?.kind === "login" ? job : null;
   const doing = job?.status === "running";
   const recent = job && job.status !== "running" && Date.now() - Date.parse(job.finishedAt ?? job.startedAt) < 30 * 60_000 ? job : null;
@@ -217,7 +222,7 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob }: { hos
       run: () => void start(host.hostId, t.id, kind),
     });
   return (
-    <div className={`tool-row-wrap ${doing ? "doing" : ""}`} data-tool={t.id}>
+    <div ref={rowRef} className={`tool-row-wrap ${doing ? "doing" : ""}`} data-tool={t.id}>
       <div className="tool-row">
         <span className="tool-name">{t.label}</span>
         {t.installed ? (
