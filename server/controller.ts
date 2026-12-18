@@ -215,7 +215,12 @@ export class FavoritesController {
 
   private queueAlert(view: AgentView, kind: keyof Route["kinds"], line: string): void {
     for (const c of new Set(this.routesFrom(`${view.hostId}:${view.id}`).filter((r) => r.kinds[kind]).map((r) => r.to))) {
-      const entry = this.alerts.get(c) ?? { lines: [], timer: setTimeout(() => void this.flushAlerts(c), ALERT_BATCH_MS) };
+      const entry = this.alerts.get(c) ?? {
+        lines: [],
+        timer: setTimeout(() => {
+          void this.flushAlerts(c).catch((error) => this.warnSafe("controller alert failed", { controller: c, error: formatError(error) }));
+        }, ALERT_BATCH_MS),
+      };
       entry.lines.push(line);
       this.alerts.set(c, entry);
     }
@@ -224,10 +229,15 @@ export class FavoritesController {
     const entry = this.alerts.get(controllerKey);
     this.alerts.delete(controllerKey);
     if (!entry?.lines.length) return;
-    const ref = this.controllerRef(controllerKey);
-    if (!ref) return;
-    const text = `${ALERT_PREFIX}\n${entry.lines.join("\n")}\n\n${HUB_HINT}`;
-    await this.manager.connection(ref.hostId).send(ref.agentId, text, { activeTurnBehavior: "queue" }).catch(() => {});
+    try {
+      const ref = this.controllerRef(controllerKey);
+      if (!ref) return;
+      const text = `${ALERT_PREFIX}\n${entry.lines.join("\n")}\n\n${HUB_HINT}`;
+      await this.manager.connection(ref.hostId).send(ref.agentId, text, { activeTurnBehavior: "queue" });
+    } catch (error) {
+      // The host or controller may have been removed while the alert batch was waiting.
+      this.warnSafe("controller alert failed", { controller: controllerKey, error: formatError(error) });
+    }
   }
 
   /** The agent's reply since its last user message (streamed chunks joined), and that message. */

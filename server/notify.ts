@@ -153,7 +153,7 @@ export class Notifier {
           // A question opens with its choices in view (ask=<request id>).
           url: `./#/?open=${encodeURIComponent(agent.hostId)}/${encodeURIComponent(agent.id)}${now === "질문" ? `&ask=${encodeURIComponent(String((agent.pendingPermissions as Array<{ id?: unknown }>)[0]?.id ?? ""))}` : ""}`,
           tag: key,
-        });
+        }).catch((error) => this.log("alert send failed", { error: error instanceof Error ? error.message : String(error) }));
       }, 3000),
     );
   }

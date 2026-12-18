@@ -41,6 +41,7 @@ function targetKey(target: MapTarget): string {
 
 export class BoardStore {
   private boards: Boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
+  private queue: Promise<void> = Promise.resolve();
   constructor(
     private readonly storage: Storage,
     private readonly gate: RestoreGate = new RestoreGate(),
@@ -80,16 +81,23 @@ export class BoardStore {
   }
 
   private mutate<T>(fn: () => Promise<T>): Promise<T> {
-    return this.gate.run(async () => {
-      const before = structuredClone(this.boards);
-      try {
-        return await fn();
-      } catch (error) {
-        // Non-committed storage failures reject after save(); restore memory so a later write cannot
-        // commit the failed mutation. Committed errors resolve save() and keep the new state.
-        this.boards = before;
-        throw error;
-      }
+    return this.gate.run(() => {
+      const operation = this.queue.then(async () => {
+        const before = structuredClone(this.boards);
+        try {
+          return await fn();
+        } catch (error) {
+          // Non-committed storage failures reject after save(); restore memory so a later write cannot
+          // commit the failed mutation. Committed errors resolve save() and keep the new state.
+          this.boards = before;
+          throw error;
+        }
+      });
+      this.queue = operation.then(
+        () => undefined,
+        () => undefined,
+      );
+      return operation;
     });
   }
 

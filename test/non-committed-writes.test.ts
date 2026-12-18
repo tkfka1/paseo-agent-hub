@@ -7,6 +7,7 @@ import { RecordStore } from "../server/records.ts";
 import { RestoreGate } from "../server/restoreGate.ts";
 import { HostStore, type SavedHost } from "../server/store.ts";
 import { ThumbStore } from "../server/thumbs.ts";
+import type { Storage } from "../server/storage.ts";
 import { faultyStorage } from "./faultStorage.ts";
 import { memoryStorage } from "./helpers.ts";
 
@@ -215,6 +216,121 @@ test("Automation rolls back non-committed config and sent-state mutations", asyn
   assert.equal(await automation.runSchedules(new Date("2026-12-08T09:00:30Z")), 1);
   assert.equal(automation.get().schedules[0].enabled, false);
   await tick();
+});
+
+test("BoardStore serializes concurrent mutations so a failed write cannot clobber a successful one", async () => {
+  const inner = memoryStorage();
+  let boardSets = 0;
+  let started!: () => void;
+  const firstStarted = new Promise<void>((resolve) => (started = resolve));
+  let release!: () => void;
+  const firstRelease = new Promise<void>((resolve) => (release = resolve));
+  const storage: Storage = {
+    kind: "faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key !== "boards") return inner.set(key, value);
+      boardSets += 1;
+      if (boardSets === 1) {
+        started();
+        await firstRelease;
+        throw new Error("ENOSPC boards");
+      }
+      await inner.set(key, value);
+    },
+  };
+  const boards = new BoardStore(storage);
+  await boards.load();
+  const first = boards.addGroup("A");
+  await firstStarted;
+  const second = boards.addGroup("B");
+  await tick();
+  assert.equal(boardSets, 1, "the second mutation waits for the first write to settle");
+  release();
+  await assert.rejects(first, /ENOSPC/);
+  const saved = await second;
+  assert.deepEqual(boards.get().groups.map((group) => group.name), ["B"]);
+  assert.deepEqual((await inner.get<any>("boards")).groups.map((group: any) => group.name), ["B"]);
+  await boards.addGroup("C");
+  const stored = await inner.get<any>("boards");
+  assert.deepEqual(stored.groups.map((group: any) => group.name), ["B", "C"]);
+  assert.ok(stored.groups.some((group: any) => group.id === saved.id));
+});
+
+test("HostStore serializes concurrent mutations and a failed update does not leak into connection.saved", async () => {
+  const inner = memoryStorage();
+  let hostSets = 0;
+  let started!: () => void;
+  const firstStarted = new Promise<void>((resolve) => (started = resolve));
+  let release!: () => void;
+  const firstRelease = new Promise<void>((resolve) => (release = resolve));
+  const storage: Storage = {
+    kind: "faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key !== "hosts") return inner.set(key, value);
+      hostSets += 1;
+      if (hostSets === 1) {
+        started();
+        await firstRelease;
+        throw new Error("ENOSPC hosts");
+      }
+      await inner.set(key, value);
+    },
+  };
+  const store = new HostStore(storage);
+  const first = store.add({ label: "A", connection: "tcp://a:1" });
+  await firstStarted;
+  const second = store.add({ label: "B", connection: "tcp://b:1" });
+  await tick();
+  assert.equal(hostSets, 1, "the second mutation waits for the first write to settle");
+  release();
+  await assert.rejects(first, /ENOSPC/);
+  const saved = await second;
+  assert.deepEqual(store.list().map((item) => item.id), [saved.id]);
+  assert.deepEqual((await inner.get<SavedHost[]>("hosts"))?.map((item) => item.id), [saved.id]);
+
+  // A failed PATCH replaces neither the stored list nor the live connection's saved reference.
+  const { inner: liveInner, storage: liveStorage, fail } = flakyStorage();
+  const gate = new RestoreGate();
+  const liveStore = new HostStore(liveStorage, gate);
+  const manager = new HostManager(liveStore, gate);
+  (manager as any).verify = async () => ({ hostname: "verified" });
+  (manager as any).spawn = function (this: any, host: SavedHost) {
+    const connection: any = {
+      saved: host,
+      agents: new Map(),
+      workspaces: new Map(),
+      view: () => ({ id: connection.saved.id, label: connection.saved.label, connection: connection.saved.connection, status: "online" }),
+      start() {},
+      stop: async () => {},
+    };
+    this.connections.set(host.id, connection);
+  };
+  const added = await manager.add({ label: "one", connection: "tcp://one:1" });
+  const liveSaved = (manager as any).connections.get(added.id).saved;
+  fail("hosts");
+  await assert.rejects(manager.update(added.id, { label: "failed", connection: "tcp://two:2", enabled: false }), /ENOSPC/);
+  assert.equal(liveSaved.label, "one");
+  assert.equal(liveSaved.connection, "tcp://one:1");
+  assert.equal(liveSaved.enabled, true);
+  assert.equal((manager as any).connections.get(added.id).saved, liveSaved);
+  assert.equal(manager.hosts()[0].label, "one");
+  assert.equal(liveStore.get(added.id)?.label, "one");
+  assert.equal((await liveInner.get<SavedHost[]>("hosts"))?.[0].label, "one");
+  fail(null);
+  await manager.update(added.id, { label: "two" });
+  const updatedSaved = (manager as any).connections.get(added.id).saved;
+  assert.equal(updatedSaved.label, "two");
+  assert.equal(liveSaved.label, "one", "the older published object stays unchanged");
+  fail("hosts");
+  await assert.rejects(manager.update(added.id, { label: "failed again" }), /ENOSPC/);
+  assert.equal(updatedSaved.label, "two");
+  assert.equal(manager.hosts()[0].label, "two");
 });
 
 test("ThumbStore keeps its in-memory index unchanged when a non-committed index write fails", async () => {

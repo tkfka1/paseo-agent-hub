@@ -23,7 +23,7 @@ export class RestoreGate {
   private exclusiveBusy = false;
   private readonly sharedScope = new AsyncLocalStorage<SharedScope>();
   private readonly drainWaiters: Array<() => void> = [];
-  private readonly openWaiters: Array<() => void> = [];
+  private readonly openWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
   private readonly exclusiveWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
 
   private closedError(): Error {
@@ -51,17 +51,24 @@ export class RestoreGate {
     }
   }
 
+  private async waitForOpen(): Promise<void> {
+    if (this.closed) throw this.closedError();
+    if (!this.blocking) return;
+    await new Promise<void>((resolve, reject) => this.openWaiters.push({ resolve, reject }));
+    if (this.closed) throw this.closedError();
+  }
+
   /** Runs one normal operation, waiting if a restore is in progress. */
   async run<T>(fn: () => Promise<T> | T): Promise<T> {
     const current = this.sharedScope.getStore();
     if (current?.active) {
+      if (this.closed) throw this.closedError();
       // Part of an active shared operation that restore must drain; still count this scope so an
       // unawaited nested operation keeps the drain open until it finishes too.
       return await this.runTracked(fn);
     }
-    while (this.blocking) {
-      await new Promise<void>((resolve) => this.openWaiters.push(resolve));
-    }
+    if (this.closed) throw this.closedError();
+    if (this.blocking) await this.waitForOpen();
     return await this.runTracked(fn);
   }
 
@@ -72,6 +79,7 @@ export class RestoreGate {
    * finishes consistently before the restore imports.
    */
   runIfOpen<T>(fn: () => Promise<T> | T): Promise<T> | null {
+    if (this.closed) return null;
     const current = this.sharedScope.getStore();
     if (this.blocking && !current?.active) return null;
     this.active += 1;
@@ -92,9 +100,7 @@ export class RestoreGate {
 
   /** Waits until no restore is blocking (used by HTTP routes before they start mutating). */
   async waitUntilOpen(): Promise<void> {
-    while (this.blocking) {
-      await new Promise<void>((resolve) => this.openWaiters.push(resolve));
-    }
+    await this.waitForOpen();
   }
 
   /**
@@ -104,9 +110,10 @@ export class RestoreGate {
   failClosed(): void {
     this.closed = true;
     this.blocking = true;
-    // Exclusive work is terminal too: queued restores must not run (and reconnect hosts) while the
-    // gate remains write-blocked. Reject them with a clear error instead of letting them hang.
-    for (const waiter of this.exclusiveWaiters.splice(0)) waiter.reject(this.closedError());
+    const error = this.closedError();
+    // Reject every waiter instead of leaving requests and internal work hanging forever.
+    for (const waiter of this.openWaiters.splice(0)) waiter.reject(error);
+    for (const waiter of this.exclusiveWaiters.splice(0)) waiter.reject(error);
   }
 
   /**
@@ -131,17 +138,17 @@ export class RestoreGate {
       }
       return await fn();
     } finally {
-      if (!this.closed) {
-        this.blocking = false;
-        for (const wake of this.openWaiters.splice(0)) wake();
-      }
       this.exclusiveBusy = false;
       if (!this.closed) {
+        this.blocking = false;
+        for (const waiter of this.openWaiters.splice(0)) waiter.resolve();
         const next = this.exclusiveWaiters.shift();
         next?.resolve();
       } else {
         // failClosed() normally rejected these already; keep the invariant if it raced with teardown.
-        for (const waiter of this.exclusiveWaiters.splice(0)) waiter.reject(this.closedError());
+        const error = this.closedError();
+        for (const waiter of this.openWaiters.splice(0)) waiter.reject(error);
+        for (const waiter of this.exclusiveWaiters.splice(0)) waiter.reject(error);
       }
     }
   }

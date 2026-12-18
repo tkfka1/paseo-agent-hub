@@ -38,6 +38,9 @@ class FakeManager extends EventEmitter {
     this.calls.push("stop");
     this.online = false;
   }
+  async reloadStore(): Promise<void> {
+    this.calls.push("reloadStore");
+  }
   async start(): Promise<void> {
     this.calls.push("start");
     this.online = true;
@@ -476,6 +479,43 @@ test("restore gate drains pre-restore host-state writes and drops stale events d
   await restoring;
   assert.equal(heldSets, 1, "events during the exclusive section do not start new persistence writes");
   assert.deepEqual(await inner.get("held"), restored);
+});
+
+test("fail-closed rejects queued and later shared/exclusive entry points with 503 restore_gate_closed", async () => {
+  const gate = new RestoreGate();
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => (entered = resolve));
+  let release!: () => void;
+  const releaseExclusive = new Promise<void>((resolve) => (release = resolve));
+  const exclusive = gate.exclusive(async () => {
+    entered();
+    await releaseExclusive;
+    gate.failClosed();
+  });
+  await started;
+  const collect = (promise: Promise<unknown>) =>
+    promise.then(
+      () => null,
+      (error: Error & { statusCode?: number; code?: string }) => error,
+    );
+  const queuedRun = collect(gate.run(() => "never"));
+  const queuedOpen = collect(gate.waitUntilOpen());
+  const queuedExclusive = collect(gate.exclusive(() => "never"));
+  release();
+  await exclusive;
+  for (const error of await Promise.all([queuedRun, queuedOpen, queuedExclusive])) {
+    assert.equal(error?.statusCode, 503);
+    assert.equal(error?.code, "restore_gate_closed");
+  }
+  assert.equal(gate.runIfOpen(() => "dropped"), null);
+  for (const error of await Promise.all([
+    collect(gate.run(() => "never")),
+    collect(gate.waitUntilOpen()),
+    collect(gate.exclusive(() => "never")),
+  ])) {
+    assert.equal(error?.statusCode, 503);
+    assert.equal(error?.code, "restore_gate_closed");
+  }
 });
 
 test("restore gate queues new work, drains active work, and waits until open", async () => {

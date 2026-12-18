@@ -32,9 +32,15 @@ export class HostManager extends EventEmitter {
     for (const saved of await this.store.load()) this.spawn(saved);
   }
 
+  /** Re-reads the saved host list from storage without touching live connections. */
+  async reloadStore(): Promise<void> {
+    await this.store.load();
+  }
+
   /** Drops every connection and reconnects from storage (used after a restore). */
   async reload(): Promise<void> {
     await this.stop();
+    await this.reloadStore();
     await this.start();
   }
 

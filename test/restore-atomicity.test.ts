@@ -535,7 +535,7 @@ test("restore reload failure rolls storage and all services back to the pre-rest
   assert.notEqual(stored?.groups[1].id, "restored");
 });
 
-test("restore preserves the reload error when host reconnect also fails", async () => {
+test("restore preserves the original error and fails closed when recovery reconnect fails", async () => {
   const inner = memoryStorage();
   const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
   await inner.set("boards", oldBoards);
@@ -575,6 +575,51 @@ test("restore preserves the reload error when host reconnect also fails", async 
   assert.ok(warnings.some((line) => /reconnect failed/.test(line) && /transient db error/.test(line)));
   assert.deepEqual(h.boards.get(), oldBoards);
   assert.deepEqual(await inner.get("boards"), oldBoards);
+  const closed = await h.gate.waitUntilOpen().then(
+    () => null,
+    (error: Error & { statusCode?: number; code?: string }) => error,
+  );
+  assert.equal(closed?.statusCode, 503);
+  assert.equal(closed?.code, "restore_gate_closed");
+  assert.equal(h.gate.runIfOpen(() => "write"), null);
+  assert.deepEqual(h.manager.hosts(), []);
+});
+
+test("host reconnect failure triggers one recovery reload including HostStore and reconnects restored hosts", async () => {
+  const inner = memoryStorage();
+  const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
+  await inner.set("boards", oldBoards);
+  await inner.set("hosts", [host("old-host")]);
+  let hostGets = 0;
+  const target: Storage = {
+    kind: "faulty",
+    get: async <T>(key: string) => {
+      if (key === "hosts") {
+        hostGets += 1;
+        // initial start=1, import previous=2, reloadServices HostStore=3, first reconnect=4.
+        if (hostGets === 4) throw new Error("transient hosts read failure during reconnect");
+      }
+      return inner.get<T>(key);
+    },
+    set: (key, value) => inner.set(key, value),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+  };
+  const h = createHarness(target);
+  await h.load();
+  const restoredHost = host("restored-host", { label: "restored" });
+  const error = await restoreBackup(h.services, backupWith({ hosts: [restoredHost] })).then(
+    () => null,
+    (failure: Error) => failure,
+  );
+  assert.equal(error?.message, "transient hosts read failure during reconnect");
+  assert.deepEqual((await inner.get<SavedHost[]>("hosts"))?.map((item) => item.id), ["restored-host"]);
+  assert.deepEqual(h.store.list().map((item) => item.id), ["restored-host"], "HostStore memory matches restored storage");
+  assert.deepEqual(h.manager.hosts().map((item) => item.id), ["restored-host"], "recovery reconnected restored hosts");
+  assert.deepEqual([...(h.manager as any).connections.keys()], ["restored-host"]);
+  // The gate opens with consistent memory, so the next host write preserves the restored list.
+  const added = await h.manager.add({ label: "next", connection: "tcp://next:1" });
+  assert.deepEqual((await inner.get<SavedHost[]>("hosts"))?.map((item) => item.id), ["restored-host", added.id]);
 });
 
 test("restore drains an in-flight auto-approve rule removal before invalidating and reconciles on import failure", async () => {
@@ -693,7 +738,7 @@ test("import rollback failure reloads services from actual storage before reopen
   assert.ok(stored?.some((note) => note.id === added.id));
 });
 
-test("transient rollback reload failure retries reconciliation from rolled-back storage", async () => {
+test("single recovery reload failure fails closed permanently instead of retrying", async () => {
   const inner = memoryStorage();
   const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
   const restoredBoards = { ...oldBoards, groups: [{ id: "restored", name: "restored", color: "green" }] };
@@ -713,8 +758,8 @@ test("transient rollback reload failure retries reconciliation from rolled-back 
       }
       if (key === "boards") {
         boardGets += 1;
-        // initial load=1, import previous=2, first reload=3, rollback reload attempt=4 fails once.
-        if (boardGets === 4) throw new Error("rollback reload fail at boards");
+        // initial load=1, import previous=2, first reload=3, the single recovery reload=4 fails.
+        if (boardGets === 4) throw new Error("recovery reload fail at boards");
       }
       return inner.get<T>(key);
     },
@@ -728,20 +773,20 @@ test("transient rollback reload failure retries reconciliation from rolled-back 
     () => null,
     (failure: Error) => failure,
   );
-  assert.ok(error);
-  assert.equal(error.message, "first reload fail at controllerState");
-  assert.ok(boardGets >= 5, "reconciliation retried after the failed rollback reload");
-  assert.deepEqual(h.boards.get(), oldBoards);
-  assert.deepEqual(h.records.list("notes").map((note) => note.id), ["old-note"]);
-  assert.deepEqual(await inner.get("boards"), oldBoards);
-  assert.deepEqual(h.manager.hosts().map((item) => item.id), ["old-host"], "hosts reconnect only after reconciliation completes");
-  await h.boards.addGroup("after-failed-restore");
-  const stored = await inner.get<{ groups: Array<{ id: string }> }>("boards");
-  assert.deepEqual(stored?.groups.map((group) => group.id)[0], "old");
-  assert.ok(!stored?.groups.some((group) => group.id === "restored"), "the next write keeps the rolled-back boards");
+  assert.equal(error?.message, "first reload fail at controllerState");
+  assert.equal(boardGets, 4, "only one recovery reload is attempted");
+  assert.deepEqual(h.manager.hosts(), [], "hosts stay stopped after fail-closed");
+  assert.equal(h.gate.runIfOpen(() => "write"), null, "non-blocking persistence is dropped");
+  const writeError = await h.boards.addGroup("after-failed-restore").then(
+    () => null,
+    (failure: Error & { statusCode?: number; code?: string }) => failure,
+  );
+  assert.equal(writeError?.statusCode, 503);
+  assert.equal(writeError?.code, "restore_gate_closed");
+  assert.deepEqual(await inner.get("boards"), oldBoards, "no divergent write reaches storage");
 });
 
-test("persistent reconciliation failure fails closed: gate stays blocking and hosts stay offline", async () => {
+test("persistent recovery failure fails closed: gate rejects mutating work with 503", async () => {
   const inner = memoryStorage();
   const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
   const restoredBoards = { ...oldBoards, groups: [{ id: "restored", name: "restored", color: "green" }] };
@@ -758,7 +803,7 @@ test("persistent reconciliation failure fails closed: gate stays blocking and ho
       }
       if (key === "boards") {
         boardGets += 1;
-        // initial load=1, import previous=2, first reload=3, all rollback reconcile reloads fail.
+        // initial load=1, import previous=2, first reload=3, the single recovery reload fails.
         if (boardGets >= 4) throw new Error("persistent boards read failure");
       }
       return inner.get<T>(key);
@@ -777,13 +822,24 @@ test("persistent reconciliation failure fails closed: gate stays blocking and ho
   assert.equal(error.message, "first reload fail at controllerState");
   assert.deepEqual(h.manager.hosts(), [], "hosts are not reconnected when memory/storage consistency is unknown");
   assert.equal(h.gate.runIfOpen(() => "write"), null, "non-blocking persistence is dropped");
-  let writeSettled = false;
-  void h.boards.addGroup("blocked-after-failed-restore").then(
-    () => (writeSettled = true),
-    () => (writeSettled = true),
+  const writeError = await h.boards.addGroup("blocked-after-failed-restore").then(
+    () => null,
+    (failure: Error & { statusCode?: number; code?: string }) => failure,
   );
-  await tick();
-  assert.equal(writeSettled, false, "mutating work stays blocked after fail-closed");
+  assert.equal(writeError?.statusCode, 503);
+  assert.equal(writeError?.code, "restore_gate_closed");
+  const openError = await h.gate.waitUntilOpen().then(
+    () => null,
+    (failure: Error & { statusCode?: number; code?: string }) => failure,
+  );
+  assert.equal(openError?.statusCode, 503);
+  assert.equal(openError?.code, "restore_gate_closed");
+  const runError = await h.gate.run(() => "never").then(
+    () => null,
+    (failure: Error & { statusCode?: number; code?: string }) => failure,
+  );
+  assert.equal(runError?.statusCode, 503);
+  assert.equal(runError?.code, "restore_gate_closed");
   assert.deepEqual(await inner.get("boards"), oldBoards, "no divergent write reaches storage");
 });
 
@@ -1138,7 +1194,7 @@ test("fail-closed gate rejects subsequent and queued restores without reconnecti
       }
       if (key === "boards") {
         boardGets += 1;
-        // initial load=1, import previous=2, first reload=3 succeeds, reconciliation retries >=4 fail.
+        // initial load=1, import previous=2, first reload=3 succeeds, the single recovery reload >=4 fails.
         if (failBoards && boardGets >= 4) throw new Error("persistent boards read failure");
       }
       return inner.get<T>(key);

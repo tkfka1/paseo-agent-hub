@@ -137,6 +137,60 @@ test("alerts: the master switch turns every route off", async () => {
   assert.equal(sent.length, 1, "master switch off");
 });
 
+test("alert flush timer drops alerts for a removed host without an unhandled rejection", async (t) => {
+  const { FavoritesController } = await import("../server/controller.ts");
+  const { BoardStore } = await import("../server/boards.ts");
+  const mem = new Map<string, unknown>();
+  const storage: any = { get: async (k: string) => mem.get(k), set: async (k: string, v: unknown) => void mem.set(k, v) };
+  let onAgent: (v: any) => void = () => {};
+  const view = (patch: any) => ({
+    hostId: "h",
+    id: "w",
+    title: "일꾼",
+    status: "idle",
+    pendingPermissions: [],
+    requiresAttention: false,
+    attentionReason: null,
+    lastError: null,
+    preview: null,
+    quota: null,
+    archivedAt: null,
+    ...patch,
+  });
+  const manager: any = {
+    on: (ev: string, fn: any) => ev === "agent" && (onAgent = fn),
+    agents: () => [view({})],
+    hosts: () => [],
+    connection: () => {
+      throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+    },
+  };
+  const boards = new BoardStore(storage);
+  await boards.load();
+  await boards.setFavorite("h", "w", true);
+  const controller = new FavoritesController(manager, boards, () => {}, storage);
+  const warnings: string[] = [];
+  (controller as any).warn = (msg: string) => void warnings.push(msg);
+  await controller.load();
+  controller.start();
+  await controller.setConfig({ routes: [{ from: "h:w", to: "h:r", kinds: { finished: false, error: true, permission: true } }] });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    onAgent(view({ status: "running" }));
+    onAgent(view({ status: "error", lastError: "boom" }));
+    t.mock.timers.tick(5000);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.deepEqual(unhandled, []);
+  assert.ok(warnings.some((warning) => /controller alert failed/.test(warning)));
+});
+
 test("routes: each favorite's finished / error / permission go to the agent chosen for it", async () => {
   const { FavoritesController } = await import("../server/controller.ts");
   const { BoardStore } = await import("../server/boards.ts");

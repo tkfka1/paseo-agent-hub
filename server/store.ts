@@ -19,6 +19,7 @@ export function describeConnection(connection: string): string {
 
 export class HostStore {
   private hosts: SavedHost[] = [];
+  private queue: Promise<void> = Promise.resolve();
   constructor(
     private readonly storage: Storage,
     readonly gate: RestoreGate = new RestoreGate(),
@@ -39,16 +40,23 @@ export class HostStore {
   }
 
   private mutate<T>(fn: () => Promise<T>): Promise<T> {
-    return this.gate.run(async () => {
-      const before = structuredClone(this.hosts);
-      try {
-        return await fn();
-      } catch (error) {
-        // Non-committed storage failures reject after save(); roll memory back so later writes do
-        // not persist the failed change. Committed errors resolve save() and keep the new state.
-        this.hosts = before;
-        throw error;
-      }
+    return this.gate.run(() => {
+      const operation = this.queue.then(async () => {
+        const before = structuredClone(this.hosts);
+        try {
+          return await fn();
+        } catch (error) {
+          // Non-committed storage failures reject after save(); roll memory back so later writes do
+          // not persist the failed change. Committed errors resolve save() and keep the new state.
+          this.hosts = before;
+          throw error;
+        }
+      });
+      this.queue = operation.then(
+        () => undefined,
+        () => undefined,
+      );
+      return operation;
     });
   }
 
@@ -70,14 +78,19 @@ export class HostStore {
 
   update(id: string, patch: Partial<Pick<SavedHost, "label" | "connection" | "enabled">>): Promise<SavedHost> {
     return this.mutate(async () => {
-      const host = this.get(id);
-      if (!host) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+      const index = this.hosts.findIndex((host) => host.id === id);
+      if (index < 0) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+      const current = this.hosts[index];
+      const host: SavedHost = { ...current };
       if (patch.connection !== undefined) {
         describeConnection(patch.connection);
         host.connection = patch.connection.trim();
       }
       if (patch.label !== undefined) host.label = patch.label.trim() || host.label;
       if (patch.enabled !== undefined) host.enabled = patch.enabled;
+      // Replace the saved object instead of mutating it: a failed write can roll this list back
+      // without leaking rejected fields into a live connection's `saved` reference.
+      this.hosts = this.hosts.map((item, at) => (at === index ? host : item));
       await this.save();
       return host;
     });
