@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { promises as fsPromises } from "node:fs";
 import { exportBackup, importBackup } from "../server/backup.ts";
+import type { Storage } from "../server/storage.ts";
 import { memoryStorage } from "./helpers.ts";
 import { faultyStorage } from "./faultStorage.ts";
 
@@ -120,6 +122,36 @@ test("restore rolls back earlier keys when a later write fails", async () => {
   assert.equal(await inner.get("settings"), undefined);
 });
 
+test("restore rolls back a key whose write committed but then reported a durability failure", async () => {
+  const inner = memoryStorage();
+  await inner.set("hosts", [{ id: "old", connection: "tcp://old:1" }]);
+  await inner.set("settings", { notify: { permission: true } });
+  const target: Storage = {
+    kind: "committed-faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      await inner.set(key, value);
+      if (key === "settings") throw Object.assign(new Error("directory sync failed for settings"), { committed: true });
+    },
+  };
+  await assert.rejects(
+    importBackup(
+      target,
+      validBackup({
+        hosts: [{ id: "new", connection: "tcp://new:1" }],
+        boards: { groups: [{ id: "g1" }] },
+        settings: { notify: { permission: false } },
+      }),
+    ),
+    /directory sync failed for settings/,
+  );
+  assert.deepEqual(await inner.get("hosts"), [{ id: "old", connection: "tcp://old:1" }], "earlier host key rolled back");
+  assert.equal(await inner.get("boards"), undefined, "new boards key removed by rollback");
+  assert.deepEqual(await inner.get("settings"), { notify: { permission: true } }, "committed failing key is rolled back too");
+});
+
 test("restore reports a rollback failure instead of hiding it", async () => {
   const inner = memoryStorage();
   await inner.set("hosts", [{ id: "old", connection: "tcp://old:1" }]);
@@ -163,6 +195,33 @@ test("concurrent backup runs serialize and leave no temp files", async () => {
     await importBackup(target, parseBackup(await readFile(join(dir, files[0]), "utf8"), sealer));
     assert.deepEqual(await target.get("hosts"), [{ id: "h1", connection: "tcp://host:1" }]);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("directory backup reports a post-rename directory sync failure as a warning while keeping the file", async () => {
+  const { mkdtemp, readdir, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { Sealer } = await import("../server/storage.ts");
+  const { runBackup } = await import("../server/backup.ts");
+  const dir = await mkdtemp(join(tmpdir(), "hub-bk-sync-"));
+  const originalOpen = fsPromises.open;
+  fsPromises.open = (async (file: Parameters<typeof fsPromises.open>[0], flags?: Parameters<typeof fsPromises.open>[1], mode?: Parameters<typeof fsPromises.open>[2]) => {
+    if (String(file) === dir && flags === "r") throw Object.assign(new Error("injected directory sync failure"), { code: "EIO" });
+    return originalOpen(file, flags, mode);
+  }) as typeof fsPromises.open;
+  try {
+    const source = memoryStorage();
+    await source.set("hosts", [{ id: "h1", connection: "tcp://host:1" }]);
+    const result = await runBackup(source, new Sealer(null), { dir, s3: null }, 3);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /directory sync failed/);
+    const files = await readdir(dir);
+    assert.ok(files.includes(result.name), "the backup file is still present in the target directory");
+    assert.deepEqual(files.filter((file) => file.endsWith(".tmp")), []);
+  } finally {
+    fsPromises.open = originalOpen;
     await rm(dir, { recursive: true, force: true });
   }
 });
