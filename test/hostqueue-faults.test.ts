@@ -15,7 +15,15 @@ const deferred = <T = void,>() => {
   const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
   return { promise, resolve, reject };
 };
-type FakeItem = { id: string; text: string; seq: number; enqueuedAt: string; attachments?: unknown[] };
+type FakeItem = {
+  id: string;
+  text: string;
+  seq: number;
+  enqueuedAt: string;
+  attachments?: unknown[];
+  sender?: Any;
+  providerSwitch?: Any;
+};
 
 function paseoQueueSetup(initial: AgentView[] = [agent("a1", "running")]) {
   const agents = new Map(initial.map((a) => [a.id, a]));
@@ -26,8 +34,10 @@ function paseoQueueSetup(initial: AgentView[] = [agent("a1", "running")]) {
   const sent: Array<{ agentId: string; text: string; options: Any }> = [];
   const sendAttempts: Array<{ agentId: string; text: string; options: Any }> = [];
   const withdrawAttempts: string[] = [];
+  const switches: Array<{ agentId: string; options: Any }> = [];
   let withdrawHook: ((id: string, call: number) => void | Promise<void>) | null = null;
   let sendHook: ((agentId: string, text: string, options: Any, call: number) => void | Promise<void>) | null = null;
+  let switchHook: ((agentId: string, options: Any, call: number) => void | Promise<void>) | null = null;
   let online = true;
   const notify = () => {
     for (const fn of [...listeners]) fn();
@@ -46,14 +56,45 @@ function paseoQueueSetup(initial: AgentView[] = [agent("a1", "running")]) {
         seq: Math.max(0, ...paseoQueue.map((q) => q.seq)) + 1,
         enqueuedAt: "t",
         ...(Array.isArray(options.attachments) && options.attachments.length ? { attachments: options.attachments } : {}),
+        ...(options.sourceAgentId
+          ? { sender: { kind: "agent_message", agentId: options.sourceAgentId, ...(options.sourceAgentServerId ? { serverId: options.sourceAgentServerId } : {}) } }
+          : {}),
       });
       notify();
     }
     sent.push({ agentId, text, options });
     return { deliveryStatus: queued ? "queued" : "sent" };
   };
+  const switchAgentProvider = async (agentId: string, options: Any) => {
+    const call = switches.length;
+    switches.push({ agentId, options });
+    if (switchHook) await switchHook(agentId, options, call);
+    const view = agents.get(agentId);
+    const queued = !view || view.status === "running" || view.status === "initializing";
+    if (queued) {
+      const id = typeof options.messageId === "string" ? options.messageId : `sw${switches.length}`;
+      paseoQueue.push({
+        id,
+        text: options.text,
+        seq: Math.max(0, ...paseoQueue.map((q) => q.seq)) + 1,
+        enqueuedAt: "t",
+        sender: { kind: "user" },
+        providerSwitch: {
+          provider: options.provider,
+          ...(options.model !== undefined ? { model: options.model } : {}),
+          ...(options.modeId !== undefined ? { modeId: options.modeId } : {}),
+          ...(options.thinkingOptionId !== undefined ? { thinkingOptionId: options.thinkingOptionId } : {}),
+          ...(options.providerOptions !== undefined ? { providerOptions: options.providerOptions } : {}),
+        },
+        ...(Array.isArray(options.attachments) && options.attachments.length ? { attachments: options.attachments } : {}),
+      });
+      notify();
+    }
+    return { deliveryStatus: queued ? "queued" : "sent" };
+  };
   const client: QueueClient = {
     sendAgentMessage: sendMessage,
+    switchAgentProvider,
     agentQueue: () => ({
       getSnapshot: () => ({
         data: {
@@ -63,6 +104,8 @@ function paseoQueueSetup(initial: AgentView[] = [agent("a1", "running")]) {
             seq: q.seq,
             enqueuedAt: q.enqueuedAt,
             ...(q.attachments ? { attachments: [...q.attachments] } : {}),
+            ...(q.sender ? { sender: q.sender } : {}),
+            ...(q.providerSwitch ? { providerSwitch: q.providerSwitch } : {}),
           })),
         },
       }),
@@ -90,7 +133,7 @@ function paseoQueueSetup(initial: AgentView[] = [agent("a1", "running")]) {
     emit: () => {},
     send: sendMessage,
   });
-  const seed = (...items: Array<{ id: string; text: string; attachments?: unknown[] }>) => {
+  const seed = (...items: Array<{ id: string; text: string; attachments?: unknown[]; sender?: Any; providerSwitch?: Any }>) => {
     for (const item of items) {
       paseoQueue.push({
         id: item.id,
@@ -98,6 +141,8 @@ function paseoQueueSetup(initial: AgentView[] = [agent("a1", "running")]) {
         seq: Math.max(0, ...paseoQueue.map((q) => q.seq)) + 1,
         enqueuedAt: "t",
         ...(item.attachments ? { attachments: item.attachments } : {}),
+        ...(item.sender ? { sender: item.sender } : {}),
+        ...(item.providerSwitch ? { providerSwitch: item.providerSwitch } : {}),
       });
     }
     notify();
@@ -111,10 +156,12 @@ function paseoQueueSetup(initial: AgentView[] = [agent("a1", "running")]) {
     sent,
     sendAttempts,
     withdrawAttempts,
+    switches,
     seed,
     offline: () => (online = false),
     setWithdrawHook: (hook: typeof withdrawHook) => (withdrawHook = hook),
     setSendHook: (hook: typeof sendHook) => (sendHook = hook),
+    setSwitchHook: (hook: typeof switchHook) => (switchHook = hook),
   };
 }
 
@@ -366,5 +413,111 @@ test("reset clears in-flight handover state so a reconnect can retry, and a stal
   gates[1].resolve();
   await flush();
   assert.equal(held.list("h1", "a1").length, 0, "the current handover removes it");
+  q.reset();
+});
+
+test("editing across a Paseo queue suffix preserves providerSwitch and agent-message sender semantics", async () => {
+  const providerSwitch = { provider: "codex", model: "gpt-5", modeId: "plan", thinkingOptionId: "high", providerOptions: { approval: "never" } };
+  const sender = { kind: "agent_message" as const, agentId: "parent-1", serverId: "srv-9", title: "Parent" };
+  const { q, paseoQueue, sent, switches, seed } = paseoQueueSetup();
+  q.watch("a1");
+  seed(
+    { id: "p1", text: "first", sender: { kind: "user" } },
+    { id: "p2", text: "switch provider", sender: { kind: "user" }, providerSwitch },
+    { id: "p3", text: "from parent", sender },
+  );
+
+  await q.edit("a1", "p1", "first, edited");
+  assert.deepEqual(queueIds(paseoQueue), ["p1", "p2", "p3"]);
+  assert.deepEqual(queueTexts(paseoQueue), ["first, edited", "switch provider", "from parent"]);
+  assert.deepEqual(paseoQueue[1].providerSwitch, providerSwitch, "provider switch metadata survives the edit");
+  assert.deepEqual(paseoQueue[2].sender, { kind: "agent_message", agentId: "parent-1", serverId: "srv-9" });
+  assert.equal(switches.length, 1, "the provider-switch item was queued through switchAgentProvider");
+  assert.deepEqual(switches[0], {
+    agentId: "a1",
+    options: { ...providerSwitch, text: "switch provider", messageId: "p2", activeTurnBehavior: "queue" },
+  });
+  assert.deepEqual(sent.map((s) => [s.text, s.options.messageId]), [
+    ["first, edited", "p1"],
+    ["from parent", "p3"],
+  ]);
+  assert.equal(sent[0].options.sourceAgentId, undefined);
+  assert.equal(sent[1].options.sourceAgentId, "parent-1");
+  assert.equal(sent[1].options.sourceAgentServerId, "srv-9");
+  assert.equal(sent[1].options.activeTurnBehavior, "queue");
+  q.reset();
+});
+
+test("editing across an unresendable queued item refuses before withdrawing anything with a clear 409 error", async () => {
+  const { q, paseoQueue, sent, withdrawAttempts, seed } = paseoQueueSetup();
+  q.watch("a1");
+  seed(
+    { id: "p1", text: "first", sender: { kind: "user" } },
+    { id: "p2", text: "second", sender: { kind: "user" } },
+    { id: "p3", text: "finished notice", sender: { kind: "agent_notification", agentId: "a2", event: "finished" } },
+    { id: "p4", text: "PR updated", sender: { kind: "change_request_update", url: "https://example.test/pr/1" } },
+  );
+
+  await assert.rejects(q.edit("a1", "p2", "second, edited"), (error: Error & { statusCode?: number; code?: string }) => {
+    assert.equal(error.statusCode, 409);
+    assert.equal(error.code, "queue_edit_unsupported");
+    assert.match(error.message, /에이전트 알림/);
+    assert.match(error.message, /수정하지 않았습니다/);
+    return true;
+  });
+  assert.deepEqual(withdrawAttempts, [], "nothing was withdrawn before the unsupported suffix was rejected");
+  assert.deepEqual(sent, []);
+  assert.deepEqual(queueIds(paseoQueue), ["p1", "p2", "p3", "p4"]);
+  assert.deepEqual(queueTexts(paseoQueue), ["first", "second", "finished notice", "PR updated"]);
+  q.reset();
+});
+
+test("rollback to held preserves sender and provider-switch metadata and replays them with the right APIs", async () => {
+  const providerSwitch = { provider: "codex", model: "gpt-5" };
+  const sender = { kind: "agent_message" as const, agentId: "parent-1" };
+  const { q, agents, held, switches, sent, seed, setWithdrawHook, setSendHook, setSwitchHook } = paseoQueueSetup();
+  q.watch("a1");
+  seed(
+    { id: "p1", text: "first", sender: { kind: "user" } },
+    { id: "p2", text: "switch provider", sender: { kind: "user" }, providerSwitch },
+    { id: "p3", text: "from parent", sender },
+  );
+  setWithdrawHook((id) => {
+    if (id === "p1") throw new Error("withdraw failed");
+  });
+  setSwitchHook(() => {
+    throw new Error("switch restore failed");
+  });
+  setSendHook((_agent, text) => {
+    if (text === "from parent") throw new Error("send restore failed");
+  });
+
+  await assert.rejects(q.edit("a1", "p1", "first, edited"), /withdraw failed.*rollback failed/);
+  const stored = held.list("h1", "a1");
+  assert.deepEqual(stored.map((m) => m.text), ["switch provider", "from parent"]);
+  assert.deepEqual(stored[0].providerSwitch, providerSwitch);
+  assert.deepEqual(stored[0].messageId, "p2");
+  assert.deepEqual(stored[1].sender, sender);
+  assert.deepEqual(stored[1].messageId, "p3");
+
+  // The held fallback is later handed over with the same semantics, not as a plain user message.
+  q.reset();
+  setSwitchHook(null);
+  setSendHook(null);
+  agents.set("a1", agent("a1", "idle"));
+  q.settle(agents.get("a1")!);
+  await flush();
+  assert.deepEqual(switches.at(-1), {
+    agentId: "a1",
+    options: { ...providerSwitch, text: "switch provider", messageId: "p2", activeTurnBehavior: "queue" },
+  });
+  q.settle(agents.get("a1")!);
+  await flush();
+  assert.deepEqual(sent.at(-1), {
+    agentId: "a1",
+    text: "from parent",
+    options: { activeTurnBehavior: "queue", messageId: "p3", sourceAgentId: "parent-1" },
+  });
+  assert.deepEqual(held.list("h1", "a1"), []);
   q.reset();
 });

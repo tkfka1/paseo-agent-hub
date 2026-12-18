@@ -46,6 +46,8 @@ import { recordsRoutes } from "./routes/records.js";
 import { automationRoutes } from "./routes/automation.js";
 import { auditRoutes } from "./routes/audit.js";
 import { HubSettingsStore } from "./settings.js";
+import { bindHostStatePersistence, RestoreGate } from "./restore.js";
+import { closeFastifyWithGrace } from "./shutdown.js";
 
 type Any = Record<string, any>;
 
@@ -64,23 +66,31 @@ const storage = await openStorage({
   log: (msg, extra) => app.log.warn(extra ?? {}, msg),
 });
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
-const manager = new HostManager(new HostStore(storage));
+const restoreGate = new RestoreGate();
+const warn = (msg: string, extra?: object) => app.log.warn(extra ?? {}, msg);
 const audit = new AuditLog(storage, (msg, extra) => app.log.warn(extra ?? {}, msg));
 await audit.load();
+const manager = new HostManager(new HostStore(storage, restoreGate, warn), restoreGate);
 manager.on("host", (host: Any) => trackHostMetrics(host));
 manager.on("host_rm", (payload: Any) => forgetHostMetrics(String(payload.hostId ?? "")));
-const boards = new BoardStore(storage);
-const thumbs = new ThumbStore(storage);
+const boards = new BoardStore(storage, restoreGate, warn);
+const thumbs = new ThumbStore(storage, 300, restoreGate, warn);
 
 const localUsage = new LocalUsage(() => manager.hosts(), (id) => manager.connection(id));
 localUsage.start();
-const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg), {}, audit);
+const autoApprover = new AutoApprover(storage, manager, boards, (msg, extra) => app.log.warn(extra ?? {}, msg), { gate: restoreGate }, audit);
 const notifier = new Notifier(
   storage,
   (hostId) => manager.hosts().find((h) => h.id === hostId)?.label ?? hostId,
   (msg, extra) => app.log.warn(extra ?? {}, msg),
+  restoreGate,
 );
-const settings = new HubSettingsStore(storage, (value) => notifier.setFilter((kind) => value.notify[kind]));
+const settings = new HubSettingsStore(
+  storage,
+  (value) => notifier.setFilter((kind) => value.notify[kind]),
+  restoreGate,
+  (msg, extra) => app.log.warn(extra ?? {}, msg),
+);
 await settings.load();
 /** Boards changes go to every browser through the same event bus as host updates. */
 const publishBoards = () => manager.emit("boards", boards.get());
@@ -102,6 +112,13 @@ if (generated) {
 // Security headers, /api auth and HTTP response metrics are shared helpers (tested in test/http-hooks.test.ts).
 registerSecurityHeaders(app);
 registerApiAuth(app, auth);
+
+// Mutating HTTP requests wait while a restore owns storage; their service calls are also gated.
+app.addHook("onRequest", async (request) => {
+  if (request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS") return;
+  if (request.url.split("?")[0] === "/api/backup/restore") return;
+  await restoreGate.waitUntilOpen();
+});
 
 app.setErrorHandler((error: Any, request, reply) => {
   if (error instanceof z.ZodError) {
@@ -126,27 +143,32 @@ await metricsRoutes(app);
 await authRoutes(app, { auth, storage, audit });
 
 // ---- routes, by area (server/routes/) ------------------------------------
-const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }));
+const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }), restoreGate, warn);
 await records.load();
-const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records, audit);
+const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records, restoreGate, warn, audit);
 await controller.load();
 controller.start();
 const timelineCache = new TimelineCache(manager, boards);
 timelineCache.start();
-const automation = new Automation(storage, manager, {
-  usage: async () => {
-    const online = manager.hosts().filter((h) => h.status === "online");
-    const paseo = await Promise.all(online.map(async (h) => ({ label: h.label, providers: await manager.connection(h.id).providerUsage(false).catch(() => []) })));
-    const local = await Promise.all(online.map((h) => localUsage.get(h.id, h.label, false)));
-    return [...paseo, ...local] as any;
+const automation = new Automation(
+  storage,
+  manager,
+  {
+    usage: async () => {
+      const online = manager.hosts().filter((h) => h.status === "online");
+      const paseo = await Promise.all(online.map(async (h) => ({ label: h.label, providers: await manager.connection(h.id).providerUsage(false).catch(() => []) })));
+      const local = await Promise.all(online.map((h) => localUsage.get(h.id, h.label, false)));
+      return [...paseo, ...local] as any;
+    },
+    push: (p) => notifier.send(p),
+    onChange: () => manager.emit("automation", automation.get()),
+    log: (msg, extra) => app.log.warn(extra ?? {}, msg),
   },
-  push: (p) => notifier.send(p),
-  onChange: () => manager.emit("automation", automation.get()),
-  log: (msg, extra) => app.log.warn(extra ?? {}, msg),
-});
+  restoreGate,
+);
 await automation.load();
 automation.start();
-const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation, settings, audit };
+const ctx: Ctx = { manager, boards, thumbs, uploads: new UploadRegistry(), storage, localUsage, autoApprover, notifier, publishBoards, auth, controller, records, timelineCache, automation, settings, audit, gate: restoreGate };
 await hostsRoutes(app, ctx);
 await autoapproveRoutes(app, ctx);
 await backupRoutes(app, ctx);
@@ -184,9 +206,8 @@ if (existsSync(config.webDir)) {
 
 await boards.load();
 manager.held.load(await storage.get("held"));
-manager.on("held", (items) => void storage.set("held", items).catch(() => {}));
 manager.turns.load(await storage.get("turns"));
-manager.on("turns", (items) => void storage.set("turns", items).catch(() => {}));
+bindHostStatePersistence(manager, storage, restoreGate);
 await manager.start();
 reconcileHostMetrics(manager.hosts());
 await notifier.start(manager);
@@ -209,7 +230,7 @@ const shutdown = async (): Promise<void> => {
   let exitCode = 0;
   try {
     versions.stop();
-    await app.close();
+    await closeFastifyWithGrace(app);
     await manager.stop();
   } catch (error) {
     exitCode = 1;

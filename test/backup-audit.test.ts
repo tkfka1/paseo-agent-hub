@@ -37,6 +37,7 @@ test("backup routes audit manual runs, failures, restore failures and post-impor
       manager: {
         stop: noop,
         start: noop,
+        reloadStore: noop,
         held: { load: () => ({}) },
         turns: { load: () => ({}) },
         emit: () => {},
@@ -46,14 +47,15 @@ test("backup routes audit manual runs, failures, restore failures and post-impor
       records: { reload: noop },
       thumbs: { load: noop },
       settings: { reload: noop },
-      notifier: { reload: noop },
+      notifier: { reload: noop, beginRestore: noop },
       autoApprover: {
+        beginRestore: noop,
         reload: async () => {
           if (failReload) throw new Error("reload failed after import committed");
         },
       },
-      automation: { reload: noop },
-      controller: { reload: noop },
+      automation: { reload: noop, beginRestore: noop },
+      controller: { reload: noop, beginRestore: noop },
       publishBoards: () => {},
     } as never;
     const app = Fastify();
@@ -120,7 +122,7 @@ test("backup routes audit manual runs, failures, restore failures and post-impor
       const reloadEntry = audit.list().find((entry) => entry.action === "backup.restore_failed" && Array.isArray(entry.detail?.keys))!;
       assert.deepEqual(reloadEntry.detail?.keys, ["hosts"]);
       assert.match(String(reloadEntry.detail?.error), /reload failed after import committed/);
-      assert.deepEqual(await storage.get("hosts"), [{ id: "committed-before-reload-failure", connection: "tcp://next:1" }], "import stayed committed and is still audited");
+      assert.deepEqual(await storage.get("hosts"), [{ id: "restored", connection: "tcp://restored:1" }], "failed reload rolls the import back to the pre-restore state");
       await audit.flush();
     } finally {
       await app.close();

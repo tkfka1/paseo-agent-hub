@@ -297,6 +297,18 @@ test("evaluateSoak passes clean measurements and fails with explicit reasons", (
   failed({ sampling: { errors: 1 } }, /metrics sample request\(s\) failed/);
 });
 
+test("evaluateSoak tolerates small timer jitter at the duration boundary", () => {
+  const oneSecond = config();
+  assert.deepEqual(evaluateSoak(result({ elapsedMs: 999 }), oneSecond), { failed: false, reasons: [] });
+  assert.deepEqual(evaluateSoak(result({ elapsedMs: 950 }), oneSecond), { failed: false, reasons: [] });
+  assert.equal(evaluateSoak(result({ elapsedMs: 949 }), oneSecond).failed, true);
+  assert.equal(evaluateSoak(result({ elapsedMs: Number.NaN }), oneSecond).failed, true);
+
+  const fractional = config({ durationSec: 2.5, durationMs: 2500 });
+  assert.deepEqual(evaluateSoak(result({ elapsedMs: 2499.2 }), fractional), { failed: false, reasons: [] });
+  assert.equal(evaluateSoak(result({ elapsedMs: 2449 }), fractional).failed, true);
+});
+
 test("evaluateSoak supports zero WS clients consistently", () => {
   const httpOnly = config({ wsClients: 0 });
   const clean = result({

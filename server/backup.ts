@@ -3,7 +3,7 @@ import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { formatError, validateAutoLogEntry, validateAutoRuleStructure } from "./autoapprove.js";
-import { syncDirectory, type Sealer, type Storage } from "./storage.js";
+import { isCommittedWriteError, syncDirectory, type Sealer, type Storage } from "./storage.js";
 
 /** Storage keys that hold user data. The login token is left out on purpose. */
 const KEYS = [
@@ -212,8 +212,55 @@ export function validateBackup(input: unknown): Backup {
   return { format: FORMAT, version: 1, createdAt: input.createdAt, data };
 }
 
+export interface BackupImport {
+  written: string[];
+  /** Values of the keys present in the backup before the import; used to roll the import back. */
+  previous: Map<string, unknown>;
+}
+
+export interface RollbackReport {
+  errors: string[];
+  /** Keys whose rollback write/delete failed non-committed and may still hold imported values. */
+  failedKeys: string[];
+}
+
+export interface BackupRollbackError extends Error {
+  rollbackFailed: true;
+  rollbackErrors: string[];
+  possiblyModifiedKeys: string[];
+  cause?: unknown;
+}
+
+async function rollbackEntries(storage: Storage, entries: Array<[string, unknown]>): Promise<RollbackReport> {
+  const errors: string[] = [];
+  const failedKeys: string[] = [];
+  for (const [key, old] of entries) {
+    try {
+      if (old === undefined) await storage.delete(key);
+      else await storage.set(key, old);
+    } catch (rollbackError) {
+      // A committed rollback write/delete already changed the key despite the sync failure.
+      if (!isCommittedWriteError(rollbackError)) {
+        errors.push(`${key}: ${formatError(rollbackError)}`);
+        failedKeys.push(key);
+      }
+    }
+  }
+  return { errors, failedKeys };
+}
+
+/** Reverts every key from an earlier import to the values captured before it. */
+export async function rollbackImportedKeys(storage: Storage, previous: ReadonlyMap<string, unknown>): Promise<string[]> {
+  return (await rollbackImportedKeysDetailed(storage, previous)).errors;
+}
+
+/** Reverts imported keys and reports both the errors and the keys that may still be modified. */
+export async function rollbackImportedKeysDetailed(storage: Storage, previous: ReadonlyMap<string, unknown>): Promise<RollbackReport> {
+  return rollbackEntries(storage, [...previous.entries()].reverse());
+}
+
 /** Writes every key present in the backup transactionally (rolls back earlier keys on failure). */
-export async function importBackup(storage: Storage, input: unknown): Promise<string[]> {
+export async function importBackupWithPrevious(storage: Storage, input: unknown): Promise<BackupImport> {
   const backup = validateBackup(input);
   const present = KEYS.filter((key) => backup.data[key] !== undefined);
   const previous = new Map<BackupKey, unknown>();
@@ -221,27 +268,41 @@ export async function importBackup(storage: Storage, input: unknown): Promise<st
   const written: BackupKey[] = [];
   try {
     for (const key of present) {
-      await storage.set(key, backup.data[key]);
+      try {
+        await storage.set(key, backup.data[key]);
+      } catch (error) {
+        // A committed write (rename succeeded, directory sync failed) did change this key, so
+        // rollback must include it rather than leaving a partially restored backup behind.
+        if (isCommittedWriteError(error)) written.push(key);
+        throw error;
+      }
       written.push(key);
     }
   } catch (error) {
-    const rollbackErrors: string[] = [];
-    for (const key of [...written].reverse()) {
-      try {
-        const old = previous.get(key);
-        if (old === undefined) await storage.delete(key);
-        else await storage.set(key, old);
-      } catch (rollbackError) {
-        rollbackErrors.push(`${key}: ${formatError(rollbackError)}`);
-      }
+    const rollback = await rollbackEntries(
+      storage,
+      [...written].reverse().map((key): [string, unknown] => [key, previous.get(key)]),
+    );
+    if (rollback.errors.length) {
+      const failure: BackupRollbackError = Object.assign(
+        backupError(`백업 복원을 되돌리지 못했습니다: ${formatError(error)} (rollback: ${rollback.errors.join("; ")})`, 500),
+        {
+          cause: error,
+          rollbackFailed: true as const,
+          rollbackErrors: rollback.errors,
+          possiblyModifiedKeys: rollback.failedKeys,
+        },
+      );
+      throw failure;
     }
-    if (rollbackErrors.length)
-      throw Object.assign(backupError(`백업 복원을 되돌리지 못했습니다: ${formatError(error)} (rollback: ${rollbackErrors.join("; ")})`, 500), {
-        cause: error,
-      });
     throw error;
   }
-  return written;
+  return { written, previous };
+}
+
+/** Writes every key present in the backup transactionally (rolls back earlier keys on failure). */
+export async function importBackup(storage: Storage, input: unknown): Promise<string[]> {
+  return (await importBackupWithPrevious(storage, input)).written;
 }
 
 async function s3Client(target: S3Target) {
@@ -276,12 +337,13 @@ async function uploadS3(target: S3Target, name: string, body: string, keep: numb
   }
 }
 
-async function writeDir(dir: string, name: string, body: string, keep: number): Promise<void> {
+async function writeDir(dir: string, name: string, body: string, keep: number): Promise<string[]> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const final = join(dir, name);
   const tmp = join(dir, `.${name}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`);
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   let created = false;
+  const warnings: string[] = [];
   try {
     handle = await open(tmp, "wx", 0o600);
     created = true;
@@ -291,7 +353,12 @@ async function writeDir(dir: string, name: string, body: string, keep: number): 
     handle = null;
     await rename(tmp, final);
     created = false;
-    await syncDirectory(dir);
+    try {
+      await syncDirectory(dir);
+    } catch (error) {
+      // The backup file is already in place; report the durability warning without claiming no file exists.
+      warnings.push(`backup file "${final}" was written but directory sync failed: ${formatError(error)}`);
+    }
   } catch (error) {
     const cleanupErrors: unknown[] = [];
     if (handle) await handle.close().catch((closeError) => cleanupErrors.push(closeError));
@@ -301,6 +368,7 @@ async function writeDir(dir: string, name: string, body: string, keep: number): 
   }
   const files = (await readdir(dir)).filter((f) => NAME.test(f)).sort();
   for (const old of files.slice(0, Math.max(0, files.length - keep))) await rm(join(dir, old));
+  return warnings;
 }
 
 let backupQueue: Promise<void> = Promise.resolve();
@@ -311,7 +379,7 @@ export function runBackup(
   sealer: Sealer,
   targets: { dir: string | null; s3: S3Target | null },
   keep: number,
-): Promise<{ name: string; targets: string[] }> {
+): Promise<{ name: string; targets: string[]; warnings: string[] }> {
   // Serialize runs so a manual run and the daily schedule cannot prune each other's files or race writes.
   const run = backupQueue.then(() => runBackupOnce(storage, sealer, targets, keep));
   backupQueue = run.then(
@@ -326,21 +394,22 @@ async function runBackupOnce(
   sealer: Sealer,
   targets: { dir: string | null; s3: S3Target | null },
   keep: number,
-): Promise<{ name: string; targets: string[] }> {
+): Promise<{ name: string; targets: string[]; warnings: string[] }> {
   const backup = await exportBackup(storage);
   const plain = JSON.stringify(backup, null, 2);
   const sealed = sealer.seal(plain);
   const name = `agent-hub-${backup.createdAt.slice(0, 10)}.json${sealed === plain ? "" : ".enc"}`;
   const done: string[] = [];
+  const warnings: string[] = [];
   if (targets.dir) {
-    await writeDir(targets.dir, name, sealed, keep);
+    warnings.push(...(await writeDir(targets.dir, name, sealed, keep)));
     done.push("dir");
   }
   if (targets.s3) {
     await uploadS3(targets.s3, name, sealed, keep);
     done.push("s3");
   }
-  return { name, targets: done };
+  return { name, targets: done, warnings };
 }
 
 /** Daily backup, first run a minute after start. */

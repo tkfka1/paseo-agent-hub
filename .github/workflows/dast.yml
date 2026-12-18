@@ -33,6 +33,8 @@ jobs:
       - name: Start hub and run OWASP ZAP baseline
         run: |
           mkdir -p zap-report
+          # The ZAP image runs as UID 1000 (zap) while the runner owns this directory as UID 1001.
+          chmod 0777 zap-report
           export HUB_HOST=0.0.0.0 HUB_PORT=8787 HUB_TOKEN=dast-token-0123456789-abcdef HUB_DATA_DIR=/tmp/hub-dast HUB_WEB_DIR=dist-web LOG_LEVEL=error
           node dist-server/server/index.js > zap-report/hub.log 2>&1 &
           HUB_PID=$!

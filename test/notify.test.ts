@@ -41,6 +41,33 @@ test("a state that clears within the debounce sends nothing", async () => {
   assert.deepEqual(n.sent, []);
 });
 
+test("alert send timer failures are logged without unhandled rejection", async (t) => {
+  const manager: any = new EventEmitter();
+  manager.agents = () => [agent({})];
+  const logs: string[] = [];
+  class FailingNotifier extends Notifier {
+    override async send(): Promise<number> {
+      throw new Error("push send failed hard");
+    }
+  }
+  const n = new FailingNotifier(memoryStorage(), () => "host", (msg) => void logs.push(msg));
+  await n.start(manager);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    manager.emit("agent", agent({ status: "error" }));
+    t.mock.timers.tick(3000);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.deepEqual(unhandled, []);
+  assert.ok(logs.some((line) => /alert send failed/.test(line)));
+});
+
 test("a question is announced as 질문 with what it asks", async () => {
   const { questionText } = await import("../server/views.ts");
   assert.equal(questionText({ kind: "question", input: { questions: [{ question: "어느 환경?" }, { question: "채널?" }] } }), "어느 환경? 외 1개");
