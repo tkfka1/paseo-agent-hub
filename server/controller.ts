@@ -334,100 +334,106 @@ export class FavoritesController {
 
   /** Reads the controller's last reply and acts on its hub blocks. */
   async process(key: string): Promise<void> {
-    const ref = this.controllerRef(key);
-    if (!ref || this.busy.has(key)) return;
-    const generation = this.generation;
-    this.busy.add(key);
-    try {
-      const { reply, userText, sig } = await this.lastExchange(ref.hostId, ref.agentId);
-      if (generation !== this.generation) return;
-      if (!reply || sig === this.handled.get(key)) return;
-      this.handled.set(key, sig);
-      // Turns the hub started (results, alerts) count toward the automatic-round cap.
-      const fromHub = userText.startsWith(RESULT_PREFIX) || userText.startsWith(ALERT_PREFIX);
-      const rounds = fromHub ? (this.autoRounds.get(key) ?? 0) + 1 : 0;
-      this.autoRounds.set(key, rounds);
-      const { ops, errors } = parseOps(reply);
-      if (!ops.length && !errors.length) return;
-      const results: string[] = errors.map((e) => `오류: ${e}`);
-      for (const op of ops) {
-        let summary: string;
-        try {
-          summary = this.describe(op, key);
-        } catch (e) {
-          results.push(`오류: ${(e as Error).message}`);
-          continue;
-        }
-        if (WRITE_OPS.has(op.op)) {
-          const target = "agent" in op ? this.resolve(op.agent, key) : null;
-          // An auto-allow rule runs it now, unless the hub is already deep in an automatic chain.
-          if (target && rounds < MAX_AUTO_ROUNDS && ruleAllows(this.config.rules, op.op, `${target.hostId}:${target.id}`, key)) {
-            let result: string;
+    return this.gate.run(async () => {
+      const ref = this.controllerRef(key);
+      if (!ref || this.busy.has(key)) return;
+      const generation = this.generation;
+      this.busy.add(key);
+      try {
+        const { reply, userText, sig } = await this.lastExchange(ref.hostId, ref.agentId);
+        if (generation !== this.generation) return;
+        if (!reply || sig === this.handled.get(key)) return;
+        this.handled.set(key, sig);
+        // Turns the hub started (results, alerts) count toward the automatic-round cap.
+        const fromHub = userText.startsWith(RESULT_PREFIX) || userText.startsWith(ALERT_PREFIX);
+        const rounds = fromHub ? (this.autoRounds.get(key) ?? 0) + 1 : 0;
+        this.autoRounds.set(key, rounds);
+        const { ops, errors } = parseOps(reply);
+        if (!ops.length && !errors.length) return;
+        const results: string[] = errors.map((e) => `오류: ${e}`);
+        for (const op of ops) {
+          let summary: string;
+          try {
+            summary = this.describe(op, key);
+          } catch (e) {
+            results.push(`오류: ${(e as Error).message}`);
+            continue;
+          }
+          if (WRITE_OPS.has(op.op)) {
+            const target = "agent" in op ? this.resolve(op.agent, key) : null;
+            // An auto-allow rule runs it now, unless the hub is already deep in an automatic chain.
+            if (target && rounds < MAX_AUTO_ROUNDS && ruleAllows(this.config.rules, op.op, `${target.hostId}:${target.id}`, key)) {
+              let result: string;
+              try {
+                result = await this.run(op, key);
+              } catch (e) {
+                result = `실패: ${(e as Error).message}`;
+              }
+              if (generation !== this.generation) return;
+              this.log.push({ at: new Date().toISOString(), summary, result, from: key, by: "rule" });
+              results.push(`${summary} → ${result} (자동 허용 규칙)`);
+            } else {
+              this.pending.push({ id: randomUUID().slice(0, 8), op, summary, at: new Date().toISOString(), from: key });
+              results.push(`${summary} → 사용자 확인을 기다립니다`);
+            }
+          } else if (rounds >= MAX_AUTO_ROUNDS) {
+            results.push(`${summary} → 자동 조회가 너무 많아 멈췄습니다. 사용자 메시지를 기다리세요.`);
+          } else {
             try {
-              result = await this.run(op, key);
+              results.push(`${summary}:\n${await this.run(op, key)}`);
             } catch (e) {
-              result = `실패: ${(e as Error).message}`;
+              results.push(`${summary} → 실패: ${(e as Error).message}`);
             }
             if (generation !== this.generation) return;
-            this.log.push({ at: new Date().toISOString(), summary, result, from: key, by: "rule" });
-            results.push(`${summary} → ${result} (자동 허용 규칙)`);
-          } else {
-            this.pending.push({ id: randomUUID().slice(0, 8), op, summary, at: new Date().toISOString(), from: key });
-            results.push(`${summary} → 사용자 확인을 기다립니다`);
           }
-        } else if (rounds >= MAX_AUTO_ROUNDS) {
-          results.push(`${summary} → 자동 조회가 너무 많아 멈췄습니다. 사용자 메시지를 기다리세요.`);
-        } else {
-          try {
-            results.push(`${summary}:\n${await this.run(op, key)}`);
-          } catch (e) {
-            results.push(`${summary} → 실패: ${(e as Error).message}`);
-          }
-          if (generation !== this.generation) return;
         }
+        if (generation !== this.generation) return;
+        // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
+        const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
+        if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) await this.report(key, results);
+        if (generation !== this.generation) return;
+        this.changed();
+      } finally {
+        // Only clear our own busy mark: a restore may have bumped the generation and a newer call may own it.
+        if (generation === this.generation) this.busy.delete(key);
       }
-      if (generation !== this.generation) return;
-      // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
-      const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
-      if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) await this.report(key, results);
-      if (generation !== this.generation) return;
-      this.changed();
-    } finally {
-      // Only clear our own busy mark: a restore may have bumped the generation and a newer call may own it.
-      if (generation === this.generation) this.busy.delete(key);
-    }
+    });
   }
 
   /** The user's 실행 / 취소 on a pending action. */
   async decide(id: string, run: boolean): Promise<string> {
-    const generation = this.generation;
-    const at = this.pending.findIndex((p) => p.id === id);
-    if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
-    const [action] = this.pending.splice(at, 1);
-    let result: string;
-    if (!run) result = "사용자가 취소함";
-    else
-      try {
-        result = await this.run(action.op, action.from);
-      } catch (e) {
-        result = `실패: ${(e as Error).message}`;
+    return this.gate.run(async () => {
+      const generation = this.generation;
+      const at = this.pending.findIndex((p) => p.id === id);
+      if (at < 0) throw Object.assign(new Error("이미 처리된 요청입니다"), { statusCode: 404 });
+      const [action] = this.pending.splice(at, 1);
+      let result: string;
+      if (!run) result = "사용자가 취소함";
+      else
+        try {
+          result = await this.run(action.op, action.from);
+        } catch (e) {
+          result = `실패: ${(e as Error).message}`;
+        }
+      if (generation !== this.generation) return result;
+      this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from, by: "user" });
+      this.changed();
+      // Report once that controller's last pending decision is made, so it hears everything together.
+      if (!this.pending.some((p) => p.from === action.from)) {
+        const done = this.log.slice(-10).filter((l) => l.from === action.from && Date.parse(l.at) >= Date.parse(action.at));
+        await this.report(action.from, done.map((l) => `${l.summary} → ${l.result}`)).catch(() => {});
       }
-    if (generation !== this.generation) return result;
-    this.log.push({ at: new Date().toISOString(), summary: action.summary, result, from: action.from, by: "user" });
-    this.changed();
-    // Report once that controller's last pending decision is made, so it hears everything together.
-    if (!this.pending.some((p) => p.from === action.from)) {
-      const done = this.log.slice(-10).filter((l) => l.from === action.from && Date.parse(l.at) >= Date.parse(action.at));
-      await this.report(action.from, done.map((l) => `${l.summary} → ${l.result}`)).catch(() => {});
-    }
-    return result;
+      return result;
+    });
   }
 
   /** "모두 실행": runs every waiting request (of one controller, or all), in order. */
   async decideAll(run: boolean, from?: string): Promise<number> {
-    const ids = this.pending.filter((p) => !from || p.from === from).map((p) => p.id);
-    for (const id of ids) await this.decide(id, run).catch(() => "");
-    return ids.length;
+    return this.gate.run(async () => {
+      const ids = this.pending.filter((p) => !from || p.from === from).map((p) => p.id);
+      for (const id of ids) await this.decide(id, run).catch(() => "");
+      return ids.length;
+    });
   }
 
   /** Drops what one controller (or, without a key, every controller) had waiting. */

@@ -15,6 +15,7 @@ import { RestoreGate } from "../server/restoreGate.ts";
 import { bindHostStatePersistence, restoreBackup, type RestoreServices } from "../server/restore.ts";
 import { hostsRoutes } from "../server/routes/hosts.ts";
 import { boardsRoutes } from "../server/routes/boards.ts";
+import { backupRoutes } from "../server/routes/backup.ts";
 import type { Storage } from "../server/storage.ts";
 import { memoryStorage } from "./helpers.ts";
 
@@ -574,4 +575,546 @@ test("restore preserves the reload error when host reconnect also fails", async 
   assert.ok(warnings.some((line) => /reconnect failed/.test(line) && /transient db error/.test(line)));
   assert.deepEqual(h.boards.get(), oldBoards);
   assert.deepEqual(await inner.get("boards"), oldBoards);
+});
+
+test("restore drains an in-flight auto-approve rule removal before invalidating and reconciles on import failure", async () => {
+  const inner = memoryStorage();
+  const rule = { id: "r1", enabled: true, scope: { type: "all" }, tool: "Read", createdAt: "2026-01-01T00:00:00.000Z" };
+  await inner.set("autoApprove", [rule]);
+  await inner.set("hosts", [host("h1")]);
+  const startedWrite = deferred();
+  const releaseWrite = deferred();
+  const target: Storage = {
+    kind: "delayed",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "autoApprove") {
+        startedWrite.resolve();
+        await releaseWrite.promise;
+      }
+      if (key === "hosts" && Array.isArray(value) && (value as SavedHost[]).some((item) => item.id === "fail")) {
+        throw new Error("import hosts write failed");
+      }
+      await inner.set(key, value);
+    },
+  };
+  const h = createHarness(target);
+  await h.load();
+  const removing = h.autoApprover.remove("r1");
+  await startedWrite.promise;
+  const restoring = restoreBackup(h.services, backupWith({ hosts: [host("fail")] }));
+  await tick();
+  releaseWrite.resolve();
+  const removeOutcome = await removing.then(
+    () => ({ ok: true as const }),
+    (error: Error) => ({ ok: false as const, error }),
+  );
+  const restoreOutcome = await restoring.then(
+    () => ({ ok: true as const }),
+    (error: Error) => ({ ok: false as const, error }),
+  );
+  assert.equal(removeOutcome.ok, true, "the committed rule removal returns success instead of a restore-cancelled 409");
+  assert.equal(restoreOutcome.ok, false);
+  assert.match(restoreOutcome.ok ? "" : restoreOutcome.error.message, /import hosts write failed/);
+  assert.deepEqual(await inner.get("autoApprove"), []);
+  assert.deepEqual(h.autoApprover.list().rules, [], "reconciliation removed the stale deleted rule from memory");
+
+  const approved: string[] = [];
+  const approvedNotice = deferred();
+  (h.manager as any).agents = () => [
+    {
+      id: "a1",
+      hostId: "h1",
+      title: "Agent",
+      status: "idle",
+      pendingPermissions: [{ id: "p1", kind: "tool", name: "Read", input: { file_path: "/x" } }],
+      archivedAt: null,
+    },
+  ];
+  (h.manager as any).api = () => ({
+    agents: {
+      ref: () => ({
+        respondToPermission: async (body: { requestId: string }) => {
+          approved.push(body.requestId);
+          approvedNotice.resolve();
+        },
+      }),
+    },
+  });
+  h.manager.emit("agent", (h.manager as any).agents()[0]);
+  await Promise.race([approvedNotice.promise, new Promise((resolve) => setTimeout(resolve, 20))]);
+  assert.deepEqual(approved, [], "the deleted auto-approve rule is no longer enforced in memory");
+});
+
+test("import rollback failure reloads services from actual storage before reopening writes", async () => {
+  const inner = memoryStorage();
+  const oldNotes = [{ id: "old-note", title: "Old", body: "old", pinned: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }];
+  const restoredNotes = [{ id: "restored-note", title: "Restored", body: "restored", pinned: false, createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z" }];
+  const oldAutomation = { usageAlert: { enabled: true, threshold: 90 }, schedules: [], snippets: [], timeZone: "Asia/Seoul" };
+  const restoredAutomation = { ...oldAutomation, usageAlert: { enabled: true, threshold: 80 } };
+  await inner.set("records-notes", oldNotes);
+  await inner.set("automation", oldAutomation);
+  await inner.set("hosts", [host("old")]);
+  let noteSets = 0;
+  const target: Storage = {
+    kind: "faulty",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "records-notes") {
+        noteSets += 1;
+        if (noteSets === 2) throw new Error("rollback notes write failed");
+        await inner.set(key, value);
+        return;
+      }
+      if (key === "automation" && noteSets >= 1) throw new Error("import automation write failed");
+      await inner.set(key, value);
+    },
+  };
+  const h = createHarness(target);
+  await h.load();
+  const error = await restoreBackup(h.services, backupWith({ "records-notes": restoredNotes, automation: restoredAutomation })).then(
+    () => null,
+    (failure: Error) => failure,
+  );
+  assert.ok(error, "the restore rejects when both import and rollback fail");
+  assert.equal((error as any).rollbackFailed, true);
+  assert.deepEqual((error as any).possiblyModifiedKeys, ["records-notes"]);
+  assert.match(error.message, /되돌리지 못했습니다/);
+  assert.deepEqual(h.records.list("notes").map((note) => note.id), ["restored-note"], "memory reloads the storage that actually remains");
+  assert.deepEqual((await inner.get<any[]>("records-notes"))?.map((note) => note.id), ["restored-note"]);
+  assert.deepEqual(h.manager.hosts().map((item) => item.id), ["old"], "hosts reconnect against reconciled state");
+  const added = await h.records.addNote({ body: "after failed restore" });
+  const stored = await inner.get<any[]>("records-notes");
+  assert.ok(stored?.some((note) => note.id === "restored-note"), "the next write does not destroy the partially restored notes");
+  assert.ok(stored?.some((note) => note.id === added.id));
+});
+
+test("transient rollback reload failure retries reconciliation from rolled-back storage", async () => {
+  const inner = memoryStorage();
+  const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
+  const restoredBoards = { ...oldBoards, groups: [{ id: "restored", name: "restored", color: "green" }] };
+  const oldNotes = [{ id: "old-note", title: "Old", body: "old", pinned: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }];
+  const restoredNotes = [{ id: "restored-note", title: "Restored", body: "restored", pinned: false, createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z" }];
+  await inner.set("boards", oldBoards);
+  await inner.set("records-notes", oldNotes);
+  await inner.set("hosts", [host("old-host")]);
+  let controllerGets = 0;
+  let boardGets = 0;
+  const target: Storage = {
+    kind: "faulty",
+    get: async <T>(key: string) => {
+      if (key === "controllerState") {
+        controllerGets += 1;
+        if (controllerGets === 2) throw new Error("first reload fail at controllerState");
+      }
+      if (key === "boards") {
+        boardGets += 1;
+        // initial load=1, import previous=2, first reload=3, rollback reload attempt=4 fails once.
+        if (boardGets === 4) throw new Error("rollback reload fail at boards");
+      }
+      return inner.get<T>(key);
+    },
+    set: (key, value) => inner.set(key, value),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+  };
+  const h = createHarness(target);
+  await h.load();
+  const error = await restoreBackup(h.services, backupWith({ boards: restoredBoards, "records-notes": restoredNotes })).then(
+    () => null,
+    (failure: Error) => failure,
+  );
+  assert.ok(error);
+  assert.equal(error.message, "first reload fail at controllerState");
+  assert.ok(boardGets >= 5, "reconciliation retried after the failed rollback reload");
+  assert.deepEqual(h.boards.get(), oldBoards);
+  assert.deepEqual(h.records.list("notes").map((note) => note.id), ["old-note"]);
+  assert.deepEqual(await inner.get("boards"), oldBoards);
+  assert.deepEqual(h.manager.hosts().map((item) => item.id), ["old-host"], "hosts reconnect only after reconciliation completes");
+  await h.boards.addGroup("after-failed-restore");
+  const stored = await inner.get<{ groups: Array<{ id: string }> }>("boards");
+  assert.deepEqual(stored?.groups.map((group) => group.id)[0], "old");
+  assert.ok(!stored?.groups.some((group) => group.id === "restored"), "the next write keeps the rolled-back boards");
+});
+
+test("persistent reconciliation failure fails closed: gate stays blocking and hosts stay offline", async () => {
+  const inner = memoryStorage();
+  const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
+  const restoredBoards = { ...oldBoards, groups: [{ id: "restored", name: "restored", color: "green" }] };
+  await inner.set("boards", oldBoards);
+  await inner.set("hosts", [host("old-host")]);
+  let controllerGets = 0;
+  let boardGets = 0;
+  const target: Storage = {
+    kind: "faulty",
+    get: async <T>(key: string) => {
+      if (key === "controllerState") {
+        controllerGets += 1;
+        if (controllerGets === 2) throw new Error("first reload fail at controllerState");
+      }
+      if (key === "boards") {
+        boardGets += 1;
+        // initial load=1, import previous=2, first reload=3, all rollback reconcile reloads fail.
+        if (boardGets >= 4) throw new Error("persistent boards read failure");
+      }
+      return inner.get<T>(key);
+    },
+    set: (key, value) => inner.set(key, value),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+  };
+  const h = createHarness(target);
+  await h.load();
+  const error = await restoreBackup(h.services, backupWith({ boards: restoredBoards })).then(
+    () => null,
+    (failure: Error) => failure,
+  );
+  assert.ok(error);
+  assert.equal(error.message, "first reload fail at controllerState");
+  assert.deepEqual(h.manager.hosts(), [], "hosts are not reconnected when memory/storage consistency is unknown");
+  assert.equal(h.gate.runIfOpen(() => "write"), null, "non-blocking persistence is dropped");
+  let writeSettled = false;
+  void h.boards.addGroup("blocked-after-failed-restore").then(
+    () => (writeSettled = true),
+    () => (writeSettled = true),
+  );
+  await tick();
+  assert.equal(writeSettled, false, "mutating work stays blocked after fail-closed");
+  assert.deepEqual(await inner.get("boards"), oldBoards, "no divergent write reaches storage");
+});
+
+test("favorite action route drains with restore and commits its log before restore reloads", async () => {
+  const inner = memoryStorage();
+  const boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: ["h1:a1"], controller: "h1:a1", controllers: ["h1:a1"] };
+  const pending = [{ id: "p1", op: { op: "stop", agent: 1 }, summary: "stop fav", at: "2026-01-01T00:00:00Z", from: "h1:a1" }];
+  await inner.set("boards", boards);
+  await inner.set("controllerState", { pending, log: [] });
+  await inner.set("hosts", [host("h1")]);
+  const h = createHarness(inner);
+  await h.load();
+  const stopStarted = deferred();
+  const releaseStop = deferred();
+  let stopCalls = 0;
+  (h.manager as any).agents = () => [{ id: "a1", hostId: "h1", title: "Fav", status: "idle", pendingPermissions: [], archivedAt: null, provider: "x", rewind: {} }];
+  (h.manager as any).controlAgent = async () => {
+    stopCalls += 1;
+    stopStarted.resolve();
+    await releaseStop.promise;
+  };
+  const app = Fastify();
+  await boardsRoutes(app, h.services as any);
+  const responsePromise = app.inject({ method: "POST", url: "/api/favorites/actions/p1", payload: { run: true } });
+  await stopStarted.promise;
+  let restoreDone = false;
+  const restoring = restoreBackup(h.services, backupWith({ settings: { notify: { permission: false } } })).then(() => (restoreDone = true));
+  await tick();
+  assert.equal(restoreDone, false, "restore waits for the in-flight action decision");
+  releaseStop.resolve();
+  const response = await responsePromise;
+  await restoring;
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().result, "멈춤");
+  assert.equal(stopCalls, 1);
+  assert.deepEqual(h.controller.state().pending, []);
+  assert.equal(h.controller.state().log.length, 1);
+  const stored = await inner.get<{ pending: unknown[]; log: Array<{ result: string }> }>("controllerState");
+  assert.deepEqual(stored?.pending, []);
+  assert.equal(stored?.log.length, 1);
+  assert.equal(stored?.log[0].result, "멈춤");
+  await app.close();
+});
+
+test("batch favorite actions route is one atomic gated operation relative to restore", async () => {
+  const inner = memoryStorage();
+  const boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: ["h1:a1"], controller: "h1:a1", controllers: ["h1:a1"] };
+  const pending = [
+    { id: "p1", op: { op: "stop", agent: 1 }, summary: "stop 1", at: "2026-01-01T00:00:00Z", from: "h1:a1" },
+    { id: "p2", op: { op: "stop", agent: 1 }, summary: "stop 2", at: "2026-01-01T00:00:01Z", from: "h1:a1" },
+  ];
+  await inner.set("boards", boards);
+  await inner.set("controllerState", { pending, log: [] });
+  await inner.set("hosts", [host("h1")]);
+  const h = createHarness(inner);
+  await h.load();
+  const started = [deferred(), deferred()];
+  const releases = [deferred(), deferred()];
+  let controlCalls = 0;
+  (h.manager as any).agents = () => [{ id: "a1", hostId: "h1", title: "Fav", status: "idle", pendingPermissions: [], archivedAt: null, provider: "x", rewind: {} }];
+  (h.manager as any).connection = () => ({ send: async () => ({ queued: false }) });
+  (h.manager as any).controlAgent = async () => {
+    const index = controlCalls++;
+    started[index]?.resolve();
+    await releases[index]?.promise;
+  };
+  const app = Fastify();
+  await boardsRoutes(app, h.services as any);
+  const responsePromise = app.inject({ method: "POST", url: "/api/favorites/actions", payload: { run: true } });
+  await started[0].promise;
+  let restoreDone = false;
+  const restoring = restoreBackup(h.services, backupWith({ settings: { notify: { permission: false } } })).then(() => (restoreDone = true));
+  await tick();
+  assert.equal(restoreDone, false, "restore waits for the first batch item");
+  releases[0].resolve();
+  await started[1].promise;
+  await tick();
+  assert.equal(restoreDone, false, "restore stays blocked through the rest of the batch instead of straddling it");
+  releases[1].resolve();
+  const response = await responsePromise;
+  await restoring;
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().count, 2);
+  assert.equal(controlCalls, 2);
+  assert.deepEqual(h.controller.state().pending, []);
+  assert.equal(h.controller.state().log.length, 2);
+  const stored = await inner.get<{ pending: unknown[]; log: unknown[] }>("controllerState");
+  assert.deepEqual(stored?.pending, []);
+  assert.equal(stored?.log.length, 2);
+  await app.close();
+});
+
+test("direct controller decision invoked during a blocking restore waits and acts on restored state", async () => {
+  const inner = memoryStorage();
+  const boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: ["h1:a1"], controller: "h1:a1", controllers: ["h1:a1"] };
+  const oldPending = [{ id: "p-old", op: { op: "stop", agent: 1 }, summary: "old", at: "2026-01-01T00:00:00Z", from: "h1:a1" }];
+  const restoredPending = [{ id: "p-restored", op: { op: "stop", agent: 1 }, summary: "restored", at: "2026-12-18T00:00:00Z", from: "h1:a1" }];
+  await inner.set("boards", boards);
+  await inner.set("controllerState", { pending: oldPending, log: [] });
+  await inner.set("hosts", [host("h1")]);
+  const settingsWriteStarted = deferred();
+  const releaseSettingsWrite = deferred();
+  let delaySettings = false;
+  const target: Storage = {
+    kind: "delayed",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (delaySettings && key === "settings") {
+        settingsWriteStarted.resolve();
+        await releaseSettingsWrite.promise;
+      }
+      await inner.set(key, value);
+    },
+  };
+  const h = createHarness(target);
+  await h.load();
+  let stopCalls = 0;
+  (h.manager as any).agents = () => [{ id: "a1", hostId: "h1", title: "Fav", status: "idle", pendingPermissions: [], archivedAt: null, provider: "x", rewind: {} }];
+  (h.manager as any).controlAgent = async () => {
+    stopCalls += 1;
+  };
+  delaySettings = true;
+  const restoring = restoreBackup(
+    h.services,
+    backupWith({
+      settings: { notify: { permission: false } },
+      controllerState: { pending: restoredPending, log: [] },
+    }),
+  );
+  await settingsWriteStarted.promise;
+  let decisionSettled = false;
+  const decision = h.controller.decide("p-old", true).then(
+    (result) => {
+      decisionSettled = true;
+      return { ok: true as const, result };
+    },
+    (error: Error & { statusCode?: number }) => {
+      decisionSettled = true;
+      return { ok: false as const, error };
+    },
+  );
+  await tick();
+  assert.equal(decisionSettled, false, "decide waits for the blocking restore");
+  assert.equal(stopCalls, 0, "no host side effect happens during restore");
+  releaseSettingsWrite.resolve();
+  await restoring;
+  const outcome = await decision;
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.ok ? 0 : outcome.error.statusCode, 404);
+  assert.equal(stopCalls, 0);
+  assert.deepEqual(h.controller.state().pending.map((item) => item.id), ["p-restored"]);
+});
+
+test("controller process with an auto-allowed write op is one gated operation relative to restore", async () => {
+  const inner = memoryStorage();
+  const boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: ["h1:a1"], controller: "h1:ctrl", controllers: ["h1:ctrl"] };
+  await inner.set("boards", boards);
+  await inner.set("controllerState", { pending: [], log: [] });
+  await inner.set("hosts", [host("h1")]);
+  const h = createHarness(inner);
+  await h.load();
+  const reply = '준비됐습니다.\n```hub\n{"op":"stop","agent":1}\n```';
+  (h.manager as any).agents = () => [{ id: "a1", hostId: "h1", title: "Fav", status: "idle", pendingPermissions: [], archivedAt: null, provider: "x", rewind: {} }];
+  (h.manager as any).connection = () => ({
+    send: async () => ({ queued: false }),
+    api: {
+      agents: {
+        ref: () => ({
+          timeline: {
+            refetch: async () => ({
+              entries: [
+                { timestamp: "t1", item: { type: "user_message", text: "상태 확인" } },
+                { timestamp: "t2", item: { type: "assistant_message", text: reply } },
+              ],
+            }),
+          },
+        }),
+      },
+    },
+  });
+  const stopStarted = deferred();
+  const releaseStop = deferred();
+  let stopCalls = 0;
+  (h.manager as any).controlAgent = async () => {
+    stopCalls += 1;
+    stopStarted.resolve();
+    await releaseStop.promise;
+  };
+  await h.controller.setConfig({ rules: [{ id: "r1", op: "stop", agent: "h1:a1", from: "h1:ctrl" }] });
+  const processing = h.controller.process("h1:ctrl");
+  await stopStarted.promise;
+  let restoreDone = false;
+  const restoring = restoreBackup(h.services, backupWith({ settings: { notify: { permission: false } } })).then(() => (restoreDone = true));
+  await tick();
+  assert.equal(restoreDone, false, "restore waits for the whole controller process operation");
+  releaseStop.resolve();
+  await processing;
+  await restoring;
+  assert.equal(stopCalls, 1);
+  assert.equal(h.controller.state().log.length, 1);
+  assert.equal(h.controller.state().log[0].by, "rule");
+  assert.equal(h.controller.state().log[0].result, "멈춤");
+  const stored = await inner.get<{ log: Array<{ result: string }> }>("controllerState");
+  assert.equal(stored?.log.length, 1);
+  assert.equal(stored?.log[0].result, "멈춤");
+});
+
+test("GET /api/backup waits for an in-flight restore and exports one consistent snapshot", async () => {
+  const inner = memoryStorage();
+  const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
+  const restoredBoards = { ...oldBoards, groups: [{ id: "restored", name: "restored", color: "green" }] };
+  const oldNotes = [{ id: "old-note", title: "Old", body: "old", pinned: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }];
+  const restoredNotes = [{ id: "restored-note", title: "Restored", body: "restored", pinned: false, createdAt: "2026-12-18T00:00:00Z", updatedAt: "2026-12-18T00:00:00Z" }];
+  await inner.set("hosts", [host("old-host")]);
+  await inner.set("boards", oldBoards);
+  await inner.set("records-notes", oldNotes);
+  let delayBoards = false;
+  const boardsWriteStarted = deferred();
+  const releaseBoardsWrite = deferred();
+  const target: Storage = {
+    kind: "delayed",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (delayBoards && key === "boards") {
+        boardsWriteStarted.resolve();
+        await releaseBoardsWrite.promise;
+      }
+      await inner.set(key, value);
+    },
+  };
+  const h = createHarness(target);
+  await h.load();
+  const app = Fastify();
+  await backupRoutes(app, { storage: target, gate: h.gate } as any);
+  delayBoards = true;
+  const restoring = restoreBackup(
+    h.services,
+    backupWith({ hosts: [host("restored-host")], boards: restoredBoards, "records-notes": restoredNotes }),
+  );
+  await boardsWriteStarted.promise;
+  let downloaded: Awaited<ReturnType<typeof app.inject>> | null = null;
+  const downloadPromise = app.inject({ method: "GET", url: "/api/backup" }).then((response) => {
+    downloaded = response;
+    return response;
+  });
+  await tick();
+  assert.equal(downloaded, null, "backup export waits for the restore to finish");
+  releaseBoardsWrite.resolve();
+  await restoring;
+  const response = await downloadPromise;
+  assert.equal(response.statusCode, 200);
+  const backup = response.json();
+  assert.deepEqual(backup.data.hosts.map((item: { id: string }) => item.id), ["restored-host"]);
+  assert.deepEqual(backup.data.boards.groups.map((group: { id: string }) => group.id), ["restored"]);
+  assert.deepEqual(backup.data["records-notes"].map((note: { id: string }) => note.id), ["restored-note"]);
+  await app.close();
+});
+
+test("in-flight usage alert is pushed before restore invalidates automation state", async () => {
+  const inner = memoryStorage();
+  await inner.set("hosts", [host("h1")]);
+  const sentWriteStarted = deferred();
+  const releaseSentWrite = deferred();
+  let delaySent = false;
+  const target: Storage = {
+    kind: "delayed",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (delaySent && key === "automation-sent") {
+        sentWriteStarted.resolve();
+        await releaseSentWrite.promise;
+      }
+      await inner.set(key, value);
+    },
+  };
+  const h = createHarness(target);
+  await h.load();
+  const pushes: Array<{ title: string }> = [];
+  const hooks = (h.automation as any).hooks;
+  hooks.usage = async () => [
+    {
+      label: "H",
+      providers: [
+        {
+          providerId: "claude",
+          displayName: "Claude",
+          windows: [{ label: "Session", usedPct: 95, resetsAt: "2026-12-18T10:30:00.000Z" }],
+        },
+      ],
+    },
+  ];
+  hooks.push = async (payload: { title: string }) => {
+    pushes.push(payload);
+  };
+  delaySent = true;
+  const checking = h.automation.checkUsage();
+  await sentWriteStarted.promise;
+  const restoring = restoreBackup(h.services, backupWith({ settings: { notify: { permission: false } } }));
+  await tick();
+  releaseSentWrite.resolve();
+  const [hits] = await Promise.all([checking, restoring]);
+  assert.equal(hits.length, 1);
+  assert.equal(pushes.length, 1, "the alert matching the persisted sent window was delivered");
+  assert.deepEqual(await inner.get("automation-sent"), { "claude|Claude|Session": "2026-12-18T10" });
+});
+
+test("restore gate counts a fire-and-forget nested run so it cannot outlive the outer drain", async () => {
+  const gate = new RestoreGate();
+  const nestedStarted = deferred();
+  const releaseNested = deferred();
+  const outer = gate.run(async () => {
+    void gate.run(async () => {
+      nestedStarted.resolve();
+      await releaseNested.promise;
+    });
+  });
+  await nestedStarted.promise;
+  await outer;
+  let exclusiveDone = false;
+  const exclusive = gate.exclusive(async () => {
+    exclusiveDone = true;
+  });
+  await tick();
+  assert.equal(exclusiveDone, false, "the nested operation keeps the drain open even after the outer call returned");
+  releaseNested.resolve();
+  await exclusive;
+  assert.equal(exclusiveDone, true);
 });

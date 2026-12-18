@@ -11,7 +11,7 @@ export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void
   app.get("/api/backup", async (_request, reply) => {
     reply.header("content-disposition", `attachment; filename="agent-hub-${new Date().toISOString().slice(0, 10)}.json"`);
     reply.header("cache-control", "no-store");
-    return exportBackup(storage);
+    return gate.run(() => exportBackup(storage));
   });
   const sealer = new Sealer(config.encryptionKey);
   const backupTargets = { dir: config.backupDir, s3: config.backupS3 };

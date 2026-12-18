@@ -104,7 +104,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   /** "모두 실행" / "모두 취소" for one controller's requests (or all). */
   app.post("/api/favorites/actions", async (request) => {
     const { run, from } = z.object({ run: z.boolean(), from: z.string().max(300).optional() }).parse(request.body);
-    return { count: await controller.decideAll(run, from) };
+    return atomic(async () => ({ count: await controller.decideAll(run, from) }));
   });
 
   /** Alerts, auto-allow rules and per-controller scope. */
@@ -126,7 +126,7 @@ export async function boardsRoutes(app: FastifyInstance, { manager, boards, stor
   });
   app.post("/api/favorites/actions/:id", async (request) => {
     const { run } = z.object({ run: z.boolean() }).parse(request.body);
-    return { result: await controller.decide((request.params as Record<string, string>).id, run) };
+    return atomic(async () => ({ result: await controller.decide((request.params as Record<string, string>).id, run) }));
   });
 
   app.put("/api/boards/favorites", async (request) => {

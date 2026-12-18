@@ -1,6 +1,13 @@
 import { formatError, type AutoApprover } from "./autoapprove.js";
 import type { Automation } from "./automation.js";
-import { importBackupWithPrevious, rollbackImportedKeys } from "./backup.js";
+import {
+  importBackupWithPrevious,
+  rollbackImportedKeysDetailed,
+  validateBackup,
+  type BackupImport,
+  type BackupRollbackError,
+  type RollbackReport,
+} from "./backup.js";
 import type { BoardStore } from "./boards.js";
 import type { FavoritesController } from "./controller.js";
 import type { HostManager } from "./hostManager.js";
@@ -67,6 +74,42 @@ function prepareRestore(services: RestoreServices): void {
   services.controller.beginRestore();
 }
 
+const RECONCILE_ATTEMPTS = 3;
+
+function isRollbackFailure(error: unknown): error is BackupRollbackError {
+  return typeof error === "object" && error !== null && (error as { rollbackFailed?: unknown }).rollbackFailed === true;
+}
+
+/**
+ * Reloads every service from the storage state that actually exists now. Restoring the gate/reusing
+ * hosts is only safe once all service memory agrees with storage, so retry transient failures and
+ * report false if reconciliation still cannot complete (the caller then fails closed).
+ */
+async function reconcileServices(services: RestoreServices, original: unknown, context: string): Promise<boolean> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= RECONCILE_ATTEMPTS; attempt++) {
+    try {
+      await reloadServices(services);
+      return true;
+    } catch (error) {
+      lastError = error;
+      console.warn("[restore] service reconciliation failed", {
+        context,
+        attempt,
+        attempts: RECONCILE_ATTEMPTS,
+        error: formatError(error),
+        original: formatError(original),
+      });
+    }
+  }
+  console.warn("[restore] services could not be reconciled with storage; keeping restore gate closed", {
+    context,
+    error: formatError(lastError),
+    original: formatError(original),
+  });
+  return false;
+}
+
 async function reconnectHosts(services: RestoreServices, pendingError: { error: unknown } | null): Promise<void> {
   try {
     await services.manager.start();
@@ -85,19 +128,26 @@ async function reloadExclusive(services: RestoreServices, fn: () => Promise<void
   await gate.exclusive(
     async () => {
       let failure: { error: unknown } | null = null;
+      let prepared = false;
+      let reconciled = true;
       try {
         // Stop again after draining: an in-flight shared operation may have reconnected a host
         // while the restore was waiting for it to finish.
         await services.manager.stop();
+        // Invalidate/quiesce services only after the drain, so committed in-flight work completes
+        // normally and cannot be invalidated mid-write.
+        prepared = true;
+        prepareRestore(services);
         await fn();
       } catch (error) {
         failure = { error };
+        if (prepared) reconciled = await reconcileServices(services, error, "reload failure");
       }
-      await reconnectHosts(services, failure);
+      if (reconciled) await reconnectHosts(services, failure);
+      else gate.failClosed();
       if (failure) throw failure.error;
     },
     async () => {
-      prepareRestore(services);
       await services.manager.stop();
     },
   );
@@ -110,47 +160,70 @@ export async function restoreBackup(services: RestoreServices, input: unknown): 
     async () => {
       let written: string[] = [];
       let failure: { error: unknown } | null = null;
-      let consistent = true;
+      let prepared = false;
+      let reconciled = true;
       try {
         // Stop again after draining: an in-flight shared operation may have reconnected a host
         // while the restore was waiting for it to finish.
         await services.manager.stop();
-        const imported = await importBackupWithPrevious(services.storage, input);
-        written = imported.written;
+        // Reject malformed input before invalidating services or touching storage.
+        validateBackup(input);
+        // Invalidate/quiesce services only after the drain, so committed in-flight work completes
+        // normally and cannot be invalidated mid-write.
+        prepared = true;
+        prepareRestore(services);
+        let imported: BackupImport | null = null;
         try {
-          await reloadServices(services);
-        } catch (reloadError) {
-          failure = { error: reloadError };
-          // The import changed storage but services could not all load it. Put the pre-import
-          // values back and reload every service so memory and storage agree again before the
-          // gate reopens.
-          const rollbackErrors = await rollbackImportedKeys(services.storage, imported.previous);
-          if (rollbackErrors.length) {
-            console.warn("[restore] could not restore every pre-import key", {
-              errors: rollbackErrors,
-              original: formatError(reloadError),
+          imported = await importBackupWithPrevious(services.storage, input);
+        } catch (importError) {
+          failure = { error: importError };
+          if (isRollbackFailure(importError)) {
+            console.warn("[restore] backup import rollback failed; reconciling services from current storage", {
+              rollbackErrors: importError.rollbackErrors,
+              possiblyModifiedKeys: importError.possiblyModifiedKeys,
+              cause: formatError(importError.cause),
             });
           }
+          // Storage may have rolled back cleanly or been left partially restored; either way,
+          // reload every service from the storage that actually remains before reopening writes.
+          reconciled = await reconcileServices(services, importError, "import failure");
+        }
+        if (!failure && imported) {
+          written = imported.written;
           try {
             await reloadServices(services);
-          } catch (rollbackReloadError) {
-            consistent = false;
-            console.warn("[restore] failed to reload services after rollback", {
-              error: formatError(rollbackReloadError),
-              original: formatError(reloadError),
-            });
+          } catch (reloadError) {
+            failure = { error: reloadError };
+            // The import changed storage but services could not all load it. Put the pre-import
+            // values back and reload every service so memory and storage agree again before the
+            // gate reopens.
+            let rollback: RollbackReport = { errors: [], failedKeys: [] };
+            try {
+              rollback = await rollbackImportedKeysDetailed(services.storage, imported.previous);
+            } catch (rollbackError) {
+              rollback = { errors: [`rollback threw: ${formatError(rollbackError)}`], failedKeys: [...imported.previous.keys()] };
+            }
+            if (rollback.errors.length) {
+              console.warn("[restore] could not restore every pre-import key", {
+                errors: rollback.errors,
+                possiblyModifiedKeys: rollback.failedKeys,
+                original: formatError(reloadError),
+              });
+            }
+            reconciled = await reconcileServices(services, reloadError, "reload failure");
           }
         }
       } catch (error) {
         failure = { error };
+        if (prepared) reconciled = await reconcileServices(services, error, "restore failure");
       }
-      // Only reconnect hosts once services are known to match storage.
-      if (consistent) await reconnectHosts(services, failure);
+      // Only reuse the restore gate/reconnect hosts once services are known to match storage.
+      if (reconciled) await reconnectHosts(services, failure);
+      else gate.failClosed();
       if (failure) throw failure.error;
       return written;
     },
     async () => {
-      prepareRestore(services);
       await services.manager.stop();
     },
   );

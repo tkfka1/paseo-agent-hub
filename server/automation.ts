@@ -206,20 +206,21 @@ export class Automation {
     // A reset time that moves by seconds between reads is the same window: compare to the hour.
     const windowOf = (h: UsageHit) => (h.resetsAt ? h.resetsAt.slice(0, 13) : "-");
     let fresh: UsageHit[] = [];
-    let threshold = a.threshold;
     await this.gate.run(async () => {
       if (generation !== this.generation) return;
       const current = this.config.usageAlert;
       if (!current.enabled) return;
-      threshold = current.threshold;
-      fresh = usageHits(hosts, current.threshold).filter((h) => (this.sent[h.key] ?? "").slice(0, 13) !== windowOf(h));
+      const threshold = current.threshold;
+      fresh = usageHits(hosts, threshold).filter((h) => (this.sent[h.key] ?? "").slice(0, 13) !== windowOf(h));
       if (!fresh.length) return;
       for (const h of fresh) this.sent[h.key] = windowOf(h);
       await commitStorageWrite("automation sent write", () => this.storage.set(SENT_KEY, this.sent), this.hooks.log);
+      // Deliver before leaving the gated operation: once sent is persisted and drained, a restore
+      // must not invalidate this generation before the matching alert is pushed.
+      const lines = fresh.map((h) => `${h.label} ${h.used}%`);
+      await this.hooks.push({ title: `사용량 ${threshold}% 넘음`, body: lines.join(" · ").slice(0, 180), url: "./#/usage", tag: "usage-alert" }).catch(() => {});
     });
-    if (!fresh.length || generation !== this.generation) return [];
-    const lines = fresh.map((h) => `${h.label} ${h.used}%`);
-    await this.hooks.push({ title: `사용량 ${threshold}% 넘음`, body: lines.join(" · ").slice(0, 180), url: "./#/usage", tag: "usage-alert" }).catch(() => {});
+    if (!fresh.length) return [];
     return fresh;
   }
 }

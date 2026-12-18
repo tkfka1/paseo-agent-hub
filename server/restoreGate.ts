@@ -11,13 +11,15 @@ interface SharedScope {
  * section blocks new shared work synchronously, waits for all active shared work to finish, then
  * runs the restore alone. Work that arrives meanwhile waits and runs against the restored state.
  *
- * Shared `run` calls nested inside another active shared operation (same async context) join that
- * operation instead of waiting behind a restore that is itself waiting for the outer operation.
- * This makes a multi-step operation one drainable unit without deadlocking against a restore.
+ * Shared `run` calls nested inside another active shared operation (same async context) bypass the
+ * restore block instead of waiting behind the restore that is draining the outer operation. Each
+ * nested call is still counted separately, so a fire-and-forget nested operation cannot silently
+ * outlive the outer operation's drain window.
  */
 export class RestoreGate {
   private active = 0;
   private blocking = false;
+  private closed = false;
   private exclusiveBusy = false;
   private readonly sharedScope = new AsyncLocalStorage<SharedScope>();
   private readonly drainWaiters: Array<() => void> = [];
@@ -31,16 +33,7 @@ export class RestoreGate {
     }
   }
 
-  /** Runs one normal operation, waiting if a restore is in progress. */
-  async run<T>(fn: () => Promise<T> | T): Promise<T> {
-    const current = this.sharedScope.getStore();
-    if (current?.active) {
-      // Already part of an active shared operation that restore must drain before starting.
-      return await fn();
-    }
-    while (this.blocking) {
-      await new Promise<void>((resolve) => this.openWaiters.push(resolve));
-    }
+  private async runTracked<T>(fn: () => Promise<T> | T): Promise<T> {
     this.active += 1;
     const token: SharedScope = { active: true };
     try {
@@ -49,6 +42,20 @@ export class RestoreGate {
       token.active = false;
       this.endShared();
     }
+  }
+
+  /** Runs one normal operation, waiting if a restore is in progress. */
+  async run<T>(fn: () => Promise<T> | T): Promise<T> {
+    const current = this.sharedScope.getStore();
+    if (current?.active) {
+      // Part of an active shared operation that restore must drain; still count this scope so an
+      // unawaited nested operation keeps the drain open until it finishes too.
+      return await this.runTracked(fn);
+    }
+    while (this.blocking) {
+      await new Promise<void>((resolve) => this.openWaiters.push(resolve));
+    }
+    return await this.runTracked(fn);
   }
 
   /**
@@ -84,8 +91,18 @@ export class RestoreGate {
   }
 
   /**
+   * Permanently blocks shared work after a restore left memory and storage in an unreconciled
+   * state. The gate stays closed so no later write can overwrite data based on divergent memory.
+   */
+  failClosed(): void {
+    this.closed = true;
+    this.blocking = true;
+  }
+
+  /**
    * Blocks new shared work, runs `beforeDrain` (for example stopping host connections), drains
-   * active shared work, then runs `fn` exclusively.
+   * active shared work, then runs `fn` exclusively. `beforeDrain` must not invalidate state that
+   * active shared work still needs; do that inside `fn` after the drain completes.
    */
   async exclusive<T>(fn: () => Promise<T> | T, beforeDrain?: () => Promise<unknown> | unknown): Promise<T> {
     while (this.exclusiveBusy) {
@@ -100,8 +117,10 @@ export class RestoreGate {
       }
       return await fn();
     } finally {
-      this.blocking = false;
-      for (const wake of this.openWaiters.splice(0)) wake();
+      if (!this.closed) {
+        this.blocking = false;
+        for (const wake of this.openWaiters.splice(0)) wake();
+      }
       this.exclusiveBusy = false;
       const next = this.exclusiveWaiters.shift();
       next?.();

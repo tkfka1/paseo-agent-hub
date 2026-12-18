@@ -218,22 +218,44 @@ export interface BackupImport {
   previous: Map<string, unknown>;
 }
 
-async function rollbackEntries(storage: Storage, entries: Array<[string, unknown]>): Promise<string[]> {
-  const rollbackErrors: string[] = [];
+export interface RollbackReport {
+  errors: string[];
+  /** Keys whose rollback write/delete failed non-committed and may still hold imported values. */
+  failedKeys: string[];
+}
+
+export interface BackupRollbackError extends Error {
+  rollbackFailed: true;
+  rollbackErrors: string[];
+  possiblyModifiedKeys: string[];
+  cause?: unknown;
+}
+
+async function rollbackEntries(storage: Storage, entries: Array<[string, unknown]>): Promise<RollbackReport> {
+  const errors: string[] = [];
+  const failedKeys: string[] = [];
   for (const [key, old] of entries) {
     try {
       if (old === undefined) await storage.delete(key);
       else await storage.set(key, old);
     } catch (rollbackError) {
       // A committed rollback write/delete already changed the key despite the sync failure.
-      if (!isCommittedWriteError(rollbackError)) rollbackErrors.push(`${key}: ${formatError(rollbackError)}`);
+      if (!isCommittedWriteError(rollbackError)) {
+        errors.push(`${key}: ${formatError(rollbackError)}`);
+        failedKeys.push(key);
+      }
     }
   }
-  return rollbackErrors;
+  return { errors, failedKeys };
 }
 
 /** Reverts every key from an earlier import to the values captured before it. */
 export async function rollbackImportedKeys(storage: Storage, previous: ReadonlyMap<string, unknown>): Promise<string[]> {
+  return (await rollbackImportedKeysDetailed(storage, previous)).errors;
+}
+
+/** Reverts imported keys and reports both the errors and the keys that may still be modified. */
+export async function rollbackImportedKeysDetailed(storage: Storage, previous: ReadonlyMap<string, unknown>): Promise<RollbackReport> {
   return rollbackEntries(storage, [...previous.entries()].reverse());
 }
 
@@ -257,14 +279,22 @@ export async function importBackupWithPrevious(storage: Storage, input: unknown)
       written.push(key);
     }
   } catch (error) {
-    const rollbackErrors = await rollbackEntries(
+    const rollback = await rollbackEntries(
       storage,
       [...written].reverse().map((key): [string, unknown] => [key, previous.get(key)]),
     );
-    if (rollbackErrors.length)
-      throw Object.assign(backupError(`백업 복원을 되돌리지 못했습니다: ${formatError(error)} (rollback: ${rollbackErrors.join("; ")})`, 500), {
-        cause: error,
-      });
+    if (rollback.errors.length) {
+      const failure: BackupRollbackError = Object.assign(
+        backupError(`백업 복원을 되돌리지 못했습니다: ${formatError(error)} (rollback: ${rollback.errors.join("; ")})`, 500),
+        {
+          cause: error,
+          rollbackFailed: true as const,
+          rollbackErrors: rollback.errors,
+          possiblyModifiedKeys: rollback.failedKeys,
+        },
+      );
+      throw failure;
+    }
     throw error;
   }
   return { written, previous };
