@@ -17,6 +17,7 @@ import { Composer } from "./agent/composer";
 import { AgentMenu, ModeChip, AutoAcceptChip, StarButton, ModelPicker } from "./agent/controls";
 import { QueuedMessages } from "./agent/queued";
 import { SubagentsChip } from "./agent/subagents";
+import { AgentSideSheet } from "./agent/sideSheet";
 import { cachedTimeline, loadTimeline } from "../timelineCache";
 import { lazyNamed } from "../lazy";
 
@@ -198,6 +199,21 @@ export function AgentPage({
 
   const bucket = agent ? bucketOf(agent) : "idle";
 
+  const toggleTerminal = () => (!showTerminal ? setShowTerminal(true) : phone ? setTermBehind(termFull) : void closeTerm.ask());
+  const termButton = agent?.workspaceId ? (
+    <button
+      type="button"
+      className={`pane-icon ${(phone ? termFull : showTerminal) ? "on" : ""}`}
+      title={phone ? (termFull ? "채팅으로" : "터미널") : showTerminal ? "터미널 닫기" : "터미널"}
+      aria-label="터미널"
+      aria-pressed={phone ? termFull : showTerminal}
+      onClick={toggleTerminal}
+    >
+      <PaneIcon name="terminal" />
+      <TerminalCount hostId={hostId} workspaceId={agent.workspaceId} />
+    </button>
+  ) : null;
+  const archived = () => (variant === "pane" ? (location.hash = closeHref ?? href({ page: "dashboard" })) : navigate({ page: "dashboard" }));
   const shown = useMemo(() => shownImages(rows), [rows]);
   // Images in replies load from this agent's working folder.
   const imageSource = useMemo(() => (agent?.cwd ? { hostId, agentId, cwd: agent.cwd } : null), [hostId, agentId, agent?.cwd]);
@@ -231,6 +247,25 @@ export function AgentPage({
             {agent ? <TurnTime agent={agent} fallback={formatAgo(agent.updatedAt, now)} /> : null}
           </div>
         </div>
+        {phone && agent ? (
+          <>
+            {/* While the terminal is open it stays one tap away, to go back to the chat. */}
+            {showTerminal ? termButton : null}
+            <AgentSideSheet
+              hostId={hostId}
+              agentId={agentId}
+              agent={agent}
+              favorite={(boards.favorites ?? []).includes(`${hostId}:${agentId}`)}
+              onArchived={archived}
+              actions={[
+                { key: "memo", label: "메모", icon: <PaneIcon name="memo" size={20} />, on: !!noteOf(boards, hostId, agentId), run: () => setNoteEditing(true) },
+                { key: "files", label: "파일", icon: <PaneIcon name="folder" size={20} />, on: showFiles, run: () => setShowFiles(!showFiles) },
+                ...(agent.workspaceId ? [{ key: "term", label: termFull ? "채팅으로" : "터미널", icon: <PaneIcon name="terminal" size={20} />, on: termFull, run: toggleTerminal }] : []),
+              ]}
+            />
+          </>
+        ) : null}
+        {phone && agent ? null : (
         <div className="pane-actions">
           {variant === "pane" ? paneControls : null}
           {agent ? <AutoAcceptChip agent={agent} /> : null}
@@ -269,17 +304,7 @@ export function AgentPage({
                 <TerminalCount hostId={hostId} workspaceId={agent.workspaceId} />
               </a>
             ) : (
-              <button
-                type="button"
-                className={`pane-icon ${(phone ? termFull : showTerminal) ? "on" : ""}`}
-                title={phone ? (termFull ? "채팅으로" : "터미널") : showTerminal ? "터미널 닫기" : "터미널"}
-                aria-label="터미널"
-                aria-pressed={phone ? termFull : showTerminal}
-                onClick={() => (!showTerminal ? setShowTerminal(true) : phone ? setTermBehind(termFull) : void closeTerm.ask())}
-              >
-                <PaneIcon name="terminal" />
-                <TerminalCount hostId={hostId} workspaceId={agent.workspaceId} />
-              </button>
+              termButton
             )
           ) : null}
           {agent ? <StarButton hostId={hostId} agentId={agentId} on={(boards.favorites ?? []).includes(`${hostId}:${agentId}`)} /> : null}
@@ -288,7 +313,7 @@ export function AgentPage({
               hostId={hostId}
               agentId={agentId}
               agent={agent}
-              onArchived={() => (variant === "pane" ? (location.hash = closeHref ?? href({ page: "dashboard" })) : navigate({ page: "dashboard" }))}
+              onArchived={archived}
             />
           ) : null}
           {variant === "pane" ? (
@@ -299,6 +324,7 @@ export function AgentPage({
             </>
           ) : null}
         </div>
+        )}
         {/* Its own corner: top right of the title row, also when the buttons wrap to a second row. */}
         {variant === "pane" ? (
           <a className="pane-icon pane-close" href={closeHref ?? href({ page: "dashboard" })} title="닫기" aria-label="닫기">

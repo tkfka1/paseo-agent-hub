@@ -151,6 +151,8 @@ export default async function ({ p, w, h, label, dark }) {
       await v.route("**/subagents/s1/timeline*", (r) => r.fulfill({ json: { entries: [{ seq: 1, timestamp: new Date().toISOString(), item: { type: "user_message", text: "파일 세 개를 읽어라" } }, { seq: 2, timestamp: new Date().toISOString(), item: { type: "assistant_message", text: "세 파일을 읽었습니다" } }], hasOlder: false, error: null } }));
       await v.goto(B + "/"); await v.waitForSelector(".app-shell");
       await v.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+      // On a phone the chips are in the ⋯ sheet.
+      if (w < 700) { await v.waitForSelector(".agent-more-phone"); await v.locator(".agent-more-phone").click(); }
       const chip = v.locator(".subagents-chip");
       await chip.waitFor({ timeout: 15_000 });
       assert((await chip.getAttribute("aria-label")).includes("1개"), "chip counts subagents");
@@ -285,7 +287,7 @@ export default async function ({ p, w, h, label, dark }) {
       await p.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
       await p.waitForSelector(".msg.assistant", { timeout: 15_000 });
       const before = await p.locator(".msg.assistant").count();
-      await p.locator(".agent-page button[aria-label='더 보기'], .agent-page button[aria-haspopup='menu'][title*='더']").first().click();
+      await p.locator(".agent-page .agent-more-phone, .agent-page button[aria-label='더 보기']").first().click();
       await p.locator("[role='menuitem']:text-is('다시 로드')").click();
       await p.waitForTimeout(3000);
       assert(!(await p.locator(".agent-menu-error").count()), `error: ${await p.locator(".agent-menu-error").innerText().catch(() => "")}`);

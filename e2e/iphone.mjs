@@ -53,9 +53,11 @@ if (wk) {
         });
         await t.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
         await t.waitForSelector(".msg.assistant", { timeout: 15_000 });
-        const btn = t.locator(".agent-head button[aria-label='터미널']");
-        await btn.click();
+        // The terminal opens from the ⋯ sheet; while it is open its button stays in the title row.
+        await t.locator(".agent-more-phone").click();
+        await t.locator(".side-action", { hasText: "터미널" }).click();
         await t.waitForSelector(".terminal-panel");
+        const btn = t.locator(".agent-head button[aria-label='터미널']");
         const shown = (sel) => t.locator(sel).first().evaluate((el) => el.getBoundingClientRect().height > 0).catch(() => false);
         const full = await t.evaluate(() => ({ panel: document.querySelector(".terminal-panel")?.getBoundingClientRect().height ?? 0, vh: innerHeight }));
         assert((await shown(".terminal-panel")) && !(await shown(".timeline")) && !(await shown(".composer")), "chat and message box hidden while the terminal is open");
@@ -104,6 +106,32 @@ if (wk) {
         await btn.click();
         assert(await shown(".terminal-panel"), "and comes back");
         await tc.close();
+      });
+      if (agents.length && scale === 1) await check(`${name}: the header's buttons are in a ⋯ sheet from the right, and the title has its row to itself`, async () => {
+        const sc = await wk.newContext({ storageState, ...d, locale: "ko-KR" });
+        const s = await sc.newPage();
+        await s.goto(B + `/#/agent/${agents[0].hostId}/${agents[0].agentId}`);
+        await s.waitForSelector(".msg.assistant", { timeout: 15_000 });
+        assert(!(await s.locator(".agent-head .pane-actions").count()), "no second row of buttons");
+        const row = await s.evaluate(() => { const t = document.querySelector(".agent-head-main").getBoundingClientRect(), m = document.querySelector(".agent-more-phone").getBoundingClientRect(); return { sameRow: m.top < t.bottom, right: Math.round(innerWidth - m.right) }; });
+        assert(row.sameRow && row.right <= 24, `⋯ at the end of the title row: ${JSON.stringify(row)}`);
+        await s.locator(".agent-more-phone").click();
+        await s.waitForSelector(".side-sheet");
+        await s.waitForTimeout(400); // slides in
+        const box = await s.locator(".side-sheet").boundingBox();
+        assert(Math.abs(box.x + box.width - d.viewport.width) <= 1 && box.height >= d.viewport.height - 2, `from the right, full height: ${JSON.stringify(box)}`);
+        const text = await s.locator(".side-sheet").innerText();
+        for (const want of ["메모", "파일", "터미널", "즐겨찾기", "다시 로드", "에이전트 ID"]) assert(text.includes(want), `missing ${want}: ${text.slice(0, 200)}`);
+        if (process.env.E2E_SHOTS) await s.screenshot({ path: `${process.env.E2E_SHOTS}/side-sheet-${name.replace(/\s/g, "-")}.png` });
+        await s.mouse.click(20, d.viewport.height / 2);
+        await s.waitForTimeout(250);
+        assert(!(await s.locator(".side-sheet").count()), "a tap outside closes it");
+        // A choice closes it and does the thing.
+        await s.locator(".agent-more-phone").click();
+        await s.locator(".side-action", { hasText: "파일" }).click();
+        await s.waitForSelector(".files-panel");
+        assert(!(await s.locator(".side-sheet").count()), "the sheet closed after 파일");
+        await sc.close();
       });
       if (agents.length && scale === 1) await check(`${name}: a long question keeps 답하기 and the message box on screen`, async () => {
         const qc = await wk.newContext({ storageState, ...d, locale: "ko-KR" });

@@ -20,16 +20,45 @@ export function AgentMenu({
   onArchived: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useMenu(open, () => setOpen(false), { inside: [ref], menu: list, trigger: btn });
+  return (
+    <div className="agent-menu" ref={ref}>
+      <button ref={btn} type="button" className="pane-icon" aria-label="더 보기" title="더 보기" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <MoreIcon />
+      </button>
+      {open ? (
+        <div ref={list} className="agent-menu-list" role="menu" aria-label="더 보기">
+          <AgentMenuItems hostId={hostId} agentId={agentId} agent={agent} onArchived={onArchived} onDone={() => setOpen(false)} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function MoreIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="19" cy="12" r="1.8" />
+    </svg>
+  );
+}
+
+/** What 더 보기 holds: options, stop, reload, archive, and facts about the agent (also in the phone's side sheet). */
+export function AgentMenuItems({ hostId, agentId, agent, onArchived, onDone }: { hostId: string; agentId: string; agent: Agent; onArchived: () => void; onDone: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
   const run = async (fn: () => Promise<unknown>, closeAfter = true) => {
     setBusy(true);
     setError(null);
     try {
       await fn();
-      if (closeAfter) setOpen(false);
+      if (closeAfter) onDone();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -38,118 +67,104 @@ export function AgentMenu({
   };
   const [stats, setStats] = useState<Awaited<ReturnType<typeof api.stats>> | null>(null);
   useEffect(() => {
-    if (open) api.stats(hostId, agentId).then(setStats).catch(() => setStats(null));
-  }, [open, hostId, agentId]);
+    api.stats(hostId, agentId).then(setStats).catch(() => setStats(null));
+  }, [hostId, agentId]);
   const when = (iso: string | null | undefined) =>
     iso ? new Date(iso).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
   const running = agent.status === "running" || agent.status === "initializing";
-  const btn = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  useMenu(open, () => setOpen(false), { inside: [ref], menu: list, trigger: btn });
   return (
-    <div className="agent-menu" ref={ref}>
-      <button ref={btn} type="button" className="pane-icon" aria-label="더 보기" title="더 보기" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
-          <circle cx="5" cy="12" r="1.8" />
-          <circle cx="12" cy="12" r="1.8" />
-          <circle cx="19" cy="12" r="1.8" />
-        </svg>
-      </button>
-      {open ? (
-        <div ref={list} className="agent-menu-list" role="menu" aria-label="더 보기">
-          {(agent.toggles ?? []).filter((t) => t.key !== "auto_accept").length ? (
-            <>
-              <div className="agent-menu-label">옵션</div>
-              {(agent.toggles ?? [])
-                .filter((t) => t.key !== "auto_accept")
-                .map((t) => (
-                  <button
-                    key={t.key}
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={t.on}
-                    disabled={busy}
-                    title={t.description ?? undefined}
-                    onClick={() => void run(() => api.setOptions(hostId, agentId, { [t.key]: !t.on }), false)}
-                  >
-                    <span className="check">{t.on ? "✓" : ""}</span>
-                    {t.label}
-                  </button>
-                ))}
-              <div className="agent-menu-sep" />
-            </>
-          ) : null}
-          {running ? (
-            <button type="button" role="menuitem" disabled={busy} onClick={() => void run(() => api.stop(hostId, agentId))}>
-              <span className="check" />
-              작업 멈추기
-            </button>
-          ) : null}
-          {!agent.archivedAt ? (
-            <button
-              type="button"
-              role="menuitem"
-              disabled={busy}
-              title="제공자 세션을 지금 설정으로 다시 엽니다. 대화는 그대로이고, 작업 중이면 멈춥니다."
-              onClick={() => void run(() => api.reload(hostId, agentId))}
-            >
-              <span className="check" />
-              다시 로드
-            </button>
-          ) : null}
-          {!agent.archivedAt ? (
-            confirm ? (
-              <div className="agent-menu-confirm">
-                <span>보관할까요?</span>
-                <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api.archive(hostId, agentId).then(onArchived))}>
-                  보관
-                </button>
-                <button type="button" onClick={() => setConfirm(false)}>
-                  취소
-                </button>
-              </div>
-            ) : (
-              <button type="button" role="menuitem" className="danger" onClick={() => setConfirm(true)}>
-                <span className="check" />
-                보관하기
+    <>
+      {(agent.toggles ?? []).filter((t) => t.key !== "auto_accept").length ? (
+        <>
+          <div className="agent-menu-label">옵션</div>
+          {(agent.toggles ?? [])
+            .filter((t) => t.key !== "auto_accept")
+            .map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={t.on}
+                disabled={busy}
+                title={t.description ?? undefined}
+                onClick={() => void run(() => api.setOptions(hostId, agentId, { [t.key]: !t.on }), false)}
+              >
+                <span className="check">{t.on ? "✓" : ""}</span>
+                {t.label}
               </button>
-            )
-          ) : null}
-          {error ? <div className="error small agent-menu-error">{error}</div> : null}
+            ))}
           <div className="agent-menu-sep" />
-          <dl className="agent-info">
-            <dt>에이전트 ID</dt>
-            <dd className="mono agent-id">
-              <InlineCode text={agent.id} />
-            </dd>
-            <dt>만든 때</dt>
-            <dd>{when(agent.createdAt)}</dd>
-            <dt>마지막 메시지</dt>
-            <dd>{when(agent.lastUserMessageAt ?? agent.updatedAt)}</dd>
-            {stats ? (
-              <>
-                <dt>대화</dt>
-                <dd>
-                  보냄 {stats.messages}{stats.partial ? "+" : ""} · 답 {stats.replies} · 도구 {stats.tools}
-                </dd>
-              </>
-            ) : null}
-            <dt>경로</dt>
-            <dd className="mono" title={agent.cwd}>
-              {agent.cwd}
-            </dd>
-            {agent.lastError ? (
-              <>
-                <dt>마지막 오류</dt>
-                <dd className="error" title={agent.lastError}>
-                  {agent.lastError}
-                </dd>
-              </>
-            ) : null}
-          </dl>
-        </div>
+        </>
       ) : null}
-    </div>
+      {running ? (
+        <button type="button" role="menuitem" disabled={busy} onClick={() => void run(() => api.stop(hostId, agentId))}>
+          <span className="check" />
+          작업 멈추기
+        </button>
+      ) : null}
+      {!agent.archivedAt ? (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={busy}
+          title="제공자 세션을 지금 설정으로 다시 엽니다. 대화는 그대로이고, 작업 중이면 멈춥니다."
+          onClick={() => void run(() => api.reload(hostId, agentId))}
+        >
+          <span className="check" />
+          다시 로드
+        </button>
+      ) : null}
+      {!agent.archivedAt ? (
+        confirm ? (
+          <div className="agent-menu-confirm">
+            <span>보관할까요?</span>
+            <button type="button" className="danger" disabled={busy} onClick={() => void run(() => api.archive(hostId, agentId).then(onArchived))}>
+              보관
+            </button>
+            <button type="button" onClick={() => setConfirm(false)}>
+              취소
+            </button>
+          </div>
+        ) : (
+          <button type="button" role="menuitem" className="danger" onClick={() => setConfirm(true)}>
+            <span className="check" />
+            보관하기
+          </button>
+        )
+      ) : null}
+      {error ? <div className="error small agent-menu-error">{error}</div> : null}
+      <div className="agent-menu-sep" />
+      <dl className="agent-info">
+        <dt>에이전트 ID</dt>
+        <dd className="mono agent-id">
+          <InlineCode text={agent.id} />
+        </dd>
+        <dt>만든 때</dt>
+        <dd>{when(agent.createdAt)}</dd>
+        <dt>마지막 메시지</dt>
+        <dd>{when(agent.lastUserMessageAt ?? agent.updatedAt)}</dd>
+        {stats ? (
+          <>
+            <dt>대화</dt>
+            <dd>
+              보냄 {stats.messages}{stats.partial ? "+" : ""} · 답 {stats.replies} · 도구 {stats.tools}
+            </dd>
+          </>
+        ) : null}
+        <dt>경로</dt>
+        <dd className="mono" title={agent.cwd}>
+          {agent.cwd}
+        </dd>
+        {agent.lastError ? (
+          <>
+            <dt>마지막 오류</dt>
+            <dd className="error" title={agent.lastError}>
+              {agent.lastError}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+    </>
   );
 }
 
@@ -170,8 +185,6 @@ function useModes(hostId: string, agent: Agent, enabled: boolean) {
 /** Current permission mode as a small chip; click to switch. */
 export function ModeChip({ hostId, agent }: { hostId: string; agent: Agent }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const modes = useModes(hostId, agent, true);
   const ref = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -188,33 +201,46 @@ export function ModeChip({ hostId, agent }: { hostId: string; agent: Agent }) {
       </button>
       {open ? (
         <div ref={list} className="agent-menu-list" role="menu" aria-label="권한 모드">
-          <div className="agent-menu-label">권한 모드</div>
-          {modes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={agent.currentModeId === m.id}
-              className={agent.currentModeId === m.id ? "active" : ""}
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                setError(null);
-                api
-                  .setMode(hostId, agent.id, m.id)
-                  .then(() => setOpen(false))
-                  .catch((e) => setError((e as Error).message))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              <span className="check">{agent.currentModeId === m.id ? "✓" : ""}</span>
-              {m.label ?? m.name ?? m.id}
-            </button>
-          ))}
-          {error ? <div className="error small agent-menu-error">{error}</div> : null}
+          <ModeItems hostId={hostId} agent={agent} onDone={() => setOpen(false)} />
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The permission modes to pick from (the chip's menu, and the phone's side sheet). */
+export function ModeItems({ hostId, agent, onDone }: { hostId: string; agent: Agent; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const modes = useModes(hostId, agent, true);
+  if (!modes.length) return null;
+  return (
+    <>
+      <div className="agent-menu-label">권한 모드</div>
+      {modes.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          role="menuitemradio"
+          aria-checked={agent.currentModeId === m.id}
+          className={agent.currentModeId === m.id ? "active" : ""}
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            api
+              .setMode(hostId, agent.id, m.id)
+              .then(onDone)
+              .catch((e) => setError((e as Error).message))
+              .finally(() => setBusy(false));
+          }}
+        >
+          <span className="check">{agent.currentModeId === m.id ? "✓" : ""}</span>
+          {m.label ?? m.name ?? m.id}
+        </button>
+      ))}
+      {error ? <div className="error small agent-menu-error">{error}</div> : null}
+    </>
   );
 }
 
