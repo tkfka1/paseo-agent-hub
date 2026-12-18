@@ -4,30 +4,7 @@ import { readFileSync } from "node:fs";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("CodeQL workflow pins verified commit SHAs, persists no credentials and scopes permissions", () => {
-  const workflow = read(".github/workflows/codeql.yml");
-  const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((match) => match[1]);
-  assert.ok(uses.length >= 3);
-  for (const action of uses) assert.match(action, /@[0-9a-f]{40}$/, `${action} must be pinned to a full commit SHA`);
-  assert.ok(uses.some((action) => action.startsWith("actions/checkout@11d5960a326750d5838078e36cf38b85af677262")));
-  const init = uses.find((action) => action.startsWith("github/codeql-action/init@"));
-  const analyze = uses.find((action) => action.startsWith("github/codeql-action/analyze@"));
-  assert.ok(init && analyze);
-  assert.equal(init.split("@")[1], analyze.split("@")[1], "init and analyze use the same upstream commit");
-  assert.match(workflow, /persist-credentials:\s*false/);
-  assert.match(workflow, /\nconcurrency:\n/);
-  const [topLevel, jobs] = workflow.split(/\njobs:\n/);
-  assert.match(topLevel, /\npermissions:\n  contents: read/);
-  assert.doesNotMatch(topLevel, /security-events:\s*write/, "write permission is scoped to the analyze job");
-  assert.match(jobs, /permissions:\n      actions: read\n      contents: read\n      security-events: write/);
-  assert.match(
-    jobs,
-    /if:.*github\.event_name != 'pull_request'.*github\.event\.pull_request\.head\.repo\.full_name == github\.repository.*github\.actor != 'dependabot\[bot\]'/,
-    "fork and Dependabot PRs with read-only tokens skip the upload-capable CodeQL job",
-  );
-  assert.doesNotMatch(workflow, /@v\d+\b/, "no mutable action tags");
-});
-
+// No GitHub Actions in this repository: the workflow checks went with the workflows.
 test("deploy alerts stay in sync with MONITORING canonical rules and use bounded labels", () => {
   const alerts = read("deploy/alerts.example.yml");
   const monitoring = read("docs/robustness/MONITORING.md");

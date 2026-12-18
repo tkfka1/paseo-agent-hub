@@ -215,7 +215,8 @@ test("uncaughtException is logged safely and uses the fatal shutdown path with e
   }
 });
 
-test("audit strict flush failure during shutdown exits non-zero", async () => {
+// Made read-only with chmod: root writes anyway, so the failure cannot be caused as root.
+test("audit strict flush failure during shutdown exits non-zero", { skip: process.getuid?.() === 0 ? "root ignores the read-only folder" : false }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "hub-index-audit-"));
   const dataDir = join(dir, "data");
   const backupDir = join(dir, "backups");

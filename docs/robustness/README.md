@@ -1,5 +1,7 @@
 # 강건성 작업 노트
 
+> 이 저장소는 GitHub Actions를 쓰지 않아서 아래에 적힌 `.github/workflows/*`(CI, Nightly, DAST, CodeQL)는 머지할 때 뺐다. 같은 검사는 로컬에서 `npm run typecheck`, `npm test`, `npm run test:e2e`, `npm run test:mutation`, `npm run audit`, `npm run drill:restore`로 돌린다.
+
 1~8단계 강건성 작업 결과와 앞으로의 순서를 정리한다.
 
 ## 1단계에서 한 일
