@@ -2,7 +2,7 @@ import * as webpush from "web-push";
 import type { HostManager } from "./hostManager.js";
 import { questionText, type AgentView } from "./views.js";
 import { RestoreGate } from "./restoreGate.js";
-import type { Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 type Subscription = webpush.PushSubscription & { createdAt: string; label?: string };
 type Vapid = { publicKey: string; privateKey: string };
@@ -34,6 +34,7 @@ export class Notifier {
   private allow: (kind: AlertKind) => boolean = () => true;
   /** Bumped on restore so sends/cleanup started before it cannot write the restored subscription list. */
   private generation = 0;
+  private pushQueue: Promise<void> = Promise.resolve();
 
   /** Whether this kind of alert is switched on (hub settings). */
   allows(kind: AlertKind): boolean {
@@ -84,9 +85,19 @@ export class Notifier {
   /** Reloads VAPID keys and subscriptions and re-applies the keys to web-push (used after a restore). */
   async reload(): Promise<void> {
     this.generation += 1;
+    await this.pushQueue;
     await this.loadVapid();
     this.subs = (await this.storage.get<Subscription[]>("push")) ?? [];
     this.clearTransient();
+  }
+
+  private queuePush<T>(fn: () => Promise<T>): Promise<T> {
+    const operation = this.pushQueue.then(fn);
+    this.pushQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
   }
 
   get publicKey(): string {
@@ -94,20 +105,24 @@ export class Notifier {
   }
 
   subscribe(sub: webpush.PushSubscription, label?: string): Promise<void> {
-    return this.gate.run(async () => {
-      const next = this.subs.filter((s) => s.endpoint !== sub.endpoint);
-      next.push({ ...sub, createdAt: new Date().toISOString(), ...(label ? { label: label.slice(0, 80) } : {}) });
-      await this.storage.set("push", next);
-      this.subs = next;
-    });
+    return this.gate.run(() =>
+      this.queuePush(async () => {
+        const next = this.subs.filter((s) => s.endpoint !== sub.endpoint);
+        next.push({ ...sub, createdAt: new Date().toISOString(), ...(label ? { label: label.slice(0, 80) } : {}) });
+        await commitStorageWrite("push subscription write", () => this.storage.set("push", next), this.log);
+        this.subs = next;
+      }),
+    );
   }
 
   unsubscribe(endpoint: string): Promise<void> {
-    return this.gate.run(async () => {
-      const next = this.subs.filter((s) => s.endpoint !== endpoint);
-      await this.storage.set("push", next);
-      this.subs = next;
-    });
+    return this.gate.run(() =>
+      this.queuePush(async () => {
+        const next = this.subs.filter((s) => s.endpoint !== endpoint);
+        await commitStorageWrite("push subscription write", () => this.storage.set("push", next), this.log);
+        this.subs = next;
+      }),
+    );
   }
 
   has(endpoint: string): boolean {
@@ -161,12 +176,14 @@ export class Notifier {
       }),
     );
     if (gone.length) {
-      const write = this.gate.runIfOpen(async () => {
-        if (generation !== this.generation) return;
-        const next = this.subs.filter((s) => !gone.includes(s.endpoint));
-        await this.storage.set("push", next);
-        this.subs = next;
-      });
+      const write = this.gate.runIfOpen(() =>
+        this.queuePush(async () => {
+          if (generation !== this.generation) return;
+          const next = this.subs.filter((s) => !gone.includes(s.endpoint));
+          await commitStorageWrite("push subscription cleanup write", () => this.storage.set("push", next), this.log);
+          this.subs = next;
+        }),
+      );
       if (write) await write;
     }
     return delivered;

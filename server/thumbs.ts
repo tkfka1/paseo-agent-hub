@@ -1,5 +1,5 @@
 import { RestoreGate } from "./restoreGate.js";
-import type { Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 /** What the conversation view shows for a file attached to a message: its name, size and kind. */
 export type AttachedFile = { fileName: string; size: number; mimeType: string };
@@ -15,6 +15,7 @@ export class ThumbStore {
     private readonly storage: Storage,
     private readonly max = 300,
     private readonly gate: RestoreGate = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
   ) {}
 
   async load(): Promise<void> {
@@ -27,22 +28,22 @@ export class ThumbStore {
     const drop = this.index.slice(0, Math.max(0, this.index.length - this.max));
     this.index = this.index.slice(drop.length);
     for (const id of drop) {
-      await this.storage.set(`thumb-${id}`, null);
-      await this.storage.set(`files-${id}`, null);
+      await commitStorageWrite(`thumb cleanup write for ${id}`, () => this.storage.set(`thumb-${id}`, null), this.warn);
+      await commitStorageWrite(`files cleanup write for ${id}`, () => this.storage.set(`files-${id}`, null), this.warn);
     }
-    await this.storage.set("thumbs-index", this.index);
+    await commitStorageWrite("thumbs index write", () => this.storage.set("thumbs-index", this.index), this.warn);
   }
 
   put(messageId: string, thumbs: string[]): Promise<void> {
     return this.gate.run(async () => {
-      await this.storage.set(`thumb-${messageId}`, thumbs);
+      await commitStorageWrite("thumb write", () => this.storage.set(`thumb-${messageId}`, thumbs), this.warn);
       await this.touch(messageId);
     });
   }
 
   putFiles(messageId: string, files: AttachedFile[]): Promise<void> {
     return this.gate.run(async () => {
-      await this.storage.set(`files-${messageId}`, files);
+      await commitStorageWrite("files write", () => this.storage.set(`files-${messageId}`, files), this.warn);
       await this.touch(messageId);
     });
   }

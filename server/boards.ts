@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RestoreGate } from "./restoreGate.js";
-import type { Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 /** A user-made group ("board") that agents and workspaces can be mapped into. */
 export interface BoardGroup {
@@ -44,6 +44,7 @@ export class BoardStore {
   constructor(
     private readonly storage: Storage,
     private readonly gate: RestoreGate = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
   ) {}
 
   async load(): Promise<Boards> {
@@ -212,6 +213,6 @@ export class BoardStore {
   }
 
   private async save(): Promise<void> {
-    await this.storage.set("boards", this.boards);
+    await commitStorageWrite("boards write", () => this.storage.set("boards", this.boards), this.warn);
   }
 }

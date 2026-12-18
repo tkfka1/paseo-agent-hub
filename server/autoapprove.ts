@@ -4,7 +4,7 @@ import type { HostManager } from "./hostManager.js";
 import type { AgentView } from "./views.js";
 import type { BoardStore } from "./boards.js";
 import { RestoreGate } from "./restoreGate.js";
-import { isCommittedWriteError, type Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 import {
   hasPathTraversal,
   hasUnsafeShellChars,
@@ -449,12 +449,9 @@ export class AutoApprover {
   private async persistRules(nextRules: AutoRule[], generation: number): Promise<void> {
     // Persist first; only commit in-memory state after the durable write succeeds.
     this.assertCurrentGeneration(generation);
-    try {
-      await this.storage.set("autoApprove", cloneRules(nextRules));
-    } catch (error) {
-      if (!isCommittedWriteError(error)) throw error;
-      this.warnSafe("auto-approve rule write was committed but directory sync failed", { error: formatError(error) });
-    }
+    await commitStorageWrite("auto-approve rule write", () => this.storage.set("autoApprove", cloneRules(nextRules)), (msg, extra) =>
+      this.warnSafe(msg, extra),
+    );
     this.assertCurrentGeneration(generation);
   }
 
@@ -725,7 +722,9 @@ export class AutoApprover {
       const run = this.logQueue.then(async () => {
         // A restore/reload supersedes any log save started before it.
         if (generation !== this.generation) return;
-        await this.storage.set("autoApproveLog", snapshot);
+        await commitStorageWrite("auto-approve log write", () => this.storage.set("autoApproveLog", snapshot), (msg, extra) =>
+          this.warnSafe(msg, extra),
+        );
       });
       this.logQueue = run.then(
         () => undefined,

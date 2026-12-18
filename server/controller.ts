@@ -18,7 +18,7 @@ import { tailOf } from "./hostOps.js";
 import type { HostManager } from "./hostManager.js";
 import { questionText, quotaOf, type AgentView } from "./views.js";
 import { RestoreGate } from "./restoreGate.js";
-import type { Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
 
 /** The fields of a pending permission the controller reads. */
@@ -51,6 +51,7 @@ export class FavoritesController {
   private last = new Map<string, string>();
   /** Bumped on reload so in-flight controller work does not mutate restored state. */
   private generation = 0;
+  private configQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly manager: HostManager,
@@ -59,6 +60,7 @@ export class FavoritesController {
     private readonly storage?: Storage,
     private readonly records?: RecordStore,
     private readonly gate: RestoreGate = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
   ) {}
 
   private clearTransient(): void {
@@ -94,6 +96,7 @@ export class FavoritesController {
 
   /** Restores what was waiting and the log (they survive restarts and deploys) and the settings. */
   async load(): Promise<void> {
+    await this.configQueue;
     await this.readState();
   }
 
@@ -101,6 +104,7 @@ export class FavoritesController {
   async reload(): Promise<void> {
     this.generation += 1;
     this.clearTransient();
+    await this.configQueue;
     await this.readState();
     this.onChange();
   }
@@ -125,12 +129,19 @@ export class FavoritesController {
     return structuredClone(this.config);
   }
   setConfig(patch: Partial<FavoritesConfig>): Promise<FavoritesConfig> {
-    return this.gate.run(async () => {
-      const next = { ...this.config, ...patch };
-      await this.storage?.set(CONFIG_KEY, next);
-      this.config = next;
-      this.onChange();
-      return this.getConfig();
+    return this.gate.run(() => {
+      const operation = this.configQueue.then(async () => {
+        const next = { ...this.config, ...patch };
+        if (this.storage) await commitStorageWrite("controller config write", () => this.storage!.set(CONFIG_KEY, next), this.warn);
+        this.config = next;
+        this.onChange();
+        return this.getConfig();
+      });
+      this.configQueue = operation.then(
+        () => undefined,
+        () => undefined,
+      );
+      return operation;
     });
   }
 

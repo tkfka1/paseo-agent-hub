@@ -17,12 +17,12 @@
   - 로그는 저장 전 스냅샷을 만들고 직렬 저장; 승인 성공 후 로그 저장 실패는 중복 승인하지 않음. 재로드 세대(generation)로 이전 승인 완료가 복원된 로그를 덮어쓰지 못하게 함.
   - 규칙 ID는 전체 UUID. 셸 접두어는 원본 검증 후 공백 정규화하며, 셸 도구가 아니면 접두어를 거부. 접두어는 인자 샌드박스가 아님을 문서화.
 - `server/storage.ts`:
-  - `FileStorage`: 호출 즉시 스냅샷/직렬화, 키별 쓰기·삭제 순서 보장, `wx` 고유 임시 파일 + 파일 fsync + 원자적 rename + (지원 플랫폼) 디렉터리 fsync, 실패 시 임시 파일 정리 오류도 보고, 시작 시 1시간 넘은 임시 파일 정리, 디렉터리 0700/파일 0600. rename 성공 후 디렉터리 fsync 실패는 이미 커밋된 쓰기임을 `committed: true` 오류로 구분해 보고.
+  - `FileStorage`: 호출 즉시 스냅샷/직렬화, 키별 쓰기·삭제 순서 보장, `wx` 고유 임시 파일 + 파일 fsync + 원자적 rename + (지원 플랫폼) 디렉터리 fsync, 실패 시 임시 파일 정리 오류도 보고, 시작 시 1시간 넘은 임시 파일 정리, 디렉터리 0700/파일 0600. rename·삭제 성공 후 디렉터리 fsync 실패는 이미 커밋된 변경임을 `committed: true` 오류로 구분해 보고, 이를 받는 서비스는 경고 후 메모리/라이브 상태를 커밋된 값에 맞춰 계속 진행.
   - 모든 백엔드에 `delete` 계약 추가(백업 롤백에 사용).
 - `server/backup.ts` + `scripts/restore-drill.ts` + `server/restore.ts`:
   - `parseBackup`/`importBackup`이 전체 백업 봉투와 모든 키의 구조 스키마를 검증(알 수 없는 키·null·배열/형식 오류 거부, `autoApproveLog`·`automation-sent` 포함). `autoApprove`는 구조만 검증하므로 이전 릴리스의 정책 위반 레거시 규칙도 백업 복원과 export→import 왕복이 가능하고, `AutoApprover` 로드/재로드가 경고와 함께 정규화/제외.
   - 이전 값 스냅샷 후 실패 시 역순 롤백(신규 키는 `delete`, `committed: true`로 보고된 키도 롤백 대상에 포함), 롤백 실패도 오류에 포함. 디렉터리 백업 파일은 rename 후 fsync 실패를 경고로 노출하고 파일은 유지.
-  - HTTP 복원은 공유 복원 게이트로 새 변경 요청을 막고 진행 중 저장을 배수한 뒤, 호스트 연결 중지→가져오기→모든 상태 서비스 저장소 재로드→호스트 재연결 순서로 진행(실패 시에도 재연결). 재로드 대상: boards/records/thumbs, held/turns(이벤트 발행), 설정/알림 필터, notifier(VAPID·구독·`setVapidDetails`), autoApprover(규칙·로그·handled·타이머), automation(config·sent·알림), favorites controller(config·pending·log·알림), manager 재연결. 복원 중 이벤트성 held/turns 저장은 폐기하고, 서비스/HTTP 변경은 복원 후 상태에 적용.
+  - HTTP 복원은 공유 복원 게이트로 새 변경 요청을 막고 진행 중 저장과 다단계 호스트/보드/컨트롤러/즐겨찾기 작업을 하나의 단위로 배수한 뒤, 호스트 연결 중지→가져오기→모든 상태 서비스 저장소 재로드→호스트 재연결 순서로 진행. 가져오기 후 재로드가 실패하면 가져온 키를 이전 값으로 되돌리고 모든 서비스를 복원 전 상태로 다시 로드하며, 원래 오류를 보존한다. 일관된 상태를 회복한 경우에만 호스트를 재연결하고 재연결 실패는 원래 오류를 덮지 않도록 기록한다. 재로드 대상: boards/records/thumbs, held/turns(이벤트 발행), 설정/알림 필터, notifier(VAPID·구독·`setVapidDetails`), autoApprover(규칙·로그·handled·타이머), automation(config·sent·알림), favorites controller(config·pending·log·알림), manager 재연결. 복원 중 이벤트성 held/turns 저장은 폐기하고, 서비스/HTTP 변경은 복원 후 상태에 적용.
   - 복원 드릴은 `sqlite::memory:`로 복원해 복호화된 비밀을 디스크에 쓰지 않고, 기대 키/기록 키/재추출 키와 값을 모두 비교. CLI는 `--help`를 stdout으로, 오류는 스택 없이 간결하게 출력하며 테스트에서 CLI를 직접 실행.
 - Stryker mutation testing: `stryker.conf.json`은 테스트 glob, HTML/JSON 리포트(`reports/mutation`), `thresholds.break: 65`를 사용하고 Nightly가 리포트를 artifact로 업로드. 현재 기준선은 813 뮤턴트 중 69.25%(killed 457 + timeout 106, survived 250)이며 자세한 내용은 `docs/robustness/mutation-baseline.md`.
 - CI/Nightly:

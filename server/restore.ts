@@ -1,6 +1,6 @@
-import type { AutoApprover } from "./autoapprove.js";
+import { formatError, type AutoApprover } from "./autoapprove.js";
 import type { Automation } from "./automation.js";
-import { importBackup } from "./backup.js";
+import { importBackupWithPrevious, rollbackImportedKeys } from "./backup.js";
 import type { BoardStore } from "./boards.js";
 import type { FavoritesController } from "./controller.js";
 import type { HostManager } from "./hostManager.js";
@@ -67,16 +67,34 @@ function prepareRestore(services: RestoreServices): void {
   services.controller.beginRestore();
 }
 
+async function reconnectHosts(services: RestoreServices, pendingError: { error: unknown } | null): Promise<void> {
+  try {
+    await services.manager.start();
+  } catch (startError) {
+    if (!pendingError) throw startError;
+    // Preserve the original restore error; report the reconnect failure without replacing it.
+    console.warn("[restore] host reconnect failed after restore error", {
+      error: formatError(startError),
+      original: formatError(pendingError.error),
+    });
+  }
+}
+
 async function reloadExclusive(services: RestoreServices, fn: () => Promise<void>): Promise<void> {
   const gate = services.gate ?? new RestoreGate();
   await gate.exclusive(
     async () => {
+      let failure: { error: unknown } | null = null;
       try {
+        // Stop again after draining: an in-flight shared operation may have reconnected a host
+        // while the restore was waiting for it to finish.
+        await services.manager.stop();
         await fn();
-      } finally {
-        // Reconnect even if one service reload failed, so a failed restore does not leave the hub offline.
-        await services.manager.start();
+      } catch (error) {
+        failure = { error };
       }
+      await reconnectHosts(services, failure);
+      if (failure) throw failure.error;
     },
     async () => {
       prepareRestore(services);
@@ -90,14 +108,46 @@ export async function restoreBackup(services: RestoreServices, input: unknown): 
   const gate = services.gate ?? new RestoreGate();
   return gate.exclusive(
     async () => {
+      let written: string[] = [];
+      let failure: { error: unknown } | null = null;
+      let consistent = true;
       try {
-        const written = await importBackup(services.storage, input);
-        await reloadServices(services);
-        return written;
-      } finally {
-        // Reconnect even if the import or a reload failed, so the hub does not stay offline.
-        await services.manager.start();
+        // Stop again after draining: an in-flight shared operation may have reconnected a host
+        // while the restore was waiting for it to finish.
+        await services.manager.stop();
+        const imported = await importBackupWithPrevious(services.storage, input);
+        written = imported.written;
+        try {
+          await reloadServices(services);
+        } catch (reloadError) {
+          failure = { error: reloadError };
+          // The import changed storage but services could not all load it. Put the pre-import
+          // values back and reload every service so memory and storage agree again before the
+          // gate reopens.
+          const rollbackErrors = await rollbackImportedKeys(services.storage, imported.previous);
+          if (rollbackErrors.length) {
+            console.warn("[restore] could not restore every pre-import key", {
+              errors: rollbackErrors,
+              original: formatError(reloadError),
+            });
+          }
+          try {
+            await reloadServices(services);
+          } catch (rollbackReloadError) {
+            consistent = false;
+            console.warn("[restore] failed to reload services after rollback", {
+              error: formatError(rollbackReloadError),
+              original: formatError(reloadError),
+            });
+          }
+        }
+      } catch (error) {
+        failure = { error };
       }
+      // Only reconnect hosts once services are known to match storage.
+      if (consistent) await reconnectHosts(services, failure);
+      if (failure) throw failure.error;
+      return written;
     },
     async () => {
       prepareRestore(services);

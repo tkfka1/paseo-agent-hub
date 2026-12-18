@@ -212,8 +212,33 @@ export function validateBackup(input: unknown): Backup {
   return { format: FORMAT, version: 1, createdAt: input.createdAt, data };
 }
 
+export interface BackupImport {
+  written: string[];
+  /** Values of the keys present in the backup before the import; used to roll the import back. */
+  previous: Map<string, unknown>;
+}
+
+async function rollbackEntries(storage: Storage, entries: Array<[string, unknown]>): Promise<string[]> {
+  const rollbackErrors: string[] = [];
+  for (const [key, old] of entries) {
+    try {
+      if (old === undefined) await storage.delete(key);
+      else await storage.set(key, old);
+    } catch (rollbackError) {
+      // A committed rollback write/delete already changed the key despite the sync failure.
+      if (!isCommittedWriteError(rollbackError)) rollbackErrors.push(`${key}: ${formatError(rollbackError)}`);
+    }
+  }
+  return rollbackErrors;
+}
+
+/** Reverts every key from an earlier import to the values captured before it. */
+export async function rollbackImportedKeys(storage: Storage, previous: ReadonlyMap<string, unknown>): Promise<string[]> {
+  return rollbackEntries(storage, [...previous.entries()].reverse());
+}
+
 /** Writes every key present in the backup transactionally (rolls back earlier keys on failure). */
-export async function importBackup(storage: Storage, input: unknown): Promise<string[]> {
+export async function importBackupWithPrevious(storage: Storage, input: unknown): Promise<BackupImport> {
   const backup = validateBackup(input);
   const present = KEYS.filter((key) => backup.data[key] !== undefined);
   const previous = new Map<BackupKey, unknown>();
@@ -232,23 +257,22 @@ export async function importBackup(storage: Storage, input: unknown): Promise<st
       written.push(key);
     }
   } catch (error) {
-    const rollbackErrors: string[] = [];
-    for (const key of [...written].reverse()) {
-      try {
-        const old = previous.get(key);
-        if (old === undefined) await storage.delete(key);
-        else await storage.set(key, old);
-      } catch (rollbackError) {
-        if (!isCommittedWriteError(rollbackError)) rollbackErrors.push(`${key}: ${formatError(rollbackError)}`);
-      }
-    }
+    const rollbackErrors = await rollbackEntries(
+      storage,
+      [...written].reverse().map((key): [string, unknown] => [key, previous.get(key)]),
+    );
     if (rollbackErrors.length)
       throw Object.assign(backupError(`백업 복원을 되돌리지 못했습니다: ${formatError(error)} (rollback: ${rollbackErrors.join("; ")})`, 500), {
         cause: error,
       });
     throw error;
   }
-  return written;
+  return { written, previous };
+}
+
+/** Writes every key present in the backup transactionally (rolls back earlier keys on failure). */
+export async function importBackup(storage: Storage, input: unknown): Promise<string[]> {
+  return (await importBackupWithPrevious(storage, input)).written;
 }
 
 async function s3Client(target: S3Target) {

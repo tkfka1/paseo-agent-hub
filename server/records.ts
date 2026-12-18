@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { RestoreGate } from "./restoreGate.js";
-import type { Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 export interface Note {
   id: string;
@@ -96,6 +96,7 @@ export class RecordStore {
     private readonly storage: Storage,
     private readonly changed: (kind: RecordKind) => void = () => {},
     private readonly gate: RestoreGate = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
   ) {}
 
   async load(): Promise<void> {
@@ -115,8 +116,9 @@ export class RecordStore {
     const run = this.chain.then(async () => {
       const before = kind === "wiki" ? JSON.stringify(this.history) : "";
       const out = fn();
-      await this.storage.set(RECORD_KEYS[kind], this.doc[kind]);
-      if (kind === "wiki" && JSON.stringify(this.history) !== before) await this.storage.set(WIKI_HISTORY_KEY, this.history);
+      await commitStorageWrite(`records ${kind} write`, () => this.storage.set(RECORD_KEYS[kind], this.doc[kind]), this.warn);
+      if (kind === "wiki" && JSON.stringify(this.history) !== before)
+        await commitStorageWrite("records wiki history write", () => this.storage.set(WIKI_HISTORY_KEY, this.history), this.warn);
       this.changed(kind);
       return out;
     });

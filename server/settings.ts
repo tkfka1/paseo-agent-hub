@@ -1,5 +1,5 @@
 import { RestoreGate } from "./restoreGate.js";
-import { isCommittedWriteError, type Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 export type HubAlertKind = "permission" | "finished" | "error" | "updates";
 
@@ -58,12 +58,7 @@ export class HubSettingsStore {
         const next = HubSettingsStore.normalize({
           notify: { ...this.settings.notify, ...(patch.notify ?? {}) },
         });
-        try {
-          await this.storage.set("settings", next);
-        } catch (error) {
-          if (!isCommittedWriteError(error)) throw error;
-          this.warn?.("settings write was committed but directory sync failed", { error: (error as Error).message });
-        }
+        await commitStorageWrite("settings write", () => this.storage.set("settings", next), this.warn);
         this.settings = next;
         const value = this.get();
         this.onChange?.(value);

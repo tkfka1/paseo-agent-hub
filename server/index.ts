@@ -55,9 +55,10 @@ const storage = await openStorage({
 });
 app.log.info({ storage: storage.kind, encrypted: Boolean(config.encryptionKey) }, "storage ready");
 const restoreGate = new RestoreGate();
-const manager = new HostManager(new HostStore(storage, restoreGate));
-const boards = new BoardStore(storage, restoreGate);
-const thumbs = new ThumbStore(storage, 300, restoreGate);
+const warn = (msg: string, extra?: object) => app.log.warn(extra ?? {}, msg);
+const manager = new HostManager(new HostStore(storage, restoreGate, warn), restoreGate);
+const boards = new BoardStore(storage, restoreGate, warn);
+const thumbs = new ThumbStore(storage, 300, restoreGate, warn);
 
 const localUsage = new LocalUsage(() => manager.hosts(), (id) => manager.connection(id));
 localUsage.start();
@@ -162,9 +163,9 @@ app.get("/healthz", async () => ({ ok: true, storage: storage.kind, keepAlive: (
 await authRoutes(app, { auth, storage });
 
 // ---- routes, by area (server/routes/) ------------------------------------
-const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }), restoreGate);
+const records = new RecordStore(storage, (kind) => manager.emit("records", { kind }), restoreGate, warn);
 await records.load();
-const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records, restoreGate);
+const controller = new FavoritesController(manager, boards, () => manager.emit("controller", controller.state()), storage, records, restoreGate, warn);
 await controller.load();
 controller.start();
 const timelineCache = new TimelineCache(manager, boards);

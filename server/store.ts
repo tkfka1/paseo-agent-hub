@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseHostTarget } from "@getpaseo/client/node";
 import { RestoreGate } from "./restoreGate.js";
-import type { Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 export interface SavedHost {
   id: string;
@@ -21,7 +21,8 @@ export class HostStore {
   private hosts: SavedHost[] = [];
   constructor(
     private readonly storage: Storage,
-    private readonly gate: RestoreGate = new RestoreGate(),
+    readonly gate: RestoreGate = new RestoreGate(),
+    private readonly warn?: (msg: string, extra?: object) => void,
   ) {}
 
   async load(): Promise<SavedHost[]> {
@@ -76,6 +77,6 @@ export class HostStore {
   }
 
   private async save(): Promise<void> {
-    await this.storage.set("hosts", this.hosts);
+    await commitStorageWrite("hosts write", () => this.storage.set("hosts", this.hosts), this.warn);
   }
 }

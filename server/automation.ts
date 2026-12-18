@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import type { HostManager } from "./hostManager.js";
 import { RestoreGate } from "./restoreGate.js";
-import type { Storage } from "./storage.js";
+import { commitStorageWrite, type Storage } from "./storage.js";
 
 type Any = Record<string, any>;
 
@@ -153,7 +153,7 @@ export class Automation {
   }
 
   private async save(): Promise<void> {
-    await this.storage.set(KEY, this.config);
+    await commitStorageWrite("automation write", () => this.storage.set(KEY, this.config), this.hooks.log);
     this.hooks.onChange();
   }
 
@@ -215,7 +215,7 @@ export class Automation {
       fresh = usageHits(hosts, current.threshold).filter((h) => (this.sent[h.key] ?? "").slice(0, 13) !== windowOf(h));
       if (!fresh.length) return;
       for (const h of fresh) this.sent[h.key] = windowOf(h);
-      await this.storage.set(SENT_KEY, this.sent);
+      await commitStorageWrite("automation sent write", () => this.storage.set(SENT_KEY, this.sent), this.hooks.log);
     });
     if (!fresh.length || generation !== this.generation) return [];
     const lines = fresh.map((h) => `${h.label} ${h.used}%`);
