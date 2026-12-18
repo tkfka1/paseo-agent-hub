@@ -63,17 +63,29 @@ export async function backupRoutes(app: FastifyInstance, ctx: Ctx): Promise<void
       recordAudit(audit, { action: "backup.restore", actor, ip: request.ip, detail: { ok: true, keys: written } });
       return { ok: true, restored: written };
     } catch (error) {
-      // restoreBackup attaches keys that were already imported when a later reload fails.
-      const importedKeys =
-        written ??
-        (error && typeof error === "object" && Array.isArray((error as { restoredKeys?: unknown }).restoredKeys)
-          ? ((error as { restoredKeys: unknown[] }).restoredKeys.filter((key): key is string => typeof key === "string"))
-          : undefined);
+      // restoreBackup attaches keys that were imported before a later reload failure, or keys
+      // that may remain modified when rollback itself failed.
+      const field = (name: string): unknown => {
+        try {
+          return error && typeof error === "object" ? (error as Record<string, unknown>)[name] : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      const keysOf = (value: unknown): string[] | undefined =>
+        Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : undefined;
+      const rollbackFailed = field("rollbackFailed") === true;
+      const errorKeys = keysOf(field("restoredKeys")) ?? keysOf(field("possiblyModifiedKeys"));
+      const importedKeys = written ?? errorKeys;
       recordAudit(audit, {
         action: "backup.restore_failed",
         actor,
         ip: request.ip,
-        detail: { ...(importedKeys && importedKeys.length ? { keys: importedKeys } : {}), error: formatError(error) },
+        detail: {
+          ...(importedKeys && importedKeys.length ? { keys: importedKeys } : {}),
+          ...(rollbackFailed ? { rollbackFailed: true } : {}),
+          error: formatError(error),
+        },
       });
       throw error;
     }

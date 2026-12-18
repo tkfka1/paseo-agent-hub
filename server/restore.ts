@@ -188,17 +188,33 @@ export async function restoreBackup(services: RestoreServices, input: unknown): 
             possiblyModifiedKeys: rollback.failedKeys,
             original: formatError(reloadError),
           });
+          if (reloadError && typeof reloadError === "object") {
+            try {
+              Object.assign(reloadError, {
+                rollbackFailed: true,
+                rollbackErrors: [...rollback.errors],
+                possiblyModifiedKeys: [...rollback.failedKeys],
+              });
+            } catch {
+              // Non-extensible error object; outer audit still receives the imported keys.
+            }
+          }
         }
         throw reloadError;
       }
     });
   } catch (error) {
-    // Expose keys already imported before a later reload failure so HTTP audit can record them.
-    if (written.length && error && typeof error === "object") {
+    // Expose keys that remain modified after a failed rollback (or were imported before a later
+    // reload failure) as structured metadata so HTTP audit records them outside the clipped message.
+    if (error && typeof error === "object") {
       try {
-        (error as { restoredKeys?: string[] }).restoredKeys = [...written];
+        const rollbackFailure = isRollbackFailure(error);
+        const possibleRaw = rollbackFailure ? (error as { possiblyModifiedKeys?: unknown }).possiblyModifiedKeys : undefined;
+        const possibleKeys = Array.isArray(possibleRaw) ? possibleRaw.filter((key): key is string => typeof key === "string") : [];
+        const keys = rollbackFailure && possibleKeys.length ? possibleKeys : written;
+        if (keys.length) (error as { restoredKeys?: string[] }).restoredKeys = [...keys];
       } catch {
-        // Non-extensible error object; the failure is still reported without keys.
+        // Non-extensible error object; the route still reads rollback fields when present.
       }
     }
     throw error;

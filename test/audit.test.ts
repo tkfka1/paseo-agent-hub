@@ -6,6 +6,7 @@ import { auditRoutes } from "../server/routes/audit.ts";
 import { authRoutes } from "../server/routes/auth.ts";
 import { TokenAuth, SESSION_COOKIE } from "../server/auth.ts";
 import { PUBLIC_API, registerApiAuth } from "../server/http.ts";
+import type { Storage } from "../server/storage.ts";
 import { memoryStorage } from "./helpers.ts";
 
 test("audit records are newest first, copied, capped, scrubbed of secrets and persisted on flush", async () => {
@@ -98,6 +99,59 @@ test("value-pattern redaction covers ordinary keys, arrays, commands, URLs and t
   assert.equal(entry.detail?.date, "2026-12-17T00:00:00.000Z");
 });
 
+test("underscore-prefixed secret names and short Bearer/Basic credentials are redacted", async () => {
+  const storage = memoryStorage();
+  const audit = new AuditLog(storage);
+  await audit.load();
+  audit.record({
+    action: "test.redaction",
+    actor: "token",
+    detail: {
+      text: [
+        "client_secret=oscar",
+        "CLIENT_SECRET=uppersecret",
+        "access_token=accesstok",
+        "refresh_token=refreshtok",
+        "id_token=idtok",
+        "secret_key=secretkeyval",
+        "my_password=mypw",
+        "pwd=pwdval",
+        "access_key=accesskeyval",
+        "Authorization: Bearer abc",
+        "Basic xy",
+      ].join(" "),
+      my_password: "objectpassword",
+      pwd: "objectpwd",
+      access_key: "objectaccess",
+      secret_key: "objectsecret",
+    },
+  });
+  await audit.flush();
+  const stored = storage.data.get(AUDIT_KEY) as Array<{ detail?: Record<string, unknown> }>;
+  const serialized = JSON.stringify(stored);
+  for (const secret of [
+    "oscar",
+    "uppersecret",
+    "accesstok",
+    "refreshtok",
+    "idtok",
+    "secretkeyval",
+    "mypw",
+    "pwdval",
+    "accesskeyval",
+    "objectpassword",
+    "objectpwd",
+    "objectaccess",
+    "objectsecret",
+  ]) {
+    assert.equal(serialized.includes(secret), false, `secret ${secret} is not stored`);
+  }
+  assert.equal(stored[0].detail?.my_password, undefined);
+  assert.equal(stored[0].detail?.pwd, undefined);
+  assert.equal(stored[0].detail?.access_key, undefined);
+  assert.equal(stored[0].detail?.secret_key, undefined);
+});
+
 test("record handles circular objects, throwing getters/proxies, __proto__ and non-JSON values without throwing", async () => {
   const storage = memoryStorage();
   const audit = new AuditLog(storage);
@@ -173,6 +227,53 @@ test("malformed, non-array, unreadable and oversized stored audit logs are sanit
   assert.deepEqual(unreadable.list(), []);
   assert.ok(warnings.some((w) => /could not be loaded/.test(w)));
   assert.equal(warnings.join(" ").includes("pw@host"), false, "load warning redacts connection secrets");
+});
+
+test("failed audit load does not clobber stored history and retries before saving", async () => {
+  const inner = memoryStorage();
+  const existing = { id: "old-entry", at: "2026-12-17T00:00:00.000Z", action: "host.added", actor: "token" };
+  await inner.set(AUDIT_KEY, [existing]);
+  let failGet = true;
+  let writes = 0;
+  const storage: Storage = {
+    kind: "flaky",
+    async get<T>(key: string): Promise<T | undefined> {
+      if (key === AUDIT_KEY && failGet) throw new Error("temporary read failure");
+      return inner.get<T>(key);
+    },
+    async set(key, value) {
+      writes += 1;
+      await inner.set(key, value);
+    },
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+  };
+  const warnings: string[] = [];
+  const audit = new AuditLog(storage, (msg) => warnings.push(msg));
+  await audit.load();
+  assert.ok(warnings.some((warning) => /could not be loaded/.test(warning)));
+  audit.record({ action: "auth.login", actor: "token" });
+  await audit.flush();
+  assert.equal(writes, 0, "a failed load does not overwrite the stored log");
+  assert.deepEqual((await inner.get<Array<{ id: string }>>(AUDIT_KEY))?.map((entry) => entry.id), ["old-entry"]);
+
+  failGet = false;
+  await audit.flush();
+  assert.equal(writes, 1);
+  const saved = await inner.get<Array<{ action: string }>>(AUDIT_KEY);
+  assert.deepEqual(saved?.map((entry) => entry.action), ["host.added", "auth.login"], "successful retry merges existing history with pending records");
+});
+
+test("corrupt stored audit value is preserved instead of being overwritten by a new record", async () => {
+  const storage = memoryStorage();
+  await storage.set(AUDIT_KEY, { corrupt: "forensic-data" });
+  const warnings: string[] = [];
+  const audit = new AuditLog(storage, (msg) => warnings.push(msg));
+  await audit.load();
+  audit.record({ action: "auth.login", actor: "token" });
+  await audit.flush();
+  assert.deepEqual(storage.data.get(AUDIT_KEY), { corrupt: "forensic-data" });
+  assert.ok(warnings.some((warning) => /not an array/.test(warning)));
 });
 
 test("actorOf only labels a request as token when the credential actually authenticates", async () => {

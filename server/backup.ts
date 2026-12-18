@@ -61,8 +61,10 @@ export function parseBackup(input: unknown, sealer: Sealer): Backup {
   if (typeof input === "string") {
     try {
       parsed = JSON.parse(sealer.open(input.trim()));
-    } catch (error) {
-      throw backupError(`백업을 열 수 없습니다: ${formatError(error)}`);
+    } catch {
+      // Do not include parser/decryptor error text: JSON.parse errors quote a prefix of the
+      // input, which may itself be secret material in a malformed upload.
+      throw backupError("백업을 열 수 없습니다.");
     }
   }
   return validateBackup(parsed);
