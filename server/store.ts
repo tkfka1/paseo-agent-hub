@@ -38,8 +38,22 @@ export class HostStore {
     return this.hosts.find((host) => host.id === id);
   }
 
-  add(input: { label: string; connection: string }): Promise<SavedHost> {
+  private mutate<T>(fn: () => Promise<T>): Promise<T> {
     return this.gate.run(async () => {
+      const before = structuredClone(this.hosts);
+      try {
+        return await fn();
+      } catch (error) {
+        // Non-committed storage failures reject after save(); roll memory back so later writes do
+        // not persist the failed change. Committed errors resolve save() and keep the new state.
+        this.hosts = before;
+        throw error;
+      }
+    });
+  }
+
+  add(input: { label: string; connection: string }): Promise<SavedHost> {
+    return this.mutate(async () => {
       describeConnection(input.connection);
       const host: SavedHost = {
         id: `h_${randomUUID().slice(0, 8)}`,
@@ -55,7 +69,7 @@ export class HostStore {
   }
 
   update(id: string, patch: Partial<Pick<SavedHost, "label" | "connection" | "enabled">>): Promise<SavedHost> {
-    return this.gate.run(async () => {
+    return this.mutate(async () => {
       const host = this.get(id);
       if (!host) throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
       if (patch.connection !== undefined) {
@@ -70,7 +84,7 @@ export class HostStore {
   }
 
   remove(id: string): Promise<void> {
-    return this.gate.run(async () => {
+    return this.mutate(async () => {
       this.hosts = this.hosts.filter((host) => host.id !== id);
       await this.save();
     });

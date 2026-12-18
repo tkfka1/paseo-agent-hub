@@ -20,6 +20,7 @@ import { questionText, quotaOf, type AgentView } from "./views.js";
 import { RestoreGate } from "./restoreGate.js";
 import { commitStorageWrite, type Storage } from "./storage.js";
 import type { RecordStore } from "./records.js";
+import { formatError } from "./autoapprove.js";
 
 /** The fields of a pending permission the controller reads. */
 type PermissionLike = { id: string; kind?: string; name?: string; title?: string };
@@ -62,6 +63,19 @@ export class FavoritesController {
     private readonly gate: RestoreGate = new RestoreGate(),
     private readonly warn?: (msg: string, extra?: object) => void,
   ) {}
+
+  private warnSafe(msg: string, extra?: object): void {
+    try {
+      if (this.warn) this.warn(msg, extra);
+      else console.warn(`[controller] ${msg}`, extra);
+    } catch (error) {
+      try {
+        console.error(`[controller] ${msg}`, extra, `(warning handler failed: ${formatError(error)})`);
+      } catch {
+        // Reporting failed; avoid throwing from an event/cleanup path.
+      }
+    }
+  }
 
   private clearTransient(): void {
     for (const entry of this.alerts.values()) clearTimeout(entry.timer);
@@ -155,7 +169,9 @@ export class FavoritesController {
       const { favorites } = this.boards.get();
       const finished = before === "running" && view.status !== "running";
       // Agents the hub talks to (chat tabs, alert receivers) may answer with ```hub blocks.
-      if (finished && this.hubAgents().has(key)) void this.process(key);
+      if (finished && this.hubAgents().has(key)) {
+        void this.process(key).catch((error) => this.warnSafe("controller process failed", { key, error: formatError(error) }));
+      }
       if (!favorites.includes(key) || before === undefined) return;
       const failed = view.status === "error" || (view.requiresAttention && view.attentionReason === "error");
       const quota = finished ? (view.quota ?? quotaOf(view.preview?.role === "assistant" ? view.preview.text : "", view.preview?.at ?? null)) : null;
@@ -334,7 +350,13 @@ export class FavoritesController {
 
   /** Reads the controller's last reply and acts on its hub blocks. */
   async process(key: string): Promise<void> {
+    // Captured before waiting on the gate: a call queued behind a restore is stale and must not
+    // act on the restored controller state using its pre-restore key/reply.
+    const requestedGeneration = this.generation;
     return this.gate.run(async () => {
+      if (requestedGeneration !== this.generation) return;
+      const hubAgents = this.hubAgents();
+      if (hubAgents.size > 0 && !hubAgents.has(key)) return;
       const ref = this.controllerRef(key);
       if (!ref || this.busy.has(key)) return;
       const generation = this.generation;
@@ -390,7 +412,9 @@ export class FavoritesController {
         if (generation !== this.generation) return;
         // Reads, errors and auto-allowed writes go back right away; other writes wait for the user's decision.
         const ranNow = results.some((r) => r.endsWith("(자동 허용 규칙)"));
-        if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) await this.report(key, results);
+        if (ops.some((o) => !WRITE_OPS.has(o.op)) || errors.length || ranNow) {
+          await this.report(key, results).catch((error) => this.warnSafe("controller report failed", { key, error: formatError(error) }));
+        }
         if (generation !== this.generation) return;
         this.changed();
       } finally {

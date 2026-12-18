@@ -143,17 +143,19 @@ export class Automation {
 
   set(patch: Partial<AutomationConfig>): Promise<AutomationConfig> {
     return this.gate.run(async () => {
-      this.config = { ...this.config, ...patch };
+      const next: AutomationConfig = { ...structuredClone(this.config), ...structuredClone(patch) };
       // New schedules get an id; keep what ran.
-      this.config.schedules = this.config.schedules.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
-      this.config.snippets = this.config.snippets.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
-      await this.save();
+      next.schedules = next.schedules.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
+      next.snippets = next.snippets.map((s) => ({ ...s, id: s.id || randomUUID().slice(0, 8) }));
+      await this.commitConfig(next);
       return this.get();
     });
   }
 
-  private async save(): Promise<void> {
-    await commitStorageWrite("automation write", () => this.storage.set(KEY, this.config), this.hooks.log);
+  /** Persists the whole config before publishing it to memory/listeners. */
+  private async commitConfig(next: AutomationConfig): Promise<void> {
+    await commitStorageWrite("automation write", () => this.storage.set(KEY, next), this.hooks.log);
+    this.config = next;
     this.hooks.onChange();
   }
 
@@ -172,10 +174,11 @@ export class Automation {
 
   runSchedules(now: Date): Promise<number> {
     return this.gate.run(async () => {
+      const next = structuredClone(this.config);
       let ran = 0;
-      for (const s of this.config.schedules) {
-        if (!isDue(s, now, this.config.timeZone)) continue;
-        const z = zoned(now, this.config.timeZone);
+      for (const s of next.schedules) {
+        if (!isDue(s, now, next.timeZone)) continue;
+        const z = zoned(now, next.timeZone);
         s.lastRun = `${z.date} ${z.time}`;
         const i = s.agent.indexOf(":");
         try {
@@ -188,7 +191,7 @@ export class Automation {
         if (s.once) s.enabled = false;
         ran++;
       }
-      if (ran) await this.save();
+      if (ran) await this.commitConfig(next);
       return ran;
     });
   }
@@ -213,8 +216,10 @@ export class Automation {
       const threshold = current.threshold;
       fresh = usageHits(hosts, threshold).filter((h) => (this.sent[h.key] ?? "").slice(0, 13) !== windowOf(h));
       if (!fresh.length) return;
-      for (const h of fresh) this.sent[h.key] = windowOf(h);
-      await commitStorageWrite("automation sent write", () => this.storage.set(SENT_KEY, this.sent), this.hooks.log);
+      const nextSent = { ...this.sent };
+      for (const h of fresh) nextSent[h.key] = windowOf(h);
+      await commitStorageWrite("automation sent write", () => this.storage.set(SENT_KEY, nextSent), this.hooks.log);
+      this.sent = nextSent;
       // Deliver before leaving the gated operation: once sent is persisted and drained, a restore
       // must not invalidate this generation before the matching alert is pushed.
       const lines = fresh.map((h) => `${h.label} ${h.used}%`);

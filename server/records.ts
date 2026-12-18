@@ -91,6 +91,8 @@ export function noteTitle(title: string, body: string): string {
 export class RecordStore {
   private doc: Doc = { notes: [], ideas: [], wiki: [] };
   private history: Record<string, WikiVersion[]> = {};
+  /** Set only if a history write failed and rolling back the document write also failed. */
+  private historyDirty = false;
   private chain: Promise<unknown> = Promise.resolve();
   constructor(
     private readonly storage: Storage,
@@ -102,6 +104,7 @@ export class RecordStore {
   async load(): Promise<void> {
     for (const kind of Object.keys(RECORD_KEYS) as RecordKind[]) (this.doc as Any)[kind] = (await this.storage.get<unknown[]>(RECORD_KEYS[kind])) ?? [];
     this.history = (await this.storage.get<Record<string, WikiVersion[]>>(WIKI_HISTORY_KEY)) ?? {};
+    this.historyDirty = false;
   }
 
   /** Re-reads restored records and tells browsers all three kinds changed (used after a restore). */
@@ -114,11 +117,53 @@ export class RecordStore {
   /** Writes run one at a time, in order; the gate drains them before a restore imports data. */
   private writeLocked<T>(kind: RecordKind, fn: () => T): Promise<T> {
     const run = this.chain.then(async () => {
-      const before = kind === "wiki" ? JSON.stringify(this.history) : "";
-      const out = fn();
-      await commitStorageWrite(`records ${kind} write`, () => this.storage.set(RECORD_KEYS[kind], this.doc[kind]), this.warn);
-      if (kind === "wiki" && JSON.stringify(this.history) !== before)
-        await commitStorageWrite("records wiki history write", () => this.storage.set(WIKI_HISTORY_KEY, this.history), this.warn);
+      const beforeKind = structuredClone(this.doc[kind]);
+      const beforeHistory = kind === "wiki" ? structuredClone(this.history) : null;
+      const restoreMemory = () => {
+        (this.doc as Any)[kind] = beforeKind as Any;
+        if (beforeHistory) this.history = beforeHistory;
+      };
+      const warnRollback = (error: unknown) => {
+        const extra = { error: error instanceof Error ? error.message : String(error) };
+        if (this.warn) this.warn("records wiki rollback write failed", extra);
+        else console.warn("records wiki rollback write failed", extra);
+      };
+      let out: T;
+      try {
+        out = fn();
+      } catch (error) {
+        restoreMemory();
+        throw error;
+      }
+      try {
+        await commitStorageWrite(`records ${kind} write`, () => this.storage.set(RECORD_KEYS[kind], this.doc[kind]), this.warn);
+      } catch (error) {
+        restoreMemory();
+        throw error;
+      }
+      const historyChanged = kind === "wiki" && JSON.stringify(this.history) !== JSON.stringify(beforeHistory);
+      if (kind === "wiki" && (historyChanged || this.historyDirty)) {
+        try {
+          await commitStorageWrite("records wiki history write", () => this.storage.set(WIKI_HISTORY_KEY, this.history), this.warn);
+          this.historyDirty = false;
+        } catch (error) {
+          // The document write already persisted; put it back so doc and history stay one revision.
+          let rolledBack = false;
+          try {
+            await commitStorageWrite("records wiki rollback write", () => this.storage.set(RECORD_KEYS.wiki, beforeKind), this.warn);
+            rolledBack = true;
+          } catch (rollbackError) {
+            warnRollback(rollbackError);
+          }
+          if (rolledBack) {
+            restoreMemory();
+          } else {
+            // Storage still has the new document; keep memory aligned with it and retry history next write.
+            this.historyDirty = true;
+          }
+          throw error;
+        }
+      }
       this.changed(kind);
       return out;
     });

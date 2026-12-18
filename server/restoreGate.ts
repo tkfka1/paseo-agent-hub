@@ -24,7 +24,14 @@ export class RestoreGate {
   private readonly sharedScope = new AsyncLocalStorage<SharedScope>();
   private readonly drainWaiters: Array<() => void> = [];
   private readonly openWaiters: Array<() => void> = [];
-  private readonly exclusiveWaiters: Array<() => void> = [];
+  private readonly exclusiveWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+
+  private closedError(): Error {
+    return Object.assign(new Error("Restore gate is closed after an incomplete restore; restart the hub before restoring again."), {
+      statusCode: 503,
+      code: "restore_gate_closed",
+    });
+  }
 
   private endShared(): void {
     this.active -= 1;
@@ -97,6 +104,9 @@ export class RestoreGate {
   failClosed(): void {
     this.closed = true;
     this.blocking = true;
+    // Exclusive work is terminal too: queued restores must not run (and reconnect hosts) while the
+    // gate remains write-blocked. Reject them with a clear error instead of letting them hang.
+    for (const waiter of this.exclusiveWaiters.splice(0)) waiter.reject(this.closedError());
   }
 
   /**
@@ -105,9 +115,13 @@ export class RestoreGate {
    * active shared work still needs; do that inside `fn` after the drain completes.
    */
   async exclusive<T>(fn: () => Promise<T> | T, beforeDrain?: () => Promise<unknown> | unknown): Promise<T> {
+    if (this.closed) throw this.closedError();
     while (this.exclusiveBusy) {
-      await new Promise<void>((resolve) => this.exclusiveWaiters.push(resolve));
+      if (this.closed) throw this.closedError();
+      await new Promise<void>((resolve, reject) => this.exclusiveWaiters.push({ resolve, reject }));
+      if (this.closed) throw this.closedError();
     }
+    if (this.closed) throw this.closedError();
     this.exclusiveBusy = true;
     this.blocking = true;
     try {
@@ -122,8 +136,13 @@ export class RestoreGate {
         for (const wake of this.openWaiters.splice(0)) wake();
       }
       this.exclusiveBusy = false;
-      const next = this.exclusiveWaiters.shift();
-      next?.();
+      if (!this.closed) {
+        const next = this.exclusiveWaiters.shift();
+        next?.resolve();
+      } else {
+        // failClosed() normally rejected these already; keep the invariant if it raced with teardown.
+        for (const waiter of this.exclusiveWaiters.splice(0)) waiter.reject(this.closedError());
+      }
     }
   }
 }

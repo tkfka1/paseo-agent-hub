@@ -1118,3 +1118,293 @@ test("restore gate counts a fire-and-forget nested run so it cannot outlive the 
   await exclusive;
   assert.equal(exclusiveDone, true);
 });
+
+test("fail-closed gate rejects subsequent and queued restores without reconnecting hosts", async () => {
+  const inner = memoryStorage();
+  const oldBoards = { groups: [{ id: "old", name: "old", color: "blue" }], assign: {}, notes: {}, order: {}, favorites: [], controller: null, controllers: [] };
+  const restoredBoards = { ...oldBoards, groups: [{ id: "restored", name: "restored", color: "green" }] };
+  await inner.set("boards", oldBoards);
+  await inner.set("hosts", [host("old-host")]);
+  let controllerGets = 0;
+  let boardGets = 0;
+  let failBoards = true;
+  const target: Storage = {
+    kind: "faulty",
+    get: async <T>(key: string) => {
+      if (key === "controllerState") {
+        controllerGets += 1;
+        // initial load=1, first reload=2 fails once.
+        if (controllerGets === 2) throw new Error("first reload fail at controllerState");
+      }
+      if (key === "boards") {
+        boardGets += 1;
+        // initial load=1, import previous=2, first reload=3 succeeds, reconciliation retries >=4 fail.
+        if (failBoards && boardGets >= 4) throw new Error("persistent boards read failure");
+      }
+      return inner.get<T>(key);
+    },
+    set: (key, value) => inner.set(key, value),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+  };
+  const h = createHarness(target);
+  await h.load();
+  const spawnedBefore = h.spawned.length;
+
+  const first = restoreBackup(h.services, backupWith({ boards: restoredBoards })).then(
+    () => null,
+    (failure: Error) => failure,
+  );
+  // The first restore synchronously owns the exclusive gate, so this one queues behind it.
+  const queued = restoreBackup(h.services, backupWith({ boards: restoredBoards })).then(
+    () => null,
+    (failure: Error) => failure,
+  );
+  const [firstError, queuedError] = await Promise.all([first, queued]);
+  assert.equal(firstError?.message, "first reload fail at controllerState");
+  assert.ok(queuedError, "queued restore is rejected instead of running");
+  assert.equal((queuedError as any).code, "restore_gate_closed");
+  assert.match(queuedError!.message, /closed/i);
+  assert.equal(h.spawned.length, spawnedBefore, "neither failed nor queued restore reconnected hosts");
+  assert.deepEqual(h.manager.hosts(), []);
+  assert.equal(h.gate.runIfOpen(() => "write"), null);
+
+  // Even after storage recovers, a retry restore cannot run while the gate is closed.
+  failBoards = false;
+  const retryError = await restoreBackup(h.services, backupWith({ boards: restoredBoards })).then(
+    () => null,
+    (failure: Error) => failure,
+  );
+  assert.equal((retryError as any)?.code, "restore_gate_closed");
+  assert.equal(h.spawned.length, spawnedBefore, "retry restore did not start hosts");
+  assert.deepEqual(h.manager.hosts(), []);
+  assert.equal(h.gate.runIfOpen(() => "write"), null);
+});
+
+test("restore drains an in-flight auto-approval response and its log commit before invalidating", async () => {
+  const inner = memoryStorage();
+  await inner.set("autoApprove", [{ id: "r1", enabled: true, scope: { type: "all" }, tool: "Read", createdAt: "2026-01-01T00:00:00Z" }]);
+  await inner.set("autoApproveLog", []);
+  const h = createHarness(inner);
+  await h.load();
+
+  const stopStarted = deferred();
+  const releaseStop = deferred();
+  h.manager.stop = async () => {
+    stopStarted.resolve();
+    await releaseStop.promise;
+  };
+  const responses: unknown[] = [];
+  const respondStarted = deferred();
+  const releaseRespond = deferred();
+  (h.manager as any).api = () => ({
+    agents: {
+      ref: () => ({
+        respondToPermission: async (body: unknown) => {
+          responses.push(body);
+          respondStarted.resolve();
+          await releaseRespond.promise;
+        },
+      }),
+    },
+  });
+  h.manager.emit("agent", {
+    id: "a1",
+    hostId: "h1",
+    title: "Agent",
+    status: "idle",
+    pendingPermissions: [{ id: "p1", kind: "tool", name: "Read", input: { file_path: "/x" } }],
+    archivedAt: null,
+  } as any);
+  await respondStarted.promise;
+
+  const restoring = restoreBackup(h.services, backupWith({ settings: { notify: { permission: false, finished: true, error: true, updates: true } } }));
+  await stopStarted.promise;
+  // The daemon RPC grants permission while restore is already stopping hosts.
+  releaseRespond.resolve();
+  await tick();
+  assert.equal(h.autoApprover.list().log.length, 1, "approval log is committed before restart invalidation");
+  assert.equal((await inner.get<unknown[]>("autoApproveLog"))?.length, 1);
+  releaseStop.resolve();
+  await restoring;
+  assert.equal(responses.length, 1);
+  assert.equal(h.autoApprover.list().log.length, 1);
+  assert.deepEqual((await inner.get<any[]>("autoApproveLog"))?.map((entry) => entry.summary), ["/x"]);
+});
+
+test("auto-approver retry timers do not start an approval while the restore gate is blocking", async () => {
+  const storage = memoryStorage();
+  await storage.set("autoApprove", [{ id: "r1", enabled: true, scope: { type: "all" }, tool: "Read", createdAt: "2026-01-01T00:00:00Z" }]);
+  await storage.set("autoApproveLog", []);
+  const gate = new RestoreGate();
+  const agent = {
+    id: "a1",
+    hostId: "h1",
+    title: "Agent",
+    status: "idle",
+    pendingPermissions: [{ id: "p1", kind: "tool", name: "Read", input: { file_path: "/x" } }],
+    archivedAt: null,
+  } as any;
+  let calls = 0;
+  const firstFailed = deferred();
+  const secondApproved = deferred();
+  const manager = {
+    on() {},
+    agents: () => [agent],
+    api: () => ({
+      agents: {
+        ref: () => ({
+          respondToPermission: async () => {
+            calls += 1;
+            if (calls === 1) {
+              firstFailed.resolve();
+              throw new Error("temporary daemon error");
+            }
+            secondApproved.resolve();
+          },
+        }),
+      },
+    }),
+  } as any;
+  const boards = { get: () => ({ groups: [], assign: {} }) } as any;
+  const approver = new AutoApprover(storage, manager, boards, () => {}, { gate, retryBaseMs: 10, retryMaxMs: 10 });
+  await approver.start();
+  await firstFailed.promise;
+  await tick();
+
+  const entered = deferred();
+  const release = deferred();
+  const exclusive = gate.exclusive(async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  await entered.promise;
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(calls, 1, "the retry stays gated while restore owns storage");
+  release.resolve();
+  await exclusive;
+  await secondApproved.promise;
+  await tick();
+  assert.equal(calls, 2);
+  assert.equal(approver.list().log.length, 1);
+});
+
+test("controller.process queued during restore ignores a controller key changed by the restore", async () => {
+  const inner = memoryStorage();
+  const boards = { groups: [], assign: {}, notes: {}, order: {}, favorites: ["h1:a1"], controller: "h1:old", controllers: ["h1:old"] };
+  await inner.set("boards", boards);
+  await inner.set("controllerState", { pending: [], log: [] });
+  await inner.set("favoritesConfig", { notify: true, rules: [], scopes: {}, routes: [] });
+  const settingsStarted = deferred();
+  const releaseSettings = deferred();
+  let delaySettings = false;
+  const target: Storage = {
+    kind: "delayed",
+    get: (key) => inner.get(key),
+    delete: (key) => inner.delete(key),
+    close: () => inner.close(),
+    set: async (key, value) => {
+      if (key === "settings" && delaySettings) {
+        delaySettings = false;
+        settingsStarted.resolve();
+        await releaseSettings.promise;
+      }
+      await inner.set(key, value);
+    },
+  };
+  const h = createHarness(target);
+  await h.load();
+  const reply = 'old reply\n```hub\n{"op":"stop","agent":1}\n```';
+  (h.manager as any).agents = () => [{ id: "a1", hostId: "h1", title: "Fav", status: "idle", pendingPermissions: [], archivedAt: null }];
+  (h.manager as any).connection = () => ({
+    send: async () => ({ queued: false }),
+    api: {
+      agents: {
+        ref: () => ({
+          timeline: {
+            refetch: async () => ({
+              entries: [
+                { timestamp: "t1", item: { type: "user_message", text: "old" } },
+                { timestamp: "t2", item: { type: "assistant_message", text: reply } },
+              ],
+            }),
+          },
+        }),
+      },
+    },
+  });
+  let stopCalls = 0;
+  (h.manager as any).controlAgent = async () => {
+    stopCalls += 1;
+  };
+  const restoredBoards = { ...boards, controller: "h1:new", controllers: ["h1:new"] };
+  delaySettings = true;
+  const restoring = restoreBackup(
+    h.services,
+    backupWith({
+      boards: restoredBoards,
+      settings: { notify: { permission: false, finished: true, error: true, updates: true } },
+      controllerState: { pending: [], log: [] },
+    }),
+  );
+  await settingsStarted.promise;
+  const processPromise = h.controller.process("h1:old");
+  await tick();
+  releaseSettings.resolve();
+  await restoring;
+  await processPromise;
+  assert.equal(stopCalls, 0, "stale pre-restore controller key does not execute restored side effects");
+  assert.deepEqual(h.controller.state().pending, []);
+  assert.deepEqual(h.controller.state().log, []);
+});
+
+test("controller event process and report failures are caught and reported without unhandled rejections", async () => {
+  const inner = memoryStorage();
+  await inner.set("boards", { groups: [], assign: {}, notes: {}, order: {}, favorites: [], controller: "h1:ctrl", controllers: ["h1:ctrl"] });
+  await inner.set("favoritesConfig", { notify: true, rules: [], scopes: {}, routes: [] });
+  const h = createHarness(inner);
+  await h.load();
+  const warnings: string[] = [];
+  (h.controller as any).warn = (msg: string) => warnings.push(msg);
+  const reply = 'ok\n```hub\n{"op":"status"}\n```';
+  (h.manager as any).connection = () => ({
+    send: async () => {
+      throw new Error("report send failed");
+    },
+    api: {
+      agents: {
+        ref: () => ({
+          timeline: {
+            refetch: async () => ({
+              entries: [
+                { timestamp: "t1", item: { type: "user_message", text: "hello" } },
+                { timestamp: "t2", item: { type: "assistant_message", text: reply } },
+              ],
+            }),
+          },
+        }),
+      },
+    },
+  });
+  await h.controller.process("h1:ctrl");
+  assert.ok(warnings.some((warning) => /controller report failed/.test(warning)));
+
+  warnings.length = 0;
+  (h.manager as any).connection = () => {
+    throw Object.assign(new Error("Unknown host"), { statusCode: 404 });
+  };
+  h.controller.start();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    h.manager.emit("agent", { id: "ctrl", hostId: "h1", status: "running", pendingPermissions: [], archivedAt: null } as any);
+    h.manager.emit("agent", { id: "ctrl", hostId: "h1", status: "idle", pendingPermissions: [], archivedAt: null } as any);
+    await tick();
+    await tick();
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+  assert.deepEqual(unhandled, []);
+  assert.ok(warnings.some((warning) => /controller process failed/.test(warning)));
+});

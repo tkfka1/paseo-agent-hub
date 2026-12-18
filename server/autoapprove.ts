@@ -642,9 +642,16 @@ export class AutoApprover {
   }
 
   private startApproval(agent: AgentView, request: Request, rule: AutoRule, entry: HandledEntry, generation: number): void {
-    void this.runApproval(agent, request, rule, entry, generation).catch((error) => {
+    const key = this.keyOf(agent, request);
+    // Track the whole attempt (RPC plus its log commit) as shared restore-gated work so a restore
+    // drains it before invalidating the generation/reloading state. Work started while a restore
+    // blocks waits for the restored state, then drops out as stale via isCurrentAttempt.
+    const attempt = this.gate.run(async () => {
+      if (!this.isCurrentAttempt(key, entry, generation)) return;
+      await this.runApproval(agent, request, rule, entry, generation);
+    });
+    void attempt.catch((error) => {
       // runApproval handles its own expected failures; this is a last-resort guard against unhandled rejections.
-      const key = this.keyOf(agent, request);
       if (!this.isCurrentAttempt(key, entry, generation)) return;
       this.clearRetryTimer(key);
       entry.state = "failed";

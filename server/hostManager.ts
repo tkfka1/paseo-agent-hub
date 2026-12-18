@@ -158,9 +158,14 @@ export class HostManager extends EventEmitter {
 
   async remove(id: string): Promise<void> {
     return this.gate.run(async () => {
-      await this.connections.get(id)?.stop();
-      this.connections.delete(id);
+      // Persist the removal first: on a non-committed storage failure the store rolls back and the
+      // live connection must stay untouched (not stopped/deleted while the host still exists).
       await this.store.remove(id);
+      const connection = this.connections.get(id);
+      if (connection) {
+        await connection.stop();
+        this.connections.delete(id);
+      }
       this.emit("host_rm", { hostId: id });
     });
   }

@@ -24,14 +24,17 @@ export class ThumbStore {
 
   /** Marks a message as the newest; the oldest ones beyond `max` are forgotten with everything kept for them. */
   private async touch(messageId: string): Promise<void> {
-    this.index = [...this.index.filter((id) => id !== messageId), messageId];
-    const drop = this.index.slice(0, Math.max(0, this.index.length - this.max));
-    this.index = this.index.slice(drop.length);
+    const withNew = [...this.index.filter((id) => id !== messageId), messageId];
+    const drop = withNew.slice(0, Math.max(0, withNew.length - this.max));
+    const nextIndex = withNew.slice(drop.length);
+    // Persist the index first so a non-committed failure leaves memory and stored index unchanged;
+    // cleanup of already-evicted entries is harmless if it fails after the index no longer refers to them.
+    await commitStorageWrite("thumbs index write", () => this.storage.set("thumbs-index", nextIndex), this.warn);
+    this.index = nextIndex;
     for (const id of drop) {
       await commitStorageWrite(`thumb cleanup write for ${id}`, () => this.storage.set(`thumb-${id}`, null), this.warn);
       await commitStorageWrite(`files cleanup write for ${id}`, () => this.storage.set(`files-${id}`, null), this.warn);
     }
-    await commitStorageWrite("thumbs index write", () => this.storage.set("thumbs-index", this.index), this.warn);
   }
 
   put(messageId: string, thumbs: string[]): Promise<void> {

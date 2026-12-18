@@ -80,7 +80,17 @@ export class BoardStore {
   }
 
   private mutate<T>(fn: () => Promise<T>): Promise<T> {
-    return this.gate.run(fn);
+    return this.gate.run(async () => {
+      const before = structuredClone(this.boards);
+      try {
+        return await fn();
+      } catch (error) {
+        // Non-committed storage failures reject after save(); restore memory so a later write cannot
+        // commit the failed mutation. Committed errors resolve save() and keep the new state.
+        this.boards = before;
+        throw error;
+      }
+    });
   }
 
   addGroup(name: string, color?: string): Promise<BoardGroup> {
