@@ -337,6 +337,66 @@ test("simultaneous slow streaming uploads reserve slots before buffering; the th
   }
 });
 
+test("three simultaneous streaming uploads reserve slots before buffering, so the third gets 429 without reading its body", async () => {
+  let hostCalls = 0;
+  const { app } = await controlledUploadApp(async (bytes, name, mime) => {
+    const index = hostCalls++;
+    return { type: "uploaded_file", id: `u${index + 1}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/u${index + 1}` };
+  });
+  const gated = () => {
+    const started = deferred<void>();
+    let stream!: Readable;
+    stream = new Readable({
+      read() {
+        started.resolve();
+      },
+    });
+    return {
+      stream,
+      started,
+      finish: (text: string) => {
+        stream.push(Buffer.from(text));
+        stream.push(null);
+      },
+    };
+  };
+  try {
+    const first = gated();
+    const second = gated();
+    const firstResponse = app.inject({ method: "POST", url: url(), headers: bin, payload: first.stream });
+    const secondResponse = app.inject({ method: "POST", url: url(), headers: bin, payload: second.stream });
+    await Promise.all([first.started.promise, second.started.promise]);
+    assert.equal(hostCalls, 0, "both requests are still buffering their bodies");
+
+    let thirdReads = 0;
+    const thirdStream = new Readable({
+      read() {
+        thirdReads++;
+        this.push(Buffer.from("c"));
+        this.push(null);
+      },
+    });
+    const third = await app.inject({ method: "POST", url: url(), headers: bin, payload: thirdStream });
+    assert.equal(third.statusCode, 429);
+    assert.equal(third.json().code, "busy");
+    assert.equal(thirdReads, 0, "the third upload was rejected before reading its body");
+    assert.equal(hostCalls, 0);
+
+    first.finish("a");
+    second.finish("b");
+    const [res1, res2] = await Promise.all([firstResponse, secondResponse]);
+    assert.equal(res1.statusCode, 200);
+    assert.equal(res2.statusCode, 200);
+    assert.equal(hostCalls, 2);
+
+    const after = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("d") });
+    assert.equal(after.statusCode, 200, "slots are released after the two buffered uploads complete");
+    assert.equal(hostCalls, 3);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a body that ends before the announced content-length is refused before the host sees it", async () => {
   const { app, given } = await uploadApp();
   try {
@@ -474,6 +534,39 @@ test("a client abort after the body was parsed does not register the host upload
   }
 });
 
+
+test("upload metrics count pre-route media-type, malformed JSON and body-limit errors exactly once", async () => {
+  resetMetrics();
+  let nextId = 0;
+  const { app } = await controlledUploadApp(async (bytes, name, mime) => {
+    nextId++;
+    return { type: "uploaded_file", id: `p${nextId}`, fileName: name, mimeType: mime, size: bytes.byteLength, path: `/p${nextId}` };
+  });
+  try {
+    let res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "multipart/form-data; boundary=x" }, payload: "--x--" });
+    assert.equal(res.statusCode, 415);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 1 }, "multipart upload rejected before route is counted once");
+
+    res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "application/x-www-form-urlencoded" }, payload: "name=x" });
+    assert.equal(res.statusCode, 415);
+    assert.equal(metrics.uploads.get({ result: "unsupported" }), 2);
+
+    res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "application/json" }, payload: "{not json" });
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 2, invalid: 1 }, "malformed JSON is counted as invalid once");
+
+    res = await app.inject({ method: "POST", url: url(), headers: { "content-type": "application/json" }, payload: Buffer.alloc(1_100_000, "x") });
+    assert.equal(res.statusCode, 413);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 2, invalid: 1, too_large: 1 }, "pre-route body limit is counted as too_large once");
+
+    res = await app.inject({ method: "POST", url: url(), headers: bin, payload: Buffer.from("ok") });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(uploadOutcomeCounts(), { ...zeroOutcomes(), unsupported: 2, invalid: 1, too_large: 1, ok: 1 }, "no double counting for normal uploads");
+  } finally {
+    await app.close();
+    resetMetrics();
+  }
+});
 
 test("upload metrics count every parser and route outcome exactly once with bounded labels", async () => {
   resetMetrics();

@@ -12,6 +12,7 @@ import type { Automation } from "../automation.js";
 import type { ThumbStore } from "../thumbs.js";
 import type { UploadRegistry } from "../uploads.js";
 import type { HubSettingsStore } from "../settings.js";
+import type { RestoreGate } from "../restoreGate.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Any = Record<string, any>;
@@ -37,4 +38,5 @@ export interface Ctx {
   timelineCache: TimelineCache;
   automation: Automation;
   settings: HubSettingsStore;
+  gate: RestoreGate;
 }
