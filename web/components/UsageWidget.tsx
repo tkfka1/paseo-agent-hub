@@ -21,6 +21,10 @@ interface Line {
   /** Every limit of the account, for the row's tooltip. */
   limits: Array<{ label: string; used: number; at: string | null }>;
   top: number;
+  /** The numbers are not current: the account failed (signed out, limit check failed). */
+  problem: string | null;
+  /** Where to fix it (mCodex: sign in again). */
+  href: string | null;
 }
 
 /** "3시간 뒤 (오늘 오후 3:50)", "6일 뒤 (12/15 월 오후 11:00)". */
@@ -58,9 +62,14 @@ function linesOf(all: UsageHost[], prefix: string): Line[] {
       }
       const values = Object.values(cells);
       if (!values.length) continue;
-      const [name, account] = splitName(p.displayName);
+      const [full, account] = splitName(p.displayName);
+      // "mCodex · Account 1" → "mCodex 1": the widget is narrow, and the account number is what tells them apart.
+      const name = full.replace(/ · Account (\d+)$/, " $1");
       const also = (p as MergedProvider).alsoOn ?? [];
-      out.push({ key: `${prefix}:${h.hostId}:${p.providerId}:${p.displayName}`, provider: p.providerId, name, account, host: also.length ? `${h.label} 외 ${also.length}` : h.label, cells, resets, limits, top: Math.max(...values) });
+      // Signed out: the numbers are from before and say nothing now. Other errors (a 429 when the
+      // limit is used up) keep their numbers, which are the point.
+      const problem = p.status === "error" && p.action ? "로그인 필요" : null;
+      out.push({ key: `${prefix}:${h.hostId}:${p.providerId}:${p.displayName}`, provider: p.providerId, name, account, host: also.length ? `${h.label} 외 ${also.length}` : h.label, cells, resets, limits, top: Math.max(...values), problem, href: p.action?.href ?? null });
     }
   return out;
 }
@@ -75,9 +84,11 @@ export function useUsageLines(): { lines: Line[]; cols: Col[]; top: number | nul
     const t = setInterval(load, 300_000);
     return () => clearInterval(t);
   }, []);
-  const lines = useMemo(() => [...linesOf(hosts ?? [], "p"), ...linesOf(local, "l")].sort((a, b) => b.top - a.top), [hosts, local]);
+  // Fullest first; accounts whose numbers are stale (signed out) go last and do not count for 최대.
+  const lines = useMemo(() => [...linesOf(hosts ?? [], "p"), ...linesOf(local, "l")].sort((a, b) => Number(!!a.problem) - Number(!!b.problem) || b.top - a.top), [hosts, local]);
   const cols = COLS.filter((c) => lines.some((l) => l.cells[c] != null));
-  return { lines, cols, top: lines[0]?.top ?? null };
+  const current = lines.filter((l) => !l.problem);
+  return { lines, cols, top: current.length ? Math.max(...current.map((l) => l.top)) : null };
 }
 
 /** The rows: one per account, a bar per window. */
@@ -93,16 +104,17 @@ export function UsageList({ lines, cols }: { lines: Line[]; cols: Col[] }) {
       {lines.map((l) => (
         <a
           key={l.key}
-          className="dock-row uwd-row"
-          href="#/usage"
-          title={[[l.name, l.account, l.host].filter(Boolean).join(" · "), ...l.limits.map((x) => `${x.label} ${Math.round(x.used)}% · ${resetText(x.at)}`)].join("\n")}
+          className={`dock-row uwd-row ${l.problem ? "stale" : ""}`}
+          href={l.href ?? "#/usage"}
+          title={[[l.name, l.account, l.host].filter(Boolean).join(" · "), ...(l.problem ? [`${l.problem}: 아래 숫자는 마지막으로 받은 값입니다`] : []), ...l.limits.map((x) => `${x.label} ${Math.round(x.used)}% · ${resetText(x.at)}`)].join("\n")}
         >
           <ProviderLogo provider={l.provider} size={14} />
           <span className="dock-title">
             {l.name}
             <span className="muted"> · {l.account || l.host}</span>
           </span>
-          {cols.map((c) => {
+          {l.problem ? <span className="uwd-problem">{l.problem}</span> : null}
+          {l.problem ? null : cols.map((c) => {
             const v = l.cells[c];
             return (
               <span key={c} className={`uwd-cell ${v == null ? "" : toneOf(v)}`} title={v == null ? undefined : `${l.resets[c]?.label ?? COL_LABEL[c]} ${Math.round(v)}% · ${resetText(l.resets[c]?.at)}`}>
@@ -127,9 +139,8 @@ export function UsageList({ lines, cols }: { lines: Line[]; cols: Col[] }) {
 export function UsageWidget() {
   const [state, setState] = useStored("usage-widget", { collapsed: true });
   const float = useFloating("usage");
-  const { lines, cols } = useUsageLines();
+  const { lines, cols, top } = useUsageLines();
   if (!lines.length) return null;
-  const top = lines[0].top;
   return (
     <aside
       ref={float.ref}
@@ -139,9 +150,11 @@ export function UsageWidget() {
     >
       <button type="button" className="dock-head" {...float.headProps} onClick={() => setState({ collapsed: !state.collapsed })} aria-expanded={!state.collapsed}>
         <span className="dock-count">사용량</span>
+        {top != null ? (
         <b className={`uwd-top ${toneOf(top)}`} title={`가장 많이 쓴 한도: ${lines[0].name} ${lines[0].account || lines[0].host}\n${resetText(lines[0].resets[(Object.keys(lines[0].cells) as Col[]).sort((a, b) => (lines[0].cells[b] ?? 0) - (lines[0].cells[a] ?? 0))[0]]?.at)}`}>
           최대&nbsp;{Math.round(top)}%
         </b>
+        ) : null}
         <span className="dock-caret">{state.collapsed ? "▴" : "▾"}</span>
       </button>
       {state.collapsed ? null : <UsageList lines={lines} cols={cols} />}

@@ -22,6 +22,13 @@ interface LocalProvider {
 export interface LocalHost { hostId: string; label: string; at: string | null; providers: LocalProvider[]; error?: string }
 
 const DONE = "__HUB_DONE__";
+/** What `codex-multi-auth status` says of an account that has to sign in again. */
+const LOGIN_RE = "re-?login|sign-?in required|token-invalid|needs login";
+/**
+ * Only the indexes of the accounts that need signing in again ("0,2"): the whole status JSON is
+ * several KB, more than the probe terminal's screen keeps, so it came back cut and unreadable.
+ */
+const STATUS_JS = `'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log((j.accounts||[]).filter(a=>/${LOGIN_RE}/i.test((a.reason||"")+" "+((a.subscription||{}).automaticBlock||""))).map(a=>a.index).join(","))}catch{}})'`;
 const KST = 9 * 3600_000;
 
 /** Days back for "today", "this week" (Monday start) and "this month", in Korean time. */
@@ -52,7 +59,7 @@ export function script(windows: boolean, now = Date.now()): { command: string; a
       "if (Get-Command kiro-cli) { '__KIRO__'; kiro-cli whoami 2>&1 | Out-String -Width 400; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1 | Out-String -Width 400; '__KIRO_END__' }",
       `if (Get-Command opencode) { ${oc} }`,
       // Codex account pool: base64 so terminal line wrapping cannot break the JSON.
-      "if (Get-Command codex-multi-auth) { '__MCODEX__'; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((codex-multi-auth limits --json --refresh 2>$null | Out-String))); '__MCODEX_END__'; '__MCODEX_STATUS__'; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((codex-multi-auth status --json 2>$null | Out-String))); '__MCODEX_STATUS_END__' }",
+      `if (Get-Command codex-multi-auth) { '__MCODEX__'; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((codex-multi-auth limits --json --refresh 2>$null | Out-String))); '__MCODEX_END__'; '__MCODEX_STATUS__'; (@((codex-multi-auth status --json 2>$null | Out-String | ConvertFrom-Json).accounts | Where-Object { ([string]$_.reason + ' ' + [string]$_.subscription.automaticBlock) -match '${LOGIN_RE}' } | ForEach-Object { $_.index }) -join ','); '__MCODEX_STATUS_END__' }`,
       `'${DONE}'`,
       "Start-Sleep 300",
     ].join("; ");
@@ -69,7 +76,7 @@ export function script(windows: boolean, now = Date.now()): { command: string; a
     "if command -v kiro-cli >/dev/null 2>&1; then echo __KIRO__; kiro-cli whoami 2>&1; kiro-cli chat --agent-engine=v2 --no-interactive /usage 2>&1; echo __KIRO_END__; fi",
     `if command -v opencode >/dev/null 2>&1; then ${oc}; fi`,
     // Codex account pool: base64 so terminal line wrapping cannot break the JSON.
-    "if command -v codex-multi-auth >/dev/null 2>&1; then echo __MCODEX__; codex-multi-auth limits --json --refresh 2>/dev/null | base64 | tr -d '\\n'; echo; echo __MCODEX_END__; echo __MCODEX_STATUS__; codex-multi-auth status --json 2>/dev/null | base64 | tr -d '\\n'; echo; echo __MCODEX_STATUS_END__; fi",
+    `if command -v codex-multi-auth >/dev/null 2>&1; then echo __MCODEX__; codex-multi-auth limits --json --refresh 2>/dev/null | base64 | tr -d '\\n'; echo; echo __MCODEX_END__; echo __MCODEX_STATUS__; codex-multi-auth status --json 2>/dev/null | node -e ${STATUS_JS}; echo __MCODEX_STATUS_END__; fi`,
     `echo ${DONE}`,
     "sleep 300",
   ].join("; ");
@@ -167,20 +174,10 @@ function parseOpenCode(text: string, now = Date.now()): LocalProvider | null {
  * (primary) and weekly (secondary) windows. One entry per account, named mCodex (these are mcodex's
  * accounts, not the host's own Codex login, which the daemon reports as Codex).
  */
-/** The accounts (0-based index) `codex-multi-auth status --json` says need signing in again. */
+/** The accounts (0-based index) that need signing in again, as the probe prints them: "0,2". */
 function needsLoginOf(block: string | null): Set<number> {
-  const out = new Set<number>();
-  if (!block?.trim()) return out;
-  try {
-    const data = JSON.parse(Buffer.from(block.replace(/\s+/g, ""), "base64").toString("utf8")) as { accounts?: Array<Record<string, any>> };
-    for (const [i, a] of (data.accounts ?? []).entries()) {
-      const why = `${a.reason ?? ""} ${a.subscription?.automaticBlock ?? ""}`;
-      if (/re-?login|sign-?in required|token-invalid|needs login/i.test(why)) out.add(Number.isInteger(a.index) ? a.index : i);
-    }
-  } catch {
-    /* unreadable: the limits say what they can */
-  }
-  return out;
+  const line = (block ?? "").split("\n").map((l) => l.trim()).find((l) => /^\d+(,\d+)*$/.test(l));
+  return new Set(line ? line.split(",").map(Number) : []);
 }
 
 function parseCodexPool(block: string, needsLogin = new Set<number>()): LocalProvider[] {
@@ -211,7 +208,7 @@ function parseCodexPool(block: string, needsLogin = new Set<number>()): LocalPro
       balances: [],
       details: [],
       // A signed-out account also fails its limits (often 429): say what to do instead.
-      error: login ? "다시 로그인해야 합니다 (AI 도구 → mCodex → 계정)" : ok ? null : `한도 조회 실패 (HTTP ${q.status})`,
+      error: login ? "다시 로그인해야 합니다 (AI 도구 → mCodex → 계정)" : ok ? null : q.status === 429 ? "한도를 다 써서 지금은 쓸 수 없습니다 (HTTP 429)" : `한도 조회 실패 (HTTP ${q.status})`,
       ...(login ? { action: { label: "다시 로그인", href: "#/tools/mcodex" } } : {}),
     };
   });

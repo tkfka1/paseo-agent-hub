@@ -50,7 +50,9 @@ body[data-widget-drag] .dock { transition: none; }
 .dock-section.running, .dock-section.errors { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); margin-top: 2px; padding-top: 2px; }
 .dock-section:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
 .dock-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border-radius: 7px; color: var(--text); text-decoration: none; }
-.dock-row:hover, .dock-row.open { background: var(--soft); }
+/* Hover only with a mouse: on a touch screen the row under the finger kept the highlight. */
+.dock-row.open { background: var(--soft); }
+@media (hover: hover) { .dock-row:hover { background: var(--soft); } }
 .dock-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-host { flex: none; max-inline-size: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--muted); }
 .dock-time { flex: none; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -231,3 +233,7 @@ html[data-phone-dock] .app-shell[data-route="dashboard"] .hk-main__body { paddin
 .wr-head .spacer { flex: 1; }
 .wr-body { display: flex; flex-direction: column; max-height: 38vh; overflow-y: auto; }
 .wr-section[data-tab="memo"] .wr-body { height: 160px; }
+/* An account whose numbers are not current (signed out): says so instead of showing stale numbers. */
+.uwd-row.stale .dock-title { color: var(--muted); }
+.uwd-problem { flex: none; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.pd-body .uwd-problem { font-size: 12.5px; padding: 2px 8px; }
