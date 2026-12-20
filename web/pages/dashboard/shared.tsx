@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { useRemembered } from "../../uiMemory";
 import { api } from "../../api";
 import { placementOf } from "../../boards";
 import { DRAG_TYPE } from "../../components/AgentCard";
@@ -98,16 +99,17 @@ export function DropZone({
  * On phones nothing scrolls inside a box (only the page does): the first `visible` cards show and
  * "N개 더 보기" shows the rest.
  */
-export function CardList({ children, visible: override, fill }: { children: React.ReactNode[]; visible?: number; fill?: boolean }) {
+export function CardList({ children, visible: override, fill, memoryKey }: { children: React.ReactNode[]; visible?: number; fill?: boolean; memoryKey?: string }) {
   const [{ cardsVisible }] = usePrefs();
   const visible = override ?? cardsVisible;
   const phone = usePhone();
-  if (phone) return <PhoneCardList visible={visible}>{children}</PhoneCardList>;
+  if (phone) return <PhoneCardList visible={visible} memoryKey={memoryKey}>{children}</PhoneCardList>;
   return <ScrollCardList visible={visible} fill={fill}>{children}</ScrollCardList>;
 }
 
-function PhoneCardList({ children, visible }: { children: React.ReactNode[]; visible: number }) {
-  const [all, setAll] = useState(false);
+function PhoneCardList({ children, visible, memoryKey }: { children: React.ReactNode[]; visible: number; memoryKey?: string }) {
+  // "N개 더 보기" stays opened when you come back from a chat (the scroll position depends on it).
+  const [all, setAll] = useRemembered(memoryKey ? `more:${memoryKey}` : null, false);
   const shown = all ? children : children.slice(0, visible);
   const rest = children.length - shown.length;
   return (
@@ -221,7 +223,7 @@ export function BoxCards({ boxId, children }: { boxId: string; children: React.R
   const [size, , , sized] = useBoxSize(boxId);
   if (!children.length && !sized) return null;
   return (
-    <CardList visible={size.h} fill={sized}>
+    <CardList visible={size.h} fill={sized} memoryKey={boxId}>
       {children}
     </CardList>
   );

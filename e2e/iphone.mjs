@@ -196,6 +196,31 @@ if (wk) {
         await g.evaluate(() => localStorage.removeItem("agent-hub:folded-boxes"));
         await gc.close();
       });
+      if (agents.length && scale === 1) await check(`${name}: back from a chat (or another page) the list is where it was left, with 더 보기 still open`, async () => {
+        const rc = await wk.newContext({ storageState, ...d, locale: "ko-KR" });
+        const r = await rc.newPage();
+        await r.addInitScript(injectGroups);
+        await r.goto(B + "/#/"); await r.waitForSelector(".group-chips .group-chip", { timeout: 15_000 }); await r.waitForTimeout(400);
+        const box = r.locator('[data-box="g:e2e-g3"]');
+        await box.locator(".more-cards").click();
+        await r.evaluate(() => document.querySelector('[data-box="g:e2e-g3"] .more-cards').scrollIntoView({ block: "end" }));
+        await r.waitForTimeout(300);
+        const before = await r.evaluate(() => Math.round(document.querySelector(".hk-main__body").scrollTop));
+        assert(before > 300, `the page is scrolled: ${before}`);
+        // Into a chat and back by the ← of the page, and into another page and back.
+        await r.evaluate(({ h, a }) => (location.hash = `#/agent/${h}/${a}`), { h: agents[0].hostId, a: agents[0].agentId });
+        await r.waitForSelector(".agent-page", { timeout: 15_000 }); await r.waitForTimeout(500);
+        await r.evaluate(() => (location.hash = "#/settings")); await r.waitForTimeout(400);
+        assert((await r.evaluate(() => document.querySelector(".hk-main__body").scrollTop)) < 5, "another page starts at its top");
+        await r.evaluate(() => history.go(-2)); await r.waitForSelector(".group-chips .group-chip"); await r.waitForTimeout(1300);
+        const after = await r.evaluate(() => ({ top: Math.round(document.querySelector(".hk-main__body").scrollTop), cards: document.querySelectorAll('[data-box="g:e2e-g3"] .agent-card').length }));
+        assert(Math.abs(after.top - before) <= 3 && after.cards === 4, `before ${before}, after ${JSON.stringify(after)}`);
+        // Typing in the search is kept too.
+        await r.locator("input.search").fill("테스트"); await r.evaluate(() => (location.hash = "#/settings")); await r.waitForTimeout(300);
+        await r.evaluate(() => history.back()); await r.waitForSelector("input.search");
+        assert((await r.locator("input.search").inputValue()) === "테스트", "the search text is kept");
+        await rc.close();
+      });
       if (scale === 1) await check(`${name}: AI 도구 fits the screen, its buttons are easy to tap, and the install question reads in full`, async () => {
         const tc = await wk.newContext({ storageState, ...d, locale: "ko-KR" });
         const t = await tc.newPage();

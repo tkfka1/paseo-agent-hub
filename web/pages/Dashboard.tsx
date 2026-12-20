@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { CARD_SORTS, type CardSort } from "../order";
 import { usePrefs, type CardSize } from "../hooks";
 
@@ -10,6 +10,7 @@ const CARD_SIZES: Array<[CardSize, string]> = [
 import { selection, useSelection } from "../selection";
 import { nest, workspaceLabel } from "../boards";
 import { useNow, useStored } from "../hooks";
+import { useRemembered } from "../uiMemory";
 import { useLive } from "../live";
 import { href, type View } from "../router";
 import { BUCKETS, BUCKET_LABEL, agentKey, bucketOf, type Bucket } from "../types";
@@ -30,15 +31,16 @@ interface Filters {
 const DEFAULT_FILTERS: Filters = { status: "all", host: null, provider: null, workspace: null };
 
 export function Dashboard({ view }: { view: View }) {
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  // What was typed and opened is still there when you come back from a chat.
+  const [filtersOpen, setFiltersOpen] = useRemembered("dash:filters-open", false);
   const [prefs, setPrefs] = usePrefs();
   const { hosts, agents, workspaces, boards, connected } = useLive();
   const sel = useSelection();
   const now = useNow();
   const [filters, setFilters] = useStored("dashboard2", DEFAULT_FILTERS);
   const activeFilters = [filters.host, filters.workspace, filters.provider].filter(Boolean).length + (prefs.cardSort && prefs.cardSort !== "manual" ? 1 : 0);
-  const [search, setSearch] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
+  const [search, setSearch] = useRemembered("dash:search", "");
+  const [showArchived, setShowArchived] = useRemembered("dash:archived", false);
   const [showHidden, setShowHidden] = useStored("groups-show-hidden", { on: false });
   const hiddenGroups = boards.groups.filter((g) => g.hidden).length;
   const set = (patch: Partial<Filters>) => setFilters({ ...filters, ...patch });

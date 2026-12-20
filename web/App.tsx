@@ -10,6 +10,7 @@ import { Panes } from "./pages/Panes";
 import { Shortcuts } from "./components/Shortcuts";
 import { Dock } from "./components/Dock";
 import { PhoneDock } from "./components/PhoneDock";
+import { usePageScroll } from "./uiMemory";
 import { WidgetRail, WidgetTabs } from "./components/WidgetPanels";
 import { UsageWidget } from "./components/UsageWidget";
 import { resetWidgets, useArranged } from "./floating";
@@ -127,6 +128,8 @@ function titleOf(route: Route): string {
 /** hkaiservice app shell: navigation on the left, the list in the middle, the open agent on the right. */
 function Shell({ onLogout }: { onLogout: () => void }) {
   const route = useRoute();
+  // Each page keeps its own scroll position: back from a chat, the list is where it was left.
+  usePageScroll(route.page === "dashboard" ? `dashboard:${route.view}` : route.page);
   const { connected, agents, hosts } = useLive();
   const wide = useMedia(WIDE_QUERY);
   const compact = useMedia(COMPACT_QUERY);

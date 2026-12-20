@@ -148,7 +148,7 @@ function WorkspaceCard({ box, project, boards, cardProps }: { box: WorkspaceBox;
         </div>
       </div>
       {folded ? null : box.nodes.length || sized ? (
-        <CardList visible={size.h} fill={sized}>
+        <CardList visible={size.h} fill={sized} memoryKey={`w:${box.key}`}>
           {sorted.map((node) => (
             <AgentCard key={agentKey(node.agent)} agent={node.agent} children={node.children} {...cardProps} showHost={false} />
           ))}
