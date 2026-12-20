@@ -41,7 +41,8 @@ export default async function ({ p, w, h, label, dark }) {
       assert(vid === 1, "video link becomes a player (or says it cannot open), with its label");
       assert(videos.includes("/mnt/data/scroll.webm"), `video asked for: ${videos.join(", ")}`);
       await v.locator(".md-image-peek").first().click();
-      assert(await v.locator("dialog.image-zoom img").isVisible(), "보기 opens it large");
+      // The dialog draws on the next frame: wait for it instead of looking at once.
+      assert(await v.locator("dialog.image-zoom img").waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false), "보기 opens it large");
       await v.close();
     });
   }
