@@ -291,7 +291,9 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
   // When a login ends, read the accounts again.
   const finished = job && job.status !== "running" ? job.id : null;
   useEffect(() => {
-    if (finished) load();
+    if (!finished) return;
+    load();
+    window.dispatchEvent(new Event("agent-hub:usage-changed"));
   }, [finished, load]);
   const login = (n: number) => {
     setError(null);

@@ -39,9 +39,13 @@ export function useUsage(everyMs = 120_000): { hosts: UsageHost[] | null; at: nu
     listeners.add(on);
     void loadUsage().catch(() => {});
     const t = setInterval(() => void loadUsage(true).catch(() => {}), everyMs);
+    // Something changed on a host (an mCodex login finished): read it again now.
+    const changed = () => void loadUsage(true).catch(() => {});
+    window.addEventListener("agent-hub:usage-changed", changed);
     return () => {
       listeners.delete(on);
       clearInterval(t);
+      window.removeEventListener("agent-hub:usage-changed", changed);
     };
   }, [everyMs]);
   return { hosts, at, refresh: () => loadUsage(true) };

@@ -82,7 +82,12 @@ export function useUsageLines(): { lines: Line[]; cols: Col[]; top: number | nul
     const load = () => void api.localUsage().then((r) => setLocal(r.hosts), () => {});
     load();
     const t = setInterval(load, 300_000);
-    return () => clearInterval(t);
+    // Something changed on a host (an mCodex login finished): read it again now.
+    window.addEventListener("agent-hub:usage-changed", load);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("agent-hub:usage-changed", load);
+    };
   }, []);
   // Fullest first; accounts whose numbers are stale (signed out) go last and do not count for 최대.
   const lines = useMemo(() => [...linesOf(hosts ?? [], "p"), ...linesOf(local, "l")].sort((a, b) => Number(!!a.problem) - Number(!!b.problem) || b.top - a.top), [hosts, local]);

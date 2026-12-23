@@ -289,6 +289,11 @@ export class LocalUsage {
     return job;
   }
 
+  /** Asks the host again now, whatever the age of the last answer (after something changed there, e.g. a login). */
+  async refreshNow(hostId: string): Promise<void> {
+    await this.refresh(hostId, this.connection(hostId)).catch(() => {});
+  }
+
   /** What was last collected. `force` (the refresh button) asks again if the last answer is over 2 minutes old. */
   async get(hostId: string, label: string, force: boolean): Promise<LocalHost & { pending?: boolean }> {
     const hit = this.cache.get(hostId);

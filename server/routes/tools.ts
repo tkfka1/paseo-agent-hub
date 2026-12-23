@@ -80,7 +80,7 @@ export function mcodexLoginScript(account: number, windows: boolean): string {
  * Routes: AI 도구. What each host has (Claude Code, Codex, …), whether there is a newer version, and
  * installing or updating one from here. Installs run only the commands written in server/tools.ts.
  */
-export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth }: Ctx): Promise<void> {
+export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, localUsage }: Ctx): Promise<void> {
   const jobs = new ToolJobs();
   const npm = new NpmLatest();
   /** The hosts' own answers to "is there a newer version", per host and provider, with when they were asked. */
@@ -254,6 +254,8 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth }
       run: async (output) => {
         const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 20 * 60_000, onOutput: output });
         if (r.code !== 0) throw new Error(r.code === null ? "로그인을 기다리다 시간이 지났습니다. 다시 해 주세요." : `로그인하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
+        // The usage was read before this: read it again now, so it does not show the old state for half an hour.
+        await localUsage.refreshNow(hostId);
         return `Account ${account}에 다시 로그인했습니다.`;
       },
     });

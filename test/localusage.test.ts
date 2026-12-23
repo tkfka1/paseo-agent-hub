@@ -86,6 +86,11 @@ test("background collection: due hosts are asked on a tick, requests only read t
   u.tick(); // not due again
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(probes, 1);
+  // After something changed on the host (a login): asked again at once, and the page gets the new answer.
+  await u.get("h", "H", true); // the refresh button waits two minutes between asks
+  assert.equal(probes, 1);
+  await u.refreshNow("h");
+  assert.equal(probes, 2);
 });
 
 test("codex-multi-auth pool: one entry per account with 5-hour and weekly windows", () => {
