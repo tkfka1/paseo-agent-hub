@@ -19,6 +19,9 @@ export function Tools({ focus }: { focus?: string } = {}) {
   const [jobs, setJobs] = useState<Map<string, ToolJob>>(new Map());
   const [ask, setAsk] = useState<Ask | null>(null);
   const [bulk, setBulk] = useState<{ hostId: string; done: number; total: number } | null>(null);
+  /** Paseo updates under way (the host restarts its Paseo, which takes a while) and how the last one ended. */
+  const [paseoUpdates, setPaseoUpdates] = useState<Record<string, { from: string | null; at: number }>>({});
+  const [paseoNotes, setPaseoNotes] = useState<Record<string, { ok: boolean; text: string }>>({});
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
 
@@ -118,6 +121,45 @@ export function Tools({ focus }: { focus?: string } = {}) {
     await load().catch(() => undefined);
   };
 
+  /**
+   * Updates a host's Paseo and follows it to the end: the host drops its connection while it restarts
+   * (not an error), and the update is over when the host is back with another version.
+   */
+  const updatePaseo = async (host: HostTools) => {
+    const from = host.paseo?.version ?? null;
+    const id = host.hostId;
+    setAsk(null);
+    setError(null);
+    setPaseoNotes(({ [id]: _old, ...rest }) => rest);
+    setPaseoUpdates((u) => ({ ...u, [id]: { from, at: Date.now() } }));
+    const finish = (note: { ok: boolean; text: string }) => {
+      if (!alive.current) return;
+      setPaseoUpdates((u) => {
+        const { [id]: _gone, ...rest } = u;
+        return rest;
+      });
+      setPaseoNotes((n) => ({ ...n, [id]: note }));
+    };
+    try {
+      const r = (await api.maintain(id, "update-daemon")).result as { success?: boolean; error?: string | null; newVersion?: string | null } | null;
+      if (r && r.success === false) return finish({ ok: false, text: `업데이트하지 못했습니다: ${r.error ?? "이유를 알 수 없습니다"}` });
+    } catch (e) {
+      const m = (e as Error).message;
+      // The host restarting drops the line; a second press while one runs is told so.
+      if (/already[_ ]updating|already in progress/i.test(m)) setPaseoNotes((n) => ({ ...n, [id]: { ok: true, text: "이미 업데이트하는 중입니다. 끝날 때까지 기다려 주세요." } }));
+      else if (!/disconnect|closed|timeout|연결/i.test(m)) return finish({ ok: false, text: m });
+    }
+    // Wait for the host to be back with another version (up to 6 minutes).
+    for (let i = 0; i < 90 && alive.current; i++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const v = await api.checkTools(id).catch(() => null);
+      const h = v?.hosts.find((x) => x.hostId === id);
+      if (v && alive.current) setView(v);
+      if (h?.online && h.paseo?.version && h.paseo.version !== from) return finish({ ok: true, text: `Paseo를 v${h.paseo.version}로 올렸습니다.` });
+    }
+    finish({ ok: false, text: "6분이 지나도 새 버전으로 돌아오지 않았습니다. 호스트를 확인해 주세요." });
+  };
+
   const updates = (view?.hosts ?? []).reduce((n, h) => n + h.tools.filter((t) => t.update === "available").length + (h.paseo?.behind ? 1 : 0), 0);
 
   return (
@@ -163,17 +205,20 @@ export function Tools({ focus }: { focus?: string } = {}) {
               <span className="tool-ver muted small">v{host.paseo.version ?? "?"}</span>
               {host.paseo.behind ? <span className="tool-new small">→ v{host.paseo.latest}</span> : <span className="muted small">{host.paseo.latest ? "최신" : ""}</span>}
               <span className="spacer" />
-              {host.paseo.behind ? (
+              {paseoUpdates[host.hostId] ? (
+                <span className="small tool-doing">업데이트하는 중… (몇 분 걸릴 수 있습니다)</span>
+              ) : host.paseo.behind ? (
                 ask?.key === `paseo:${host.hostId}` ? (
                   <ConfirmLine ask={ask} onCancel={() => setAsk(null)} />
                 ) : (
-                  <button type="button" className="button small" disabled={running} onClick={() => setAsk({ key: `paseo:${host.hostId}`, text: "Paseo를 업데이트하면 잠시 끊깁니다.", run: () => void api.maintain(host.hostId, "update-daemon").then(() => void check(host.hostId)).catch((e) => setError((e as Error).message)) })}>
+                  <button type="button" className="button small" disabled={running} onClick={() => setAsk({ key: `paseo:${host.hostId}`, text: "Paseo를 업데이트하면 잠시 끊깁니다.", run: () => void updatePaseo(host) })}>
                     업데이트
                   </button>
                 )
               ) : null}
             </div>
           ) : null}
+          {paseoNotes[host.hostId] ? <div className={`small ${paseoNotes[host.hostId].ok ? "ok-text" : "error"}`} role="status">{paseoNotes[host.hostId].text}</div> : null}
           {host.tools.map((t) => (
             <ToolLine key={t.id} host={host} tool={t} job={jobs.get(keyOf(host.hostId, t.id)) ?? t.job} ask={ask} setAsk={setAsk} start={start} busy={running || !!bulk} onJob={(j) => merge([j])} focus={focus === t.id} />
           ))}

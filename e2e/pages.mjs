@@ -141,6 +141,14 @@ export default async function ({ p, w, h, label, dark }) {
     if (w > 900 && !dark) await check(`${label}: AI 도구 lists each host's tools, asks before installing, follows the job to its end and then shows the tool as installed`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       const host = { hostId: "h_x", label: "서버1", online: true, paseo: { version: "0.20.2", latest: "0.21.5", behind: true }, error: null };
+      // Paseo's own update: the host drops its line while it restarts, then comes back with the new version.
+      let paseoAsked = 0;
+      await v.route("**/api/hosts/h_x/maintain", async (r) => {
+        paseoAsked++;
+        await new Promise((res) => setTimeout(res, 1500));
+        host.paseo = { version: "0.21.5", latest: "0.21.5", behind: false };
+        r.fulfill({ status: 502, json: { error: "Server disconnected", code: "DaemonConnectionError", detail: null } });
+      });
       const row = (id, label, over = {}) => ({ id, label, installed: true, version: "1.0.0", latest: "1.0.0", update: "current", updateVia: "daemon", canInstall: false, installLine: `npm install -g ${id}`, updateLine: "호스트의 업데이트 기능으로", docs: null, job: null, ...over });
       let piInstalled = false, codexUpdated = false;
       const asked = [];
@@ -204,6 +212,13 @@ export default async function ({ p, w, h, label, dark }) {
       await v.locator('[data-tool="codex"] button', { hasText: "실행" }).click();
       await v.waitForFunction(() => /v0\.178\.0/.test(document.querySelector('[data-tool="codex"]')?.textContent ?? "") && !/→/.test(document.querySelector('[data-tool="codex"]')?.textContent ?? ""), null, { timeout: 12_000 });
       assert(/update:codex/.test(asked.join()), `asked: ${asked}`);
+      // Paseo: a press shows that it is updating (no second press), follows the host back, and says what version it is.
+      await v.locator(".tool-row", { hasText: "Paseo" }).locator("button", { hasText: "업데이트" }).click();
+      await v.locator(".tool-row", { hasText: "Paseo" }).locator("button", { hasText: "실행" }).click();
+      await v.waitForSelector(".tool-row:has-text(\"Paseo\") .tool-doing", { timeout: 5000 });
+      assert((await v.locator(".tool-row", { hasText: "Paseo" }).locator("button").count()) === 0, "no button to press again while it updates");
+      await v.waitForSelector(".tools-host [role=status]:has-text(\"v0.21.5로 올렸습니다\")", { timeout: 20_000 });
+      assert(paseoAsked === 1 && !(await v.locator(".tools-error").count()), `asked once, and the dropped line is not an error (asked ${paseoAsked})`);
       await v.close();
     });
     if (agents.length && w > 900 && !dark) await check(`${label}: AI 도구 on the real hub: the hosts' tools, and what cannot be done is refused`, async () => {
