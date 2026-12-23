@@ -110,9 +110,15 @@ test("codex-multi-auth pool: one entry per account with 5-hour and weekly window
   assert.equal(b.status, "error");
   assert.match(b.error!, /401/);
   // With what `status --json` says: a signed-out account says to sign in again, with the way to it.
-  const status = "1";
+  const status = "login=1;paused=";
   const [, c] = parseProbe(`__MCODEX__\n${wrapped}\n__MCODEX_END__\n__MCODEX_STATUS__\n${status}\n__MCODEX_STATUS_END__\n__HUB_DONE__`, NOW);
   assert.equal(c.status, "error");
   assert.match(c.error!, /다시 로그인/);
   assert.deepEqual(c.action, { label: "다시 로그인", href: "#/tools/mcodex" });
+  // Turned off: no login asked for, and it says so.
+  const [, off] = parseProbe(`__MCODEX__\n${wrapped}\n__MCODEX_END__\n__MCODEX_STATUS__\nlogin=1;paused=1\n__MCODEX_STATUS_END__\n__HUB_DONE__`, NOW);
+  assert.equal(off.status, "disabled");
+  assert.equal(off.error, null);
+  assert.equal(off.action, undefined);
+  assert.match(off.planLabel!, /꺼짐/);
 });

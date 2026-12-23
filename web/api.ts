@@ -110,6 +110,8 @@ export const api = {
   checkTools: (hostId?: string) => request<ToolsView>("POST", "/api/tools/check", hostId ? { hostId } : {}),
   toolJobs: () => request<{ jobs: ToolJob[] }>("GET", "/api/tool-jobs"),
   mcodexAccounts: (hostId: string) => request<{ accounts: McodexAccount[] }>("GET", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/accounts`),
+  mcodexPause: (hostId: string, account: number, paused: boolean) => request<{ ok: boolean }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/pause`, { account, paused }),
+  cancelToolJob: (id: string) => request<{ job: ToolJob }>("POST", `/api/tool-jobs/${encodeURIComponent(id)}/cancel`, {}),
   mcodexLogin: (hostId: string, account: number) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/login`, { account }),
   installTool: (hostId: string, tool: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/tools/${encodeURIComponent(tool)}/install`, {}),
   updateTool: (hostId: string, tool: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/tools/${encodeURIComponent(tool)}/update`, {}),
@@ -354,7 +356,7 @@ export interface FileEntry {
 }
 
 /** One tool on a host, as the AI 도구 page shows it (server/tools.ts). */
-export type McodexAccount = { number: number; label: string; plan: string | null; enabled: boolean; current: boolean; needsLogin: boolean; reason: string | null };
+export type McodexAccount = { number: number; label: string; plan: string | null; enabled: boolean; current: boolean; needsLogin: boolean; reason: string | null; paused: boolean };
 export type ToolJob = { id: string; hostId: string; tool: string; kind: "install" | "update" | "login"; status: "running" | "succeeded" | "failed"; output: string; message: string | null; startedAt: string; finishedAt: string | null };
 export type ToolRow = {
   id: string;

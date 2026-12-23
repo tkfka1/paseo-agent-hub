@@ -68,7 +68,7 @@ function linesOf(all: UsageHost[], prefix: string): Line[] {
       const also = (p as MergedProvider).alsoOn ?? [];
       // Signed out: the numbers are from before and say nothing now. Other errors (a 429 when the
       // limit is used up) keep their numbers, which are the point.
-      const problem = p.status === "error" && p.action ? "로그인 필요" : null;
+      const problem = p.status === "error" && p.action ? "로그인 필요" : p.status === "disabled" ? "꺼짐" : null;
       out.push({ key: `${prefix}:${h.hostId}:${p.providerId}:${p.displayName}`, provider: p.providerId, name, account, host: also.length ? `${h.label} 외 ${also.length}` : h.label, cells, resets, limits, top: Math.max(...values), problem, href: p.action?.href ?? null });
     }
   return out;

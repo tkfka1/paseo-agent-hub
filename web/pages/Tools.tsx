@@ -344,6 +344,25 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
     setError(null);
     api.mcodexLogin(host.hostId, n).then((r) => onJob(r.job), (e) => setError((e as Error).message));
   };
+  // Off: left out of the rotation without signing in; on again whenever wanted.
+  const [switching, setSwitching] = useState<number | null>(null);
+  const turn = (n: number, paused: boolean) => {
+    setError(null);
+    setSwitching(n);
+    api
+      .mcodexPause(host.hostId, n, paused)
+      .then(() => {
+        load();
+        window.dispatchEvent(new Event("agent-hub:usage-changed"));
+      })
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setSwitching(null));
+  };
+  const cancel = () => {
+    if (!job) return;
+    setError(null);
+    api.cancelToolJob(job.id).then((r) => onJob(r.job), (e) => setError((e as Error).message));
+  };
   const device = running ? deviceLogin(job.output) : null;
   const recent = job && !running && Date.now() - Date.parse(job.finishedAt ?? job.startedAt) < 10 * 60_000 ? job : null;
   return (
@@ -369,6 +388,9 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
           ) : (
             <span className="muted small">호스트에서 로그인 코드를 받는 중…</span>
           )}
+          <button type="button" className="button small mcodex-cancel" onClick={cancel}>
+            로그인 안 하고 취소
+          </button>
         </div>
       ) : null}
       {recent ? <div className={`small ${recent.status === "failed" ? "error" : "ok-text"}`}>{recent.message}</div> : null}
@@ -381,13 +403,18 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
           {a.plan ? <span className="muted small">{a.plan}</span> : null}
           {a.current ? <span className="muted small">사용 중</span> : null}
           {!a.enabled ? <span className="muted small">꺼짐</span> : null}
-          <span className={`small ${a.needsLogin ? "error" : "ok-text"}`} title={a.reason ?? undefined}>
-            {a.needsLogin ? "로그인 필요" : "정상"}
+          <span className={`small ${a.paused ? "muted" : a.needsLogin ? "error" : "ok-text"}`} title={a.reason ?? undefined}>
+            {a.paused ? "꺼 둠" : a.needsLogin ? "로그인 필요" : "정상"}
           </span>
           <span className="spacer" />
-          <button type="button" className={`button small ${a.needsLogin ? "primary" : ""}`} disabled={busy || running} onClick={() => login(a.number)}>
-            다시 로그인
+          <button type="button" className="button small" disabled={switching !== null} title={a.paused ? "다시 돌려쓰기에 넣습니다" : "로그인하지 않고 이 계정을 돌려쓰기에서 뺍니다"} onClick={() => turn(a.number, !a.paused)}>
+            {a.paused ? "켜기" : "끄기"}
           </button>
+          {a.paused ? null : (
+            <button type="button" className={`button small ${a.needsLogin ? "primary" : ""}`} disabled={busy || running} onClick={() => login(a.number)}>
+              다시 로그인
+            </button>
+          )}
         </div>
       ))}
     </div>

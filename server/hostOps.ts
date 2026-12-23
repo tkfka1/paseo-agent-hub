@@ -240,7 +240,7 @@ export async function runProbe(h: HostRef, command: string, args: string[], done
  * a word the script's end prints with the exit code, so the end is known; the terminal then waits so
  * the output can still be read.
  */
-export async function runScript(h: HostRef, script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void; pollMs?: number }): Promise<{ code: number | null; output: string }> {
+export async function runScript(h: HostRef, script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void; pollMs?: number; signal?: AbortSignal }): Promise<{ code: number | null; output: string; aborted?: boolean }> {
   const { marker } = options;
   const [command, args] = h.isWindows
     ? ["powershell.exe", ["-NoLogo", "-NoProfile", "-Command", `${script}; Write-Output "${marker}:$LASTEXITCODE"; Start-Sleep 300`]]
@@ -251,12 +251,14 @@ export async function runScript(h: HostRef, script: string, options: { marker: s
     const until = Date.now() + options.timeoutMs;
     for (;;) {
       await new Promise((res) => setTimeout(res, options.pollMs ?? 1500));
+      if (options.signal?.aborted) return { code: null, output: "", aborted: true };
       const cap = await h.raw.captureTerminal(id, { start: 0, stripAnsi: true });
       const text = (cap?.lines ?? []).join("\n");
       const m = text.match(end);
       const shown = text.replace(new RegExp(`.*${marker}.*`, "g"), "").trimEnd();
       options.onOutput(shown);
       if (m) return { code: Number(m[1]), output: shown };
+      if (options.signal?.aborted) return { code: null, output: shown, aborted: true };
       if (Date.now() > until) return { code: null, output: shown };
     }
   } finally {

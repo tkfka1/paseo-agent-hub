@@ -149,6 +149,15 @@ test("a script on a host: output as it comes, the exit code from the marker, the
   assert.equal(failed.code, 243);
 });
 
+test("a script that waits for someone (a login) can be cancelled: it stops at once and the terminal is closed", async () => {
+  const waiting = fakeHost([["Device auth login"]]);
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 20);
+  const r = await runScript(waiting.host, "login", { marker: "__HUB_C__", timeoutMs: 60_000, pollMs: 5, onOutput: () => {}, signal: stop.signal });
+  assert.deepEqual([r.code, r.aborted], [null, true]);
+  assert.equal(waiting.killed(), 1, "the terminal is closed");
+});
+
 test("on Windows the script runs in PowerShell, and a script that never ends is given up on", async () => {
   const win = fakeHost([["working"]], true);
   const r = await runScript(win.host, "npm install -g x", { marker: "__HUB_W__", timeoutMs: 20, pollMs: 5, onOutput: () => {} });
@@ -209,7 +218,7 @@ test("a provider is added to the host's configuration once, and left alone when 
 });
 
 test("mcodex: its accounts and which need signing in again, the login line, and the link and code it prints", async () => {
-  const { parseMcodexStatus, mcodexLoginScript } = await import("../server/routes/tools.ts");
+  const { parseMcodexStatus, parseMcodexPaused, mcodexPauseScript, mcodexLoginScript } = await import("../server/routes/tools.ts");
   const { deviceLogin } = await import("../web/mcodexLogin.ts");
   const out = `noise before\n${JSON.stringify({ accounts: [
     { index: 0, label: "Account 1 (Token account [id:3ccf0f], am***@***.com, id:3ccf0f)", enabled: true, current: false, reason: "token-invalid — re-login needed", subscription: { planLabel: "Plus", automaticBlock: "sign-in required" } },
@@ -221,6 +230,13 @@ test("mcodex: its accounts and which need signing in again, the login line, and 
     [2, "Account 2 (li***@***.cc)", false, true, "plus"],
   ]);
   assert.throws(() => parseMcodexStatus("command not found"), /읽지 못했습니다/);
+  // Turned off from the hub: `account policy list --json` says which (1-based), and `account pause N` does it.
+  const paused = parseMcodexPaused(JSON.stringify({ command: "account policy list", accounts: [{ index: 1, paused: false }, { index: 2, paused: true }] }));
+  assert.deepEqual([...paused], [2]);
+  assert.equal(parseMcodexPaused("not json").size, 0, "an older version without policies: nothing is off");
+  assert.deepEqual(parseMcodexStatus(out, paused).map((a) => a.paused), [false, true]);
+  assert.equal(mcodexPauseScript(2, true), "codex-multi-auth account pause 2");
+  assert.equal(mcodexPauseScript(2, false), "codex-multi-auth account unpause 2");
   assert.equal(mcodexLoginScript(2, false), "CODEX_TUI=1 codex-multi-auth login --device-auth --account 2 2>&1");
   assert.equal(mcodexLoginScript(1, true), "$env:CODEX_TUI='1'; codex-multi-auth login --device-auth --account 1");
   assert.equal(deviceLogin("$ CODEX_TUI=1 codex-multi-auth login\nDevice auth login\n"), null, "nothing until both are printed");

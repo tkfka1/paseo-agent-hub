@@ -353,7 +353,7 @@ export class HostConnection {
   }
 
   /** Runs one of the hub's own install scripts on this host (see hostOps.runScript). */
-  runScript(script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void }): Promise<{ code: number | null; output: string }> {
+  runScript(script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void; signal?: AbortSignal }): Promise<{ code: number | null; output: string; aborted?: boolean }> {
     return ops.runScript(this.ref(), script, options);
   }
 

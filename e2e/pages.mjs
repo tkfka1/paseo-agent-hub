@@ -101,10 +101,22 @@ export default async function ({ p, w, h, label, dark }) {
       const view = { checkedAt: new Date().toISOString(), hosts: [{ hostId: "h_x", label: "서버1", online: true, paseo: null, error: null, tools: [row] }] };
       let job = null;
       let loggedIn = false;
+      let paused2 = false;
+      const pauseCalls = [];
       const accounts = () => [
-        { number: 1, label: "Account 1 (am***@***.com)", plan: "Plus", enabled: true, current: false, needsLogin: !loggedIn, reason: loggedIn ? null : "token-invalid — re-login needed" },
-        { number: 2, label: "Account 2 (li***@***.cc)", plan: "Plus", enabled: true, current: true, needsLogin: false, reason: null },
+        { number: 1, label: "Account 1 (am***@***.com)", plan: "Plus", enabled: true, current: false, needsLogin: !loggedIn, reason: loggedIn ? null : "token-invalid — re-login needed", paused: false },
+        { number: 2, label: "Account 2 (li***@***.cc)", plan: "Plus", enabled: true, current: true, needsLogin: false, reason: null, paused: paused2 },
       ];
+      await v.route("**/api/hosts/h_x/mcodex/pause", (r) => {
+        const b = JSON.parse(r.request().postData() || "{}");
+        pauseCalls.push(b);
+        if (b.account === 2) paused2 = b.paused;
+        r.fulfill({ json: { ok: true } });
+      });
+      await v.route("**/api/tool-jobs/jl/cancel", (r) => {
+        job = { ...job, status: "failed", message: "로그인을 취소했습니다.", finishedAt: new Date().toISOString() };
+        r.fulfill({ json: { job } });
+      });
       let asked = null;
       await v.route("**/api/tools", (r) => r.fulfill({ json: view }));
       await v.route("**/api/tools/check", (r) => r.fulfill({ json: view }));
@@ -121,6 +133,19 @@ export default async function ({ p, w, h, label, dark }) {
       const first = await v.locator('.mcodex-account[data-account="1"]').innerText();
       assert(/Account 1/.test(first) && /로그인 필요/.test(first), first);
       assert(/정상/.test(await v.locator('.mcodex-account[data-account="2"]').innerText()), "account 2 is fine");
+      // Turning an account off (no login) and on again.
+      await v.locator('.mcodex-account[data-account="2"] button', { hasText: "끄기" }).click();
+      await v.waitForSelector('.mcodex-account[data-account="2"]:has-text("꺼 둠")');
+      assert(JSON.stringify(pauseCalls) === JSON.stringify([{ account: 2, paused: true }]), `asked: ${JSON.stringify(pauseCalls)}`);
+      assert(!(await v.locator('.mcodex-account[data-account="2"] button', { hasText: "다시 로그인" }).count()), "an account that is off has nothing to sign in");
+      await v.locator('.mcodex-account[data-account="2"] button', { hasText: "켜기" }).click();
+      await v.waitForSelector('.mcodex-account[data-account="2"]:has-text("정상")');
+      // A login nobody will finish can be cancelled, and frees the host.
+      await v.locator('.mcodex-account[data-account="1"] button', { hasText: "다시 로그인" }).click();
+      await v.waitForSelector(".mcodex-login");
+      await v.locator(".mcodex-cancel").click();
+      await v.waitForSelector(".mcodex-accounts :text('로그인을 취소했습니다.')", { timeout: 10_000 });
+      assert(!(await v.locator(".mcodex-login").count()), "the link and code are gone after cancelling");
       await v.locator('.mcodex-account[data-account="1"] button', { hasText: "다시 로그인" }).click();
       await v.waitForSelector(".mcodex-login");
       assert(asked?.account === 1, `asked for ${JSON.stringify(asked)}`);

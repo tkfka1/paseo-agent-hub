@@ -36,10 +36,24 @@ export interface McodexAccount {
   current: boolean;
   needsLogin: boolean;
   reason: string | null;
+  /** Turned off from here (`account pause`): left out of the rotation, no login needed. */
+  paused: boolean;
+}
+
+/** `codex-multi-auth account policy list --json` → the numbers (1-based) of the accounts that are paused. */
+export function parseMcodexPaused(output: string): Set<number> {
+  const start = output.indexOf("{");
+  const end = output.lastIndexOf("}");
+  try {
+    const data = JSON.parse(output.slice(start, end + 1)) as { accounts?: Array<{ index?: unknown; paused?: unknown }> };
+    return new Set((data.accounts ?? []).filter((a) => a.paused === true && Number.isInteger(a.index)).map((a) => a.index as number));
+  } catch {
+    return new Set();
+  }
 }
 
 /** `codex-multi-auth status --json` → the accounts (the JSON is the last {...} block of the output). */
-export function parseMcodexStatus(output: string): McodexAccount[] {
+export function parseMcodexStatus(output: string, paused: Set<number> = new Set()): McodexAccount[] {
   const start = output.indexOf("{");
   const end = output.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("codex-multi-auth status 결과를 읽지 못했습니다.");
@@ -62,6 +76,7 @@ export function parseMcodexStatus(output: string): McodexAccount[] {
       current: a.current === true,
       needsLogin: /re-?login|sign-?in required|token-invalid|needs login/i.test(`${reason ?? ""} ${block}`),
       reason,
+      paused: paused.has(Number.isInteger(a.index) ? a.index + 1 : i + 1),
     };
   });
 }
@@ -76,12 +91,19 @@ export function mcodexLoginScript(account: number, windows: boolean): string {
   return windows ? `$env:CODEX_TUI='1'; ${line}` : `CODEX_TUI=1 ${line} 2>&1`;
 }
 
+/** `codex-multi-auth account pause|unpause N`: out of the rotation (or back in) without signing in. */
+export function mcodexPauseScript(account: number, paused: boolean): string {
+  return `codex-multi-auth account ${paused ? "pause" : "unpause"} ${account}`;
+}
+
 /**
  * Routes: AI 도구. What each host has (Claude Code, Codex, …), whether there is a newer version, and
  * installing or updating one from here. Installs run only the commands written in server/tools.ts.
  */
 export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, localUsage }: Ctx): Promise<void> {
   const jobs = new ToolJobs();
+  /** What stops a running login (see /api/tool-jobs/:id/cancel). */
+  const cancels = new Map<string, AbortController>();
   const npm = new NpmLatest();
   /** The hosts' own answers to "is there a newer version", per host and provider, with when they were asked. */
   const checks = new Map<string, Map<string, CheckResult>>();
@@ -233,9 +255,39 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
     const host = manager.hosts().find((h) => h.id === hostId);
     if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
     const conn = manager.connection(hostId);
-    const r = await conn.runScript(conn.isWindows ? "codex-multi-auth status --json" : "codex-multi-auth status --json 2>/dev/null", { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 60_000, onOutput: () => undefined });
+    const run = (line: string) => conn.runScript(conn.isWindows ? line : `${line} 2>/dev/null`, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 60_000, onOutput: () => undefined });
+    const r = await run("codex-multi-auth status --json");
     if (r.code !== 0) throw Object.assign(new Error(r.code === null ? "codex-multi-auth가 응답하지 않습니다." : "이 호스트에서 codex-multi-auth를 실행하지 못했습니다."), { statusCode: 502 });
-    return { accounts: parseMcodexStatus(r.output) };
+    // Which ones are turned off is a policy of its own, in another command (older versions have none).
+    const p = await run("codex-multi-auth account policy list --json").catch(() => null);
+    return { accounts: parseMcodexStatus(r.output, p?.code === 0 ? parseMcodexPaused(p.output) : new Set()) };
+  });
+
+  /** Turns one mcodex account off (left out of the rotation, no login needed) or back on. */
+  app.post("/api/hosts/:hostId/mcodex/pause", async (request) => {
+    const { hostId } = request.params as Record<string, string>;
+    const { account, paused } = z.object({ account: z.number().int().min(1).max(50), paused: z.boolean() }).parse(request.body ?? {});
+    const host = manager.hosts().find((h) => h.id === hostId);
+    if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
+    const conn = manager.connection(hostId);
+    request.log.warn({ hostId, account, paused, ip: request.ip }, "mcodex account turned off/on from the hub");
+    const r = await conn.runScript(mcodexPauseScript(account, paused), { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 30_000, onOutput: () => undefined });
+    if (r.code !== 0) throw Object.assign(new Error(r.code === null ? "호스트가 응답하지 않습니다." : `바꾸지 못했습니다: ${r.output.trim().split("\n").pop() ?? ""}`), { statusCode: 502 });
+    // The usage shows the account as off (or on) right away.
+    await localUsage.refreshNow(hostId);
+    return { ok: true };
+  });
+
+  /** Stops a login that is waiting for its code (it holds the host's one job slot for up to 20 minutes). */
+  app.post("/api/tool-jobs/:id/cancel", async (request) => {
+    const { id } = request.params as Record<string, string>;
+    const job = jobs.get(id);
+    if (!job) throw Object.assign(new Error("그 작업을 찾을 수 없습니다."), { statusCode: 404 });
+    if (job.status !== "running") return { job };
+    const stop = cancels.get(id);
+    if (!stop) throw Object.assign(new Error("이 작업은 멈출 수 없습니다."), { statusCode: 400, code: "not_cancellable" });
+    stop.abort();
+    return { job };
   });
 
   /** Signs one mcodex account in again (device code); the page shows the link and code from the job's output. */
@@ -247,18 +299,21 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
     const conn = manager.connection(hostId);
     const script = mcodexLoginScript(account, conn.isWindows);
     request.log.warn({ hostId, account, ip: request.ip }, "mcodex login started from the hub");
+    const stop = new AbortController();
     const job = jobs.start({
       hostId,
       tool: "mcodex",
       kind: "login",
       run: async (output) => {
-        const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 20 * 60_000, onOutput: output });
+        const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 20 * 60_000, onOutput: output, signal: stop.signal }).finally(() => cancels.delete(job.id));
+        if (r.aborted) throw new Error("로그인을 취소했습니다.");
         if (r.code !== 0) throw new Error(r.code === null ? "로그인을 기다리다 시간이 지났습니다. 다시 해 주세요." : `로그인하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
         // The usage was read before this: read it again now, so it does not show the old state for half an hour.
         await localUsage.refreshNow(hostId);
         return `Account ${account}에 다시 로그인했습니다.`;
       },
     });
+    cancels.set(job.id, stop);
     return { job };
   });
 
