@@ -224,7 +224,7 @@ if (wk) {
       if (scale === 1) await check(`${name}: AI 도구 fits the screen, its buttons are easy to tap, and the install question reads in full`, async () => {
         const tc = await wk.newContext({ storageState, ...d, locale: "ko-KR" });
         const t = await tc.newPage();
-        const row = (id, label, over = {}) => ({ id, label, installed: true, version: "1.0.0", latest: "1.0.0", update: "current", updateVia: "daemon", canInstall: false, installLine: "npm install -g @mariozechner/pi-coding-agent", updateLine: null, docs: null, job: null, ...over });
+        const row = (id, label, over = {}) => ({ id, label, installed: true, version: "1.0.0", latest: "1.0.0", update: "current", updateVia: "daemon", canInstall: false, canLogin: false, installLine: "npm install -g @mariozechner/pi-coding-agent", updateLine: null, docs: null, job: null, ...over });
         const view = { checkedAt: null, hosts: [{ hostId: "h_x", label: "서버1", online: true, error: null, paseo: { version: "0.20.2", latest: "0.21.5", behind: true }, tools: [row("claude", "Claude Code", { version: "2.1.336", latest: "2.1.348", update: "available" }), row("pi", "Pi", { installed: false, version: null, latest: null, update: "unknown", updateVia: null, canInstall: true }), row("kiro", "Kiro", { version: null, update: "unknown", updateVia: null })] }] };
         await t.route("**/api/tools", (r) => r.fulfill({ json: view }));
         await t.route("**/api/tools/check", (r) => r.fulfill({ json: view }));

@@ -83,7 +83,7 @@ export function TerminalPanel({ hostId, workspaceId }: { hostId: string; workspa
   );
 }
 
-function LiveTerminal({ hostId, terminalId, onGone }: { hostId: string; terminalId: string; onGone: () => void }) {
+export function LiveTerminal({ hostId, terminalId, onGone }: { hostId: string; terminalId: string; onGone: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const socket = useRef<WebSocket | null>(null);
   const term = useRef<XTerm | null>(null);

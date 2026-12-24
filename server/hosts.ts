@@ -352,8 +352,19 @@ export class HostConnection {
     return true;
   }
 
+  /** How many agents are working on this host right now (what an update of Paseo would stop). */
+  runningAgents(): number {
+    return [...this.agents.values()].filter((a) => !a.archivedAt && (a.status === "running" || a.status === "initializing")).length;
+  }
+
+  /** Types into a terminal of this host (a sign-in waiting for its code). */
+  typeInto(terminalId: string, data: string): void {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    (this.client as unknown as { sendTerminalInput: (id: string, input: { type: "input"; data: string }) => void }).sendTerminalInput(terminalId, { type: "input", data });
+  }
+
   /** Runs one of the hub's own install scripts on this host (see hostOps.runScript). */
-  runScript(script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void; signal?: AbortSignal }): Promise<{ code: number | null; output: string; aborted?: boolean }> {
+  runScript(script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void; signal?: AbortSignal; onTerminal?: (terminalId: string) => void }): Promise<{ code: number | null; output: string; aborted?: boolean }> {
     return ops.runScript(this.ref(), script, options);
   }
 

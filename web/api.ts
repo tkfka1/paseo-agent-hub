@@ -109,10 +109,17 @@ export const api = {
   tools: () => request<ToolsView>("GET", "/api/tools"),
   checkTools: (hostId?: string) => request<ToolsView>("POST", "/api/tools/check", hostId ? { hostId } : {}),
   toolJobs: () => request<{ jobs: ToolJob[] }>("GET", "/api/tool-jobs"),
+  updatePaseo: (hostId: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/paseo/update`, {}),
+  fleet: () => request<{ run: FleetRun | null }>("GET", "/api/tools/fleet"),
+  updateAll: (includeBusy = false) => request<{ run: FleetRun }>("POST", "/api/tools/update-all", includeBusy ? { includeBusy } : {}),
+  cancelFleet: () => request<{ run: FleetRun | null }>("POST", "/api/tools/fleet/cancel", {}),
+  audit: (limit = 300) => request<{ entries: AuditEntry[] }>("GET", `/api/audit?limit=${limit}`),
   mcodexAccounts: (hostId: string) => request<{ accounts: McodexAccount[] }>("GET", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/accounts`),
   mcodexPause: (hostId: string, account: number, paused: boolean) => request<{ ok: boolean }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/pause`, { account, paused }),
   cancelToolJob: (id: string) => request<{ job: ToolJob }>("POST", `/api/tool-jobs/${encodeURIComponent(id)}/cancel`, {}),
-  mcodexLogin: (hostId: string, account: number) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/login`, { account }),
+  mcodexLogin: (hostId: string, account?: number) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/login`, account ? { account } : {}),
+  loginTool: (hostId: string, provider: string, relogin = false) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/logins/${encodeURIComponent(provider)}`, relogin ? { relogin } : {}),
+  sendLoginInput: (jobId: string, text: string) => request<{ ok: boolean }>("POST", `/api/tool-jobs/${encodeURIComponent(jobId)}/input`, { text }),
   installTool: (hostId: string, tool: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/tools/${encodeURIComponent(tool)}/install`, {}),
   updateTool: (hostId: string, tool: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/tools/${encodeURIComponent(tool)}/update`, {}),
   maintain: (hostId: string, action: "check" | "update-provider" | "update-daemon" | "restart", provider?: string) =>
@@ -357,7 +364,8 @@ export interface FileEntry {
 
 /** One tool on a host, as the AI 도구 page shows it (server/tools.ts). */
 export type McodexAccount = { number: number; label: string; plan: string | null; enabled: boolean; current: boolean; needsLogin: boolean; reason: string | null; paused: boolean };
-export type ToolJob = { id: string; hostId: string; tool: string; kind: "install" | "update" | "login"; status: "running" | "succeeded" | "failed"; output: string; message: string | null; startedAt: string; finishedAt: string | null };
+export type LoginInfo = { mode: "device" | "paste" | "terminal"; url: string | null; code: string | null; waiting: boolean; signedIn: boolean; terminalId: string | null; hint: string | null; label: string };
+export type ToolJob = { id: string; hostId: string; tool: string; kind: "install" | "update" | "login"; status: "running" | "succeeded" | "failed"; output: string; message: string | null; startedAt: string; finishedAt: string | null; login?: LoginInfo };
 export type ToolRow = {
   id: string;
   label: string;
@@ -367,13 +375,19 @@ export type ToolRow = {
   update: "available" | "current" | "unknown";
   updateVia: "daemon" | "npm" | null;
   canInstall: boolean;
+  /** The hub can sign this tool in (see server/logins.ts). */
+  canLogin: boolean;
   note: string | null;
   installLine: string | null;
   updateLine: string | null;
   docs: string | null;
   job: ToolJob | null;
 };
-export type HostTools = { hostId: string; label: string; online: boolean; paseo: { version: string | null; latest: string | null; behind: boolean } | null; tools: ToolRow[]; error: string | null };
+export type FleetStep = { kind: "paseo" | "tool"; tool: string | null; label: string; change: string | null; status: "waiting" | "running" | "done" | "failed" | "skipped"; message: string | null };
+export type FleetHost = { hostId: string; label: string; status: FleetStep["status"]; steps: FleetStep[] };
+export type FleetRun = { id: string; startedAt: string; finishedAt: string | null; status: "running" | "done" | "cancelled"; hosts: FleetHost[] };
+export type AuditEntry = { id: string; at: string; action: string; actor?: string; ip?: string; detail?: Record<string, unknown> };
+export type HostTools = { hostId: string; label: string; online: boolean; running: number; paseo: { version: string | null; latest: string | null; behind: boolean } | null; tools: ToolRow[]; error: string | null };
 export type ToolsView = { hosts: HostTools[]; checkedAt: string | null };
 
 export type UploadedInfo = { id: string; fileName: string; mimeType: string; size: number };

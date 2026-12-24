@@ -242,3 +242,70 @@ test("mcodex: its accounts and which need signing in again, the login line, and 
   assert.equal(deviceLogin("$ CODEX_TUI=1 codex-multi-auth login\nDevice auth login\n"), null, "nothing until both are printed");
   assert.deepEqual(deviceLogin("Device auth login\n\x1b[1mOpen: https://auth.openai.com/codex/device\x1b[0m\nCode: ABCD-1234\nThis code expires in 15m."), { url: "https://auth.openai.com/codex/device", code: "ABCD-1234" });
 });
+
+test("a tool that is installed and has a login command can be signed in from the hub", () => {
+  const rows = buildRows([p("claude", true, "2.1.357", true), p("codex", false), p("kiro", true), p("muse", true), p("mcodex", true)], new Map(), new Map(), new Map());
+  const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+  assert.deepEqual([by.claude.canLogin, by.codex.canLogin, by.kiro.canLogin, by.muse.canLogin], [true, false, true, false], "installed + a login command in logins.ts");
+  assert.equal(by.mcodex.canLogin, false, "mCodex has its own: the accounts");
+});
+
+test("update of every host: Paseo first, then the tools that have a newer version; offline hosts and hosts with nothing to do are left out", async () => {
+  const { planFleet, hostStatus } = await import("../server/fleet.ts");
+  const tool = (id: string, update: "available" | "current" | "unknown", via: "daemon" | "npm" | null = "daemon") => ({ id, label: id.toUpperCase(), version: "1.0", latest: "2.0", update, updateVia: via });
+  const hosts = [
+    { hostId: "a", label: "A", online: true, running: 0, paseo: { version: "0.20.2", latest: "0.22.4", behind: true }, tools: [tool("claude", "available"), tool("codex", "current"), tool("kiro", "available", null), tool("qwen-code", "available", "npm")] },
+    { hostId: "b", label: "B", online: true, running: 2, paseo: { version: "0.21.4", latest: "0.22.4", behind: true }, tools: [tool("claude", "current")] },
+    { hostId: "c", label: "C", online: false, running: 0, paseo: null, tools: [] },
+    { hostId: "d", label: "D", online: true, running: 0, paseo: { version: "0.22.4", latest: "0.22.4", behind: false }, tools: [tool("claude", "current")] },
+  ];
+  const plan = planFleet(hosts);
+  assert.deepEqual(plan.map((h) => h.hostId), ["a", "b"], "offline and up-to-date hosts are left out");
+  assert.deepEqual(plan[0].steps.map((s) => [s.kind, s.label, s.status]), [["paseo", "Paseo", "waiting"], ["tool", "CLAUDE", "waiting"], ["tool", "QWEN-CODE", "waiting"]], "Paseo first; no tool the hub cannot update");
+  assert.equal(plan[0].steps[0].change, "0.20.2 → 0.22.4");
+  // Agents running: updating Paseo would stop them, so it waits for the user to say so.
+  assert.deepEqual([plan[1].status, plan[1].steps[0].status], ["skipped", "skipped"]);
+  assert.match(plan[1].steps[0].message!, /2개/);
+  assert.equal(planFleet(hosts, { includeBusy: true })[1].steps[0].status, "waiting");
+  assert.equal(hostStatus([{ status: "done" }, { status: "failed" }] as never), "failed");
+  assert.equal(hostStatus([{ status: "done" }, { status: "skipped" }] as never), "done");
+  assert.equal(hostStatus([{ status: "skipped" }] as never), "skipped");
+});
+
+test("the update history: only what ended, with names for hosts and tools, newest first", async () => {
+  const { toolHistory } = await import("../web/toolHistory.ts");
+  const hosts = new Map([["h1", "서버1"]]);
+  const tools = new Map([["claude", "Claude Code"]]);
+  const rows = toolHistory(
+    [
+      { id: "1", at: "2026-12-24T03:00:00Z", action: "tool.update", detail: { hostId: "h1", tool: "claude" } },
+      { id: "2", at: "2026-12-24T03:02:00Z", action: "tool.update.result", detail: { hostId: "h1", tool: "claude", status: "failed", message: "npm ERR!\n permission denied" } },
+      { id: "3", at: "2026-12-23T10:00:00Z", action: "host.update-daemon.result", detail: { hostId: "h1", status: "succeeded", from: "0.20.2", to: "0.22.4" } },
+      { id: "4", at: "2026-12-23T09:00:00Z", action: "backup.run", detail: {} },
+    ],
+    hosts,
+    tools,
+  );
+  assert.deepEqual(rows.map((r) => [r.what, r.ok, r.result]), [
+    ["서버1 · Claude Code 업데이트", false, "실패 · npm ERR! permission denied"],
+    ["서버1 · Paseo 업데이트", true, "성공 · 0.20.2 → 0.22.4"],
+  ]);
+});
+
+test("a model another host has and this one lacks: what to update (Paseo, the tool, or both)", async () => {
+  const { modelHints } = await import("../web/modelHints.ts");
+  const m = (...ids: string[]) => ids.map((id) => ({ id, label: id.toUpperCase() }));
+  const models = (...ids: string[]) => ({ claude: m(...ids) });
+  const hosts = [
+    { hostId: "new", label: "new", paseo: "0.22.4", tools: { claude: "2.1.357" }, models: models("opus-5-6", "opus-5-5") },
+    { hostId: "oldPaseo", label: "oldPaseo", paseo: "0.21.4", tools: { claude: "2.1.357" }, models: models("opus-5-5") },
+    { hostId: "oldBoth", label: "oldBoth", paseo: "0.22.4", tools: { claude: "2.1.337" }, models: models("opus-5-5") },
+    { hostId: "oldTool", label: "oldTool", paseo: "0.20.2", tools: { claude: "2.1.337" }, models: models("opus-5-5") },
+  ];
+  const hints = Object.fromEntries(modelHints(hosts).map((h) => [h.hostId, h]));
+  assert.equal(hints.new, undefined, "the host with everything has nothing to update");
+  assert.deepEqual([hints.oldPaseo.missing.map((x) => x.id), hints.oldPaseo.paseo, hints.oldPaseo.tool], [["opus-5-6"], "0.22.4", null], "Paseo is what is old");
+  assert.deepEqual([hints.oldBoth.paseo, hints.oldBoth.tool], [null, "2.1.357"], "the tool is what is old");
+  assert.deepEqual([hints.oldTool.paseo, hints.oldTool.tool], ["0.22.4", "2.1.357"], "both");
+  assert.deepEqual(modelHints([hosts[0]]), [], "one host: nothing to compare with");
+});

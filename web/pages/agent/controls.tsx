@@ -4,7 +4,7 @@ import { api, providersRefreshed } from "../../api";
 import { InlineCode } from "../../components/Copy";
 import { useDismiss, useMenu, useMenuKeys } from "../../a11y";
 import { type Agent, type ProviderInfo } from "../../types";
-import { providersChanged } from "../../live";
+import { providersChanged, useLive } from "../../live";
 import { PaneIcon } from "../../components/PaneIcon";
 
 /** "⋯" menu: mode, stop the running turn, reload, archive. */
@@ -336,6 +336,24 @@ export function ModelPicker({ agent }: { agent: Agent }) {
       })
       .catch((e) => setError((e as Error).message));
   }, [open, agent.hostId, agent.provider]);
+  // Models other hosts list for this tool and this host does not: the menu says so, and where to update.
+  const { hosts: allHosts } = useLive();
+  const [lacking, setLacking] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open || !info) return;
+    let live = true;
+    const others = allHosts.filter((h) => h.id !== agent.hostId && h.status === "online");
+    void Promise.all(others.map((h) => catalogOf(h.id).catch(() => [] as ProviderInfo[]))).then((lists) => {
+      if (!live) return;
+      const own = new Set(info.models.map((m) => m.id));
+      const seen = new Map<string, string>();
+      for (const list of lists) for (const m of list.find((p) => p.provider === agent.provider)?.models ?? []) if (!own.has(m.id) && !seen.has(m.id)) seen.set(m.id, m.label);
+      setLacking([...seen.values()].slice(0, 3));
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, info, allHosts, agent.hostId, agent.provider]);
   // Warm the catalog as soon as the header shows, so the menu opens with the list ready.
   useEffect(() => {
     void catalogOf(agent.hostId).catch(() => {});
@@ -409,6 +427,11 @@ export function ModelPicker({ agent }: { agent: Agent }) {
                 );
               })}
             </>
+          ) : null}
+          {lacking.length ? (
+            <div className="muted small agent-menu-error model-lacking">
+              이 호스트에는 없는 모델: {lacking.join(", ")}. <a href="#/tools">AI 도구에서 이 호스트의 Paseo와 {info?.label ?? agent.provider}를 올려 보세요</a>
+            </div>
           ) : null}
           {agent.status === "running" ? <div className="muted small agent-menu-error">작업 중이면 다음 메시지부터 적용됩니다.</div> : null}
           {error ? <div className="error small agent-menu-error">{error}</div> : null}

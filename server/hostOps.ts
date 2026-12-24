@@ -240,12 +240,13 @@ export async function runProbe(h: HostRef, command: string, args: string[], done
  * a word the script's end prints with the exit code, so the end is known; the terminal then waits so
  * the output can still be read.
  */
-export async function runScript(h: HostRef, script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void; pollMs?: number; signal?: AbortSignal }): Promise<{ code: number | null; output: string; aborted?: boolean }> {
+export async function runScript(h: HostRef, script: string, options: { marker: string; timeoutMs: number; onOutput: (text: string) => void; pollMs?: number; signal?: AbortSignal; onTerminal?: (terminalId: string) => void }): Promise<{ code: number | null; output: string; aborted?: boolean }> {
   const { marker } = options;
   const [command, args] = h.isWindows
     ? ["powershell.exe", ["-NoLogo", "-NoProfile", "-Command", `${script}; Write-Output "${marker}:$LASTEXITCODE"; Start-Sleep 300`]]
     : ["sh", ["-lc", `${script}\necho "${marker}:$?"\nsleep 300`]];
   const id = await openTerminal(h, "agent-hub install", command, args);
+  options.onTerminal?.(id);
   const end = new RegExp(`${marker}:(-?\\d+)`);
   try {
     const until = Date.now() + options.timeoutMs;

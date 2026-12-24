@@ -6,7 +6,9 @@ import { actorOf, recordAudit } from "../audit.js";
 import { paseoNotes, olderThan } from "../patchnotes.js";
 import { ToolJobs } from "../toolJobs.js";
 import { NpmLatest } from "../toolVersions.js";
-import { TOOLS, buildRows, installCommand, toolOf, updateCommand, versionOf, type CheckResult, type HostProvider, type ToolDef } from "../tools.js";
+import { hostStatus, newRun, planFleet, type FleetRun } from "../fleet.js";
+import { loginLine, loginOf, parseLoginOutput } from "../logins.js";
+import { TOOLS, buildRows, installCommand, toolOf, updateCommand, versionOf, type CheckResult, type HostProvider, type JobView, type ToolDef } from "../tools.js";
 
 type Any = Record<string, any>;
 const INSTALL_MS = 15 * 60_000;
@@ -86,8 +88,8 @@ export function parseMcodexStatus(output: string, paused: Set<number> = new Set(
  * any device): `login --device-auth --account N` updates that account. CODEX_TUI=1 makes it not ask
  * "add another account?" at the end, so it exits by itself.
  */
-export function mcodexLoginScript(account: number, windows: boolean): string {
-  const line = `codex-multi-auth login --device-auth --account ${account}`;
+export function mcodexLoginScript(account: number | undefined, windows: boolean): string {
+  const line = `codex-multi-auth login --device-auth${account ? ` --account ${account}` : ""}`;
   return windows ? `$env:CODEX_TUI='1'; ${line}` : `CODEX_TUI=1 ${line} 2>&1`;
 }
 
@@ -137,7 +139,7 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
     const hosts = await Promise.all(
       manager.hosts().map(async (h) => {
         const base = { hostId: h.id, label: h.label, online: h.status === "online" };
-        if (!base.online) return { ...base, paseo: null, tools: [], error: null as string | null };
+        if (!base.online) return { ...base, running: 0, paseo: null, tools: [], error: null as string | null };
         try {
           const info = await Promise.race([providersOf(h.id), new Promise<never>((_, rej) => setTimeout(() => rej(new Error("호스트가 대답하지 않습니다.")), 10_000))]);
           const npmLatest = new Map<string, string>();
@@ -147,12 +149,13 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
           }
           return {
             ...base,
+            running: manager.connection(h.id).runningAgents(),
             paseo: { version: info.version, latest, behind: olderThan(info.version, latest) },
             tools: buildRows(info.providers, checks.get(h.id) ?? new Map(), npmLatest, jobs.latestOf(h.id), packageVersions.get(h.id) ?? new Map()),
             error: null as string | null,
           };
         } catch (error) {
-          return { ...base, paseo: null, tools: [], error: (error as Error).message };
+          return { ...base, running: 0, paseo: null, tools: [], error: (error as Error).message };
         }
       }),
     );
@@ -195,59 +198,69 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
   });
   app.get("/api/tool-jobs", async () => ({ jobs: jobs.list() }));
 
-  /** Starts an install or an update of one tool on one host. */
+  /** Starts an install or an update of one tool on one host (the checks first: it throws why not). */
+  async function startToolJob(args: { hostId: string; tool: string; kind: "install" | "update"; ip?: string; actor?: string }): Promise<JobView> {
+    const { hostId, tool, kind } = args;
+    const host = manager.hosts().find((h) => h.id === hostId);
+    if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
+    const conn = manager.connection(hostId);
+    const { providers } = await providersOf(hostId);
+    const def = toolOf(tool);
+    // A wrapper the host has not been told about yet is something to install, not an unknown tool.
+    const p = providers.find((x) => x.provider === tool) ?? (def?.wrapper ? { provider: tool, available: false, version: null, canUpdate: false } : undefined);
+    if (!p) throw Object.assign(new Error("이 호스트가 모르는 도구입니다."), { statusCode: 404 });
+    let run;
+    if (kind === "install") {
+      if (!def) throw Object.assign(new Error("허브가 설치할 수 없는 도구입니다. 설치 방법은 해당 도구의 문서를 보세요."), { statusCode: 400, code: "not_installable" });
+      if (p.available) throw Object.assign(new Error("이미 설치되어 있습니다."), { statusCode: 409, code: "already_installed" });
+      const needs = def.wrapper?.needs;
+      if (needs && !providers.find((x) => x.provider === needs)?.available) throw Object.assign(new Error(`${toolOf(needs)?.label ?? needs}가 먼저 설치되어 있어야 합니다.`), { statusCode: 409, code: "needs_other_tool" });
+      const script = npmScript(installCommand(def), conn.isWindows);
+      run = async (output: (t: string) => void) => {
+        const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: INSTALL_MS, onOutput: output });
+        if (r.code !== 0) throw new Error(r.code === null ? "시간이 너무 오래 걸려 멈췄습니다. 호스트에서 확인해 주세요." : `설치하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
+        // A wrapper is a provider of the host's own configuration: tell the host about it.
+        if (def.wrapper) await conn.ensureProvider(def.id, def.wrapper.provider);
+        // The host looks for the tool again, so it shows as installed.
+        await conn.refreshProviders().catch(() => undefined);
+        await readPackageVersion(hostId, def);
+        return def.wrapper?.after ?? "설치했습니다.";
+      };
+    } else {
+      if (!p.available) throw Object.assign(new Error("설치되어 있지 않아 업데이트할 수 없습니다."), { statusCode: 409, code: "not_installed" });
+      if (p.canUpdate && !def?.wrapper) {
+        run = async (output: (t: string) => void) => {
+          const message = await conn.updateProviderAndWait(tool, { timeoutMs: INSTALL_MS, onOutput: output });
+          await conn.refreshProviders().catch(() => undefined);
+          return message || "업데이트했습니다.";
+        };
+      } else if (def) {
+        const script = npmScript(updateCommand(def), conn.isWindows);
+        run = async (output: (t: string) => void) => {
+          const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: INSTALL_MS, onOutput: output });
+          if (r.code !== 0) throw new Error(r.code === null ? "시간이 너무 오래 걸려 멈췄습니다. 호스트에서 확인해 주세요." : `업데이트하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
+          await conn.refreshProviders().catch(() => undefined);
+          await readPackageVersion(hostId, def);
+          return "업데이트했습니다.";
+        };
+      } else throw Object.assign(new Error("허브가 업데이트할 수 없는 도구입니다."), { statusCode: 400, code: "not_updatable" });
+    }
+    const job = jobs.start({
+      hostId,
+      tool,
+      kind,
+      run,
+      onDone: (j) => recordAudit(audit, { action: `tool.${kind}.result`, actor: args.actor, ip: args.ip, detail: { hostId, tool, status: j.status, message: j.message } }),
+    });
+    checks.get(hostId)?.delete(tool);
+    recordAudit(audit, { action: `tool.${kind}`, actor: args.actor, ip: args.ip, detail: { hostId, tool } });
+    return job;
+  }
   const action = (kind: "install" | "update") =>
     async (request: FastifyRequest) => {
       const { hostId, tool } = request.params as Record<string, string>;
-      const host = manager.hosts().find((h) => h.id === hostId);
-      if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
-      const conn = manager.connection(hostId);
-      const { providers } = await providersOf(hostId);
-      const def = toolOf(tool);
-      // A wrapper the host has not been told about yet is something to install, not an unknown tool.
-      const p = providers.find((x) => x.provider === tool) ?? (def?.wrapper ? { provider: tool, available: false, version: null, canUpdate: false } : undefined);
-      if (!p) throw Object.assign(new Error("이 호스트가 모르는 도구입니다."), { statusCode: 404 });
-      let run;
-      if (kind === "install") {
-        if (!def) throw Object.assign(new Error("허브가 설치할 수 없는 도구입니다. 설치 방법은 해당 도구의 문서를 보세요."), { statusCode: 400, code: "not_installable" });
-        if (p.available) throw Object.assign(new Error("이미 설치되어 있습니다."), { statusCode: 409, code: "already_installed" });
-        const needs = def.wrapper?.needs;
-        if (needs && !providers.find((x) => x.provider === needs)?.available) throw Object.assign(new Error(`${toolOf(needs)?.label ?? needs}가 먼저 설치되어 있어야 합니다.`), { statusCode: 409, code: "needs_other_tool" });
-        const script = npmScript(installCommand(def), conn.isWindows);
-        run = async (output: (t: string) => void) => {
-          const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: INSTALL_MS, onOutput: output });
-          if (r.code !== 0) throw new Error(r.code === null ? "시간이 너무 오래 걸려 멈췄습니다. 호스트에서 확인해 주세요." : `설치하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
-          // A wrapper is a provider of the host's own configuration: tell the host about it.
-          if (def.wrapper) await conn.ensureProvider(def.id, def.wrapper.provider);
-          // The host looks for the tool again, so it shows as installed.
-          await conn.refreshProviders().catch(() => undefined);
-          await readPackageVersion(hostId, def);
-          return def.wrapper?.after ?? "설치했습니다.";
-        };
-      } else {
-        if (!p.available) throw Object.assign(new Error("설치되어 있지 않아 업데이트할 수 없습니다."), { statusCode: 409, code: "not_installed" });
-        if (p.canUpdate && !def?.wrapper) {
-          run = async (output: (t: string) => void) => {
-            const message = await conn.updateProviderAndWait(tool, { timeoutMs: INSTALL_MS, onOutput: output });
-            await conn.refreshProviders().catch(() => undefined);
-            return message || "업데이트했습니다.";
-          };
-        } else if (def) {
-          const script = npmScript(updateCommand(def), conn.isWindows);
-          run = async (output: (t: string) => void) => {
-            const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: INSTALL_MS, onOutput: output });
-            if (r.code !== 0) throw new Error(r.code === null ? "시간이 너무 오래 걸려 멈췄습니다. 호스트에서 확인해 주세요." : `업데이트하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
-            await conn.refreshProviders().catch(() => undefined);
-            await readPackageVersion(hostId, def);
-            return "업데이트했습니다.";
-          };
-        } else throw Object.assign(new Error("허브가 업데이트할 수 없는 도구입니다."), { statusCode: 400, code: "not_updatable" });
-      }
       request.log.warn({ hostId, tool, kind, ip: request.ip }, "tool install/update started from the hub");
-      const job = jobs.start({ hostId, tool, kind, run });
-      checks.get(hostId)?.delete(tool);
-      recordAudit(audit, { action: `tool.${kind}`, actor: actorOf(request, auth), ip: request.ip, detail: { hostId, tool } });
-      return { job };
+      return { job: await startToolJob({ hostId, tool, kind, ip: request.ip, actor: actorOf(request, auth) }) };
     };
   /** mcodex's accounts on a host, and which ones need signing in again. */
   app.get("/api/hosts/:hostId/mcodex/accounts", async (request) => {
@@ -290,31 +303,234 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
     return { job };
   });
 
-  /** Signs one mcodex account in again (device code); the page shows the link and code from the job's output. */
-  app.post("/api/hosts/:hostId/mcodex/login", async (request) => {
-    const { hostId } = request.params as Record<string, string>;
-    const { account } = z.object({ account: z.number().int().min(1).max(50) }).parse(request.body ?? {});
+  /**
+   * Starts a sign-in on a host: the tool's own login command in a terminal, whose link and code the
+   * page shows. One job at a time per host; it ends when the command does, is cancelled, or after 20 minutes.
+   */
+  function beginLogin(request: FastifyRequest, args: { hostId: string; tool: string; label: string; mode: "device" | "paste" | "terminal"; hint: string | null; script: string; done: (host: string) => Promise<string> }): JobView {
+    const { hostId } = args;
     const host = manager.hosts().find((h) => h.id === hostId);
     if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
     const conn = manager.connection(hostId);
-    const script = mcodexLoginScript(account, conn.isWindows);
-    request.log.warn({ hostId, account, ip: request.ip }, "mcodex login started from the hub");
     const stop = new AbortController();
     const job = jobs.start({
       hostId,
-      tool: "mcodex",
+      tool: args.tool,
       kind: "login",
-      run: async (output) => {
-        const r = await conn.runScript(script, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 20 * 60_000, onOutput: output, signal: stop.signal }).finally(() => cancels.delete(job.id));
+      onDone: (j) => recordAudit(audit, { action: "tool.login.result", actor: actorOf(request, auth), ip: request.ip, detail: { hostId, tool: args.tool, status: j.status, message: j.message } }),
+      run: async (output, self) => {
+        const info: NonNullable<JobView["login"]> = { mode: args.mode, url: null, code: null, waiting: false, signedIn: false, terminalId: null, hint: args.hint, label: args.label };
+        self.login = info;
+        const r = await conn
+          .runScript(args.script, {
+            marker: `__HUB_${randomBytes(6).toString("hex")}__`,
+            timeoutMs: 20 * 60_000,
+            signal: stop.signal,
+            onTerminal: (id) => void (info.terminalId = id),
+            onOutput: (text) => {
+              output(text);
+              // The link and the code stay once seen: a terminal that is resized cuts them into other lines.
+              const p = parseLoginOutput(text);
+              info.url ||= p.url;
+              info.code ||= p.code;
+              info.waiting = p.waiting;
+              info.signedIn ||= p.signedIn;
+            },
+          })
+          .finally(() => cancels.delete(self.id));
         if (r.aborted) throw new Error("로그인을 취소했습니다.");
         if (r.code !== 0) throw new Error(r.code === null ? "로그인을 기다리다 시간이 지났습니다. 다시 해 주세요." : `로그인하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
         // The usage was read before this: read it again now, so it does not show the old state for half an hour.
         await localUsage.refreshNow(hostId);
-        return `Account ${account}에 다시 로그인했습니다.`;
+        await conn.refreshProviders().catch(() => undefined);
+        return args.done(hostId);
       },
     });
     cancels.set(job.id, stop);
+    request.log.warn({ hostId, tool: args.tool, ip: request.ip }, "sign-in started from the hub");
+    recordAudit(audit, { action: "tool.login", actor: actorOf(request, auth), ip: request.ip, detail: { hostId, tool: args.tool } });
+    return job;
+  }
+
+  /** Signs one mcodex account in again (device code), or adds a new account (no number). */
+  app.post("/api/hosts/:hostId/mcodex/login", async (request) => {
+    const { hostId } = request.params as Record<string, string>;
+    const { account } = z.object({ account: z.number().int().min(1).max(50).optional() }).parse(request.body ?? {});
+    const conn = manager.connection(hostId);
+    const script = mcodexLoginScript(account, conn.isWindows);
+    return {
+      job: beginLogin(request, {
+        hostId,
+        tool: "mcodex",
+        label: "mCodex",
+        mode: "device",
+        hint: null,
+        script,
+        done: async () => (account ? `Account ${account}에 다시 로그인했습니다.` : "계정을 추가했습니다."),
+      }),
+    };
+  });
+
+  /** Signs a tool in on a host (the tool's own command: see server/logins.ts). `relogin` signs it out first. */
+  app.post("/api/hosts/:hostId/logins/:provider", async (request) => {
+    const { hostId, provider } = request.params as Record<string, string>;
+    const { relogin } = z.object({ relogin: z.boolean().optional() }).parse(request.body ?? {});
+    const def = loginOf(provider);
+    if (!def) throw Object.assign(new Error("허브가 로그인을 도울 수 없는 도구입니다. 호스트에서 직접 로그인해 주세요."), { statusCode: 400, code: "not_loginable" });
+    const { providers } = await providersOf(hostId);
+    if (!providers.find((p) => p.provider === provider)?.available) throw Object.assign(new Error(`${def.label}이(가) 이 호스트에 설치되어 있지 않습니다.`), { statusCode: 409, code: "not_installed" });
+    const conn = manager.connection(hostId);
+    return {
+      job: beginLogin(request, { hostId, tool: provider, label: def.label, mode: def.mode, hint: def.hint ?? null, script: loginLine(def, { relogin }, conn.isWindows), done: async () => `${def.label}에 로그인했습니다.` }),
+    };
+  });
+
+  /** Types what the user pasted (the code a sign-in page showed) into a running sign-in. */
+  app.post("/api/tool-jobs/:id/input", async (request) => {
+    const { id } = request.params as Record<string, string>;
+    const { text } = z.object({ text: z.string().min(1).max(4096) }).parse(request.body ?? {});
+    const job = jobs.get(id);
+    if (!job) throw Object.assign(new Error("그 작업을 찾을 수 없습니다."), { statusCode: 404 });
+    if (job.status !== "running" || job.kind !== "login" || !job.login?.terminalId) throw Object.assign(new Error("지금 입력을 받는 로그인이 아닙니다."), { statusCode: 409, code: "not_waiting" });
+    manager.connection(job.hostId).typeInto(job.login.terminalId, `${text.replace(/[\r\n]+$/, "")}\r`);
+    return { ok: true };
+  });
+
+  /**
+   * A host's own Paseo, updated and followed to the end: the host drops its line while it restarts
+   * (not an error), and the update is over when it is back with another version.
+   */
+  async function updatePaseoOnHost(hostId: string, actor?: string, ip?: string): Promise<string> {
+    const conn = manager.connection(hostId);
+    const before = (await providersOf(hostId).catch(() => null))?.version ?? null;
+    recordAudit(audit, { action: "host.update-daemon", actor, ip, detail: { hostId, from: before } });
+    try {
+      const r = (await conn.maintain("update-daemon")) as { success?: boolean; error?: string | null } | null;
+      if (r && r.success === false) throw new Error(r.error ?? "이유를 알 수 없습니다");
+    } catch (e) {
+      const m = (e as Error).message;
+      // The host restarting drops the line; a second press while one runs is told so.
+      if (!/already[_ ]updating|already in progress|disconnect|closed|timeout|연결/i.test(m)) {
+        recordAudit(audit, { action: "host.update-daemon.result", actor, ip, detail: { hostId, status: "failed", message: m } });
+        throw e;
+      }
+    }
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const now = manager.hosts().find((h) => h.id === hostId);
+      if (now?.status !== "online") continue;
+      const v = (await providersOf(hostId).catch(() => null))?.version ?? null;
+      if (v && v !== before) {
+        recordAudit(audit, { action: "host.update-daemon.result", actor, ip, detail: { hostId, status: "succeeded", from: before, to: v } });
+        return v;
+      }
+    }
+    recordAudit(audit, { action: "host.update-daemon.result", actor, ip, detail: { hostId, status: "failed", message: "6분 안에 새 버전으로 돌아오지 않았습니다" } });
+    throw new Error("6분이 지나도 새 버전으로 돌아오지 않았습니다. 호스트를 확인해 주세요.");
+  }
+
+  /** Updates the host's Paseo as a job (shown and followed like any other), until it is back with a newer version. */
+  app.post("/api/hosts/:hostId/paseo/update", async (request) => {
+    const { hostId } = request.params as Record<string, string>;
+    const host = manager.hosts().find((h) => h.id === hostId);
+    if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
+    const who = { actor: actorOf(request, auth), ip: request.ip };
+    request.log.warn({ hostId, ip: request.ip }, "paseo update started from the hub");
+    const job = jobs.start({
+      hostId,
+      tool: "paseo",
+      kind: "update",
+      run: async (output) => {
+        output("Paseo를 업데이트하는 중입니다. 호스트가 잠깐 끊겼다가 돌아옵니다.");
+        const v = await updatePaseoOnHost(hostId, who.actor, who.ip);
+        return `Paseo를 v${v}로 올렸습니다.`;
+      },
+    });
     return { job };
+  });
+
+  // ---- 모든 호스트 한 번에 업데이트 ----
+  let fleet: FleetRun | null = null;
+  let fleetStop = false;
+
+  const waitFor = async (jobId: string): Promise<JobView> => {
+    for (;;) {
+      const j = jobs.get(jobId);
+      if (!j || j.status !== "running") return j ?? ({ status: "failed", message: "작업을 찾을 수 없습니다" } as JobView);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  };
+
+  async function runFleet(run: FleetRun, who: { actor?: string; ip?: string }): Promise<void> {
+    try {
+      for (const host of run.hosts) {
+        if (host.status === "skipped") continue;
+        if (fleetStop) break;
+        host.status = "running";
+        let paseoFailed = false;
+        for (const step of host.steps) {
+          if (step.status === "skipped") continue;
+          if (fleetStop) {
+            step.status = "skipped";
+            step.message = "멈춰서 하지 않았습니다";
+            continue;
+          }
+          if (paseoFailed) {
+            step.status = "skipped";
+            step.message = "Paseo 업데이트가 안 돼서 건너뜁니다";
+            continue;
+          }
+          step.status = "running";
+          try {
+            if (step.kind === "paseo") {
+              const v = await updatePaseoOnHost(host.hostId, who.actor, who.ip);
+              step.message = `v${v}로 올렸습니다`;
+            } else {
+              const job = await startToolJob({ hostId: host.hostId, tool: step.tool!, kind: "update", ip: who.ip, actor: who.actor });
+              const done = await waitFor(job.id);
+              if (done.status !== "succeeded") throw new Error(done.message ?? "업데이트하지 못했습니다");
+              step.message = done.message ?? "올렸습니다";
+            }
+            step.status = "done";
+          } catch (e) {
+            step.status = "failed";
+            step.message = (e as Error).message;
+            if (step.kind === "paseo") paseoFailed = true;
+          }
+        }
+        host.status = hostStatus(host.steps);
+      }
+    } finally {
+      run.status = fleetStop ? "cancelled" : "done";
+      run.finishedAt = new Date().toISOString();
+      for (const h of run.hosts) if (h.status === "waiting" || h.status === "running") h.status = "skipped";
+      recordAudit(audit, { action: "fleet.update.result", actor: who.actor, ip: who.ip, detail: { hosts: run.hosts.map((h) => ({ hostId: h.hostId, status: h.status })) } });
+      // What the page shows is read again (new versions).
+      void check(manager.hosts().filter((h) => h.status === "online").map((h) => h.id)).catch(() => undefined);
+    }
+  }
+
+  app.get("/api/tools/fleet", async () => ({ run: fleet }));
+  app.post("/api/tools/update-all", async (request) => {
+    if (fleet?.status === "running") throw Object.assign(new Error("이미 모든 호스트를 업데이트하는 중입니다."), { statusCode: 409, code: "fleet_busy" });
+    const { includeBusy } = z.object({ includeBusy: z.boolean().optional() }).parse(request.body ?? {});
+    const v = await view();
+    const plan = planFleet(
+      v.hosts.map((h) => ({ hostId: h.hostId, label: h.label, online: h.online, paseo: h.paseo, tools: h.tools, running: h.running })),
+      { includeBusy },
+    );
+    if (!plan.length) throw Object.assign(new Error("업데이트할 것이 없습니다."), { statusCode: 409, code: "nothing_to_update" });
+    fleetStop = false;
+    fleet = newRun(plan);
+    const who = { actor: actorOf(request, auth), ip: request.ip };
+    request.log.warn({ hosts: plan.length, ip: request.ip }, "update of every host started from the hub");
+    recordAudit(audit, { action: "fleet.update", actor: who.actor, ip: who.ip, detail: { hosts: plan.map((h) => ({ hostId: h.hostId, steps: h.steps.map((s) => s.label) })), includeBusy: Boolean(includeBusy) } });
+    void runFleet(fleet, who);
+    return { run: fleet };
+  });
+  app.post("/api/tools/fleet/cancel", async () => {
+    if (fleet?.status === "running") fleetStop = true;
+    return { run: fleet };
   });
 
   app.post("/api/hosts/:hostId/tools/:tool/install", action("install"));

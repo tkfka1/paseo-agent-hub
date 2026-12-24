@@ -140,3 +140,39 @@ ul.note-body li { margin: 2px 0; }
 .mcodex-login a { word-break: break-all; }
 .mcodex-code { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mcodex-code b { font-family: ui-monospace, monospace; font-size: 1.25em; letter-spacing: .08em; user-select: all; -webkit-user-select: all; }
+
+/* Sign-in panel (LoginPanel) */
+.login-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin: 4px 0 8px; border-radius: 10px; background: var(--soft); }
+.login-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.login-step > span:first-child { flex: 1 1 100%; }
+.login-url { flex: 1 1 100%; word-break: break-all; }
+.login-code b { font-family: ui-monospace, monospace; font-size: 1.45em; letter-spacing: .08em; user-select: all; -webkit-user-select: all; }
+.login-paste-row { display: flex; gap: 8px; flex: 1 1 100%; }
+.login-paste-row input { flex: 1; min-width: 0; }
+.login-terminal { display: flex; flex-direction: column; height: 280px; border-radius: 8px; overflow: hidden; background: #0b0d10; }
+.login-terminal > .terminal-wrap { flex: 1; min-height: 0; }
+.login-terminal > .terminal-keys { flex: none; }
+.login-cancel { align-self: flex-start; }
+.tool-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+/* 모든 호스트 한 번에 업데이트, 기록 */
+.fleet { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.fleet-ask { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--soft); }
+.fleet-busy { display: flex; gap: 8px; align-items: flex-start; }
+.fleet-buttons { display: inline-flex; gap: 6px; }
+.fleet-run { padding: 10px 12px; border-radius: 10px; background: var(--soft); }
+.fleet-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.fleet-table { width: 100%; border-collapse: collapse; }
+.fleet-table th { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; white-space: nowrap; }
+.fleet-table td { padding: 6px 0; }
+.fleet-mark { font-size: .85em; margin-left: 6px; color: var(--muted); }
+.fleet-mark.done, .fleet-step.done .fleet-mark { color: var(--ok); }
+.fleet-mark.failed, .fleet-step.failed .fleet-mark { color: var(--danger); }
+.fleet-step.running .fleet-mark { color: var(--accent); }
+.tool-history { margin-top: 12px; }
+.tool-history ul { margin: 6px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+@media (max-width: 700px) { .fleet-table th { display: block; padding-bottom: 0; } .fleet-table td { display: block; } }
+.model-hints { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; }
+.model-hint { padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 10%, var(--soft)); display: flex; flex-direction: column; gap: 4px; }
+.model-hint-fix { display: inline; }
+.model-lacking a { font-weight: 600; }

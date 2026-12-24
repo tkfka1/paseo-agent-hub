@@ -3,6 +3,7 @@
  * and the rows the 'AI 도구' page shows for a host. The hub installs only what is listed here, with
  * commands written here: the browser sends a tool's id, never a command.
  */
+import { loginOf } from "./logins.js";
 import { olderThan } from "./patchnotes.js";
 
 export interface ToolDef {
@@ -80,6 +81,19 @@ export interface JobView {
   message: string | null;
   startedAt: string;
   finishedAt: string | null;
+  /** A sign-in job: what the page shows (the link, the code) and the terminal it can attach to. */
+  login?: {
+    mode: "device" | "paste" | "terminal";
+    url: string | null;
+    code: string | null;
+    /** The tool waits for something typed. */
+    waiting: boolean;
+    /** The tool refused: it is signed in already. */
+    signedIn: boolean;
+    terminalId: string | null;
+    hint: string | null;
+    label: string;
+  };
 }
 
 export interface ToolRow {
@@ -93,6 +107,8 @@ export interface ToolRow {
   /** Who updates it: Paseo on the host (its own updater), or the hub with npm; null when it cannot be done from here. */
   updateVia: "daemon" | "npm" | null;
   canInstall: boolean;
+  /** The hub can sign this tool in (see logins.ts): installed, and it has a login command. */
+  canLogin: boolean;
   /** Why something cannot be done yet (a wrapper needs its program first), or null. */
   note: string | null;
   /** The line shown before installing or updating, so nobody runs what they have not seen. */
@@ -152,6 +168,7 @@ export function buildRows(providers: HostProvider[], checks: Map<string, CheckRe
         update,
         updateVia,
         canInstall: !p.available && Boolean(def) && !missingNeed,
+        canLogin: p.available && Boolean(loginOf(p.provider)),
         note: missingNeed ? `${toolOf(missingNeed)?.label ?? missingNeed}가 먼저 있어야 합니다` : null,
         installLine: def ? installCommand(def) : null,
         updateLine: wrapper ? updateCommand(def) : p.canUpdate ? "호스트의 업데이트 기능으로" : def ? updateCommand(def) : null,

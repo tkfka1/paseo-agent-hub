@@ -5,8 +5,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HostTools, type McodexAccount, type ToolJob, type ToolRow, type ToolsView } from "../api";
-import { copyText } from "../components/Copy";
-import { deviceLogin } from "../mcodexLogin";
+import { LoginPanel } from "../components/LoginPanel";
+import type { ProviderInfo } from "../types";
+import { FleetBar, ToolHistory } from "./tools/Fleet";
+import { ModelHints } from "./tools/Hints";
+import { modelHints, type HintHost } from "../modelHints";
 
 type Ask = { key: string; text: string; run: () => void };
 const keyOf = (hostId: string, tool: string) => `${hostId}:${tool}`;
@@ -19,11 +22,12 @@ export function Tools({ focus }: { focus?: string } = {}) {
   const [jobs, setJobs] = useState<Map<string, ToolJob>>(new Map());
   const [ask, setAsk] = useState<Ask | null>(null);
   const [bulk, setBulk] = useState<{ hostId: string; done: number; total: number } | null>(null);
-  /** Paseo updates under way (the host restarts its Paseo, which takes a while) and how the last one ended. */
-  const [paseoUpdates, setPaseoUpdates] = useState<Record<string, { from: string | null; at: number }>>({});
-  const [paseoNotes, setPaseoNotes] = useState<Record<string, { ok: boolean; text: string }>>({});
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
+  // The models each host lists, to see which ones a host lacks (see modelHints.ts).
+  /** An update of every host is running: one at a time on a host, so the single buttons wait. */
+  const [fleetRunning, setFleetRunning] = useState(false);
+  const [catalogs, setCatalogs] = useState<Record<string, ProviderInfo[]>>({});
 
   const merge = (list: ToolJob[]) =>
     setJobs((old) => {
@@ -67,7 +71,7 @@ export function Tools({ focus }: { focus?: string } = {}) {
   }, [load, check]);
 
   // While something is installing, look at the jobs now and then; when one ends, read the hosts again.
-  const running = [...jobs.values()].some((j) => j.status === "running");
+  const running = fleetRunning || [...jobs.values()].some((j) => j.status === "running");
   useEffect(() => {
     if (!running) return;
     const t = setInterval(() => {
@@ -121,44 +125,31 @@ export function Tools({ focus }: { focus?: string } = {}) {
     await load().catch(() => undefined);
   };
 
-  /**
-   * Updates a host's Paseo and follows it to the end: the host drops its connection while it restarts
-   * (not an error), and the update is over when the host is back with another version.
-   */
-  const updatePaseo = async (host: HostTools) => {
-    const from = host.paseo?.version ?? null;
-    const id = host.hostId;
+  /** A host's own Paseo is updated by the hub as a job (it follows the host until it is back with a newer version). */
+  const updatePaseo = (host: HostTools) => {
     setAsk(null);
     setError(null);
-    setPaseoNotes(({ [id]: _old, ...rest }) => rest);
-    setPaseoUpdates((u) => ({ ...u, [id]: { from, at: Date.now() } }));
-    const finish = (note: { ok: boolean; text: string }) => {
-      if (!alive.current) return;
-      setPaseoUpdates((u) => {
-        const { [id]: _gone, ...rest } = u;
-        return rest;
-      });
-      setPaseoNotes((n) => ({ ...n, [id]: note }));
-    };
-    try {
-      const r = (await api.maintain(id, "update-daemon")).result as { success?: boolean; error?: string | null; newVersion?: string | null } | null;
-      if (r && r.success === false) return finish({ ok: false, text: `업데이트하지 못했습니다: ${r.error ?? "이유를 알 수 없습니다"}` });
-    } catch (e) {
-      const m = (e as Error).message;
-      // The host restarting drops the line; a second press while one runs is told so.
-      if (/already[_ ]updating|already in progress/i.test(m)) setPaseoNotes((n) => ({ ...n, [id]: { ok: true, text: "이미 업데이트하는 중입니다. 끝날 때까지 기다려 주세요." } }));
-      else if (!/disconnect|closed|timeout|연결/i.test(m)) return finish({ ok: false, text: m });
-    }
-    // Wait for the host to be back with another version (up to 6 minutes).
-    for (let i = 0; i < 90 && alive.current; i++) {
-      await new Promise((r) => setTimeout(r, 4000));
-      const v = await api.checkTools(id).catch(() => null);
-      const h = v?.hosts.find((x) => x.hostId === id);
-      if (v && alive.current) setView(v);
-      if (h?.online && h.paseo?.version && h.paseo.version !== from) return finish({ ok: true, text: `Paseo를 v${h.paseo.version}로 올렸습니다.` });
-    }
-    finish({ ok: false, text: "6분이 지나도 새 버전으로 돌아오지 않았습니다. 호스트를 확인해 주세요." });
+    api.updatePaseo(host.hostId).then((r) => merge([r.job]), (e) => setError((e as Error).message));
   };
+
+  const online = (view?.hosts ?? []).filter((h) => h.online).map((h) => h.hostId).join(",");
+  useEffect(() => {
+    for (const id of online ? online.split(",") : []) {
+      void api.providers(id).then((list) => alive.current && setCatalogs((c) => ({ ...c, [id]: list })), () => undefined);
+    }
+  }, [online, view?.checkedAt]);
+  const hints = (() => {
+    const hosts: HintHost[] = (view?.hosts ?? [])
+      .filter((h) => h.online && catalogs[h.hostId])
+      .map((h) => ({
+        hostId: h.hostId,
+        label: h.label,
+        paseo: h.paseo?.version ?? null,
+        tools: Object.fromEntries(h.tools.map((t) => [t.id, t.version])),
+        models: Object.fromEntries(catalogs[h.hostId].filter((p) => p.models.length).map((p) => [p.provider, p.models.map((m) => ({ id: m.id, label: m.label ?? m.id }))])),
+      }));
+    return modelHints(hosts);
+  })();
 
   const updates = (view?.hosts ?? []).reduce((n, h) => n + h.tools.filter((t) => t.update === "available").length + (h.paseo?.behind ? 1 : 0), 0);
 
@@ -174,6 +165,7 @@ export function Tools({ focus }: { focus?: string } = {}) {
           {checking ? "확인 중…" : "새 버전 확인"}
         </button>
       </div>
+      <FleetBar view={view} busy={running || !!bulk} onFinished={() => void load().catch(() => undefined)} onRunning={setFleetRunning} />
       {error ? <div className="error small tools-error">{error}</div> : null}
       {view?.hosts.map((host) => (
         <section key={host.hostId} className={`panel tools-host ${host.online ? "" : "offline"}`} aria-label={host.label}>
@@ -205,26 +197,42 @@ export function Tools({ focus }: { focus?: string } = {}) {
               <span className="tool-ver muted small">v{host.paseo.version ?? "?"}</span>
               {host.paseo.behind ? <span className="tool-new small">→ v{host.paseo.latest}</span> : <span className="muted small">{host.paseo.latest ? "최신" : ""}</span>}
               <span className="spacer" />
-              {paseoUpdates[host.hostId] ? (
+              {jobs.get(keyOf(host.hostId, "paseo"))?.status === "running" ? (
                 <span className="small tool-doing">업데이트하는 중… (몇 분 걸릴 수 있습니다)</span>
               ) : host.paseo.behind ? (
                 ask?.key === `paseo:${host.hostId}` ? (
                   <ConfirmLine ask={ask} onCancel={() => setAsk(null)} />
                 ) : (
-                  <button type="button" className="button small" disabled={running} onClick={() => setAsk({ key: `paseo:${host.hostId}`, text: "Paseo를 업데이트하면 잠시 끊깁니다.", run: () => void updatePaseo(host) })}>
+                  <button type="button" className="button small" disabled={running} onClick={() => setAsk({ key: `paseo:${host.hostId}`, text: host.running > 0 ? `Paseo를 업데이트하면 잠시 끊기고, 지금 실행 중인 에이전트 ${host.running}개가 멈춥니다.` : "Paseo를 업데이트하면 잠시 끊깁니다.", run: () => updatePaseo(host) })}>
                     업데이트
                   </button>
                 )
               ) : null}
             </div>
           ) : null}
-          {paseoNotes[host.hostId] ? <div className={`small ${paseoNotes[host.hostId].ok ? "ok-text" : "error"}`} role="status">{paseoNotes[host.hostId].text}</div> : null}
+          {(() => {
+            const j = jobs.get(keyOf(host.hostId, "paseo"));
+            const fresh = j && j.status !== "running" && Date.now() - Date.parse(j.finishedAt ?? j.startedAt) < 10 * 60_000;
+            return fresh ? (
+              <div className={`small ${j.status === "failed" ? "error" : "ok-text"}`} role="status">
+                {j.message}
+              </div>
+            ) : null;
+          })()}
+          <ModelHints
+            host={host}
+            hints={hints.filter((h) => h.hostId === host.hostId)}
+            busy={running || !!bulk}
+            onPaseo={() => setAsk({ key: `paseo:${host.hostId}`, text: host.running > 0 ? `Paseo를 업데이트하면 잠시 끊기고, 지금 실행 중인 에이전트 ${host.running}개가 멈춥니다.` : "Paseo를 업데이트하면 잠시 끊깁니다.", run: () => updatePaseo(host) })}
+            onTool={(tool) => void start(host.hostId, tool, "update")}
+          />
           {host.tools.map((t) => (
             <ToolLine key={t.id} host={host} tool={t} job={jobs.get(keyOf(host.hostId, t.id)) ?? t.job} ask={ask} setAsk={setAsk} start={start} busy={running || !!bulk} onJob={(j) => merge([j])} focus={focus === t.id} />
           ))}
         </section>
       ))}
       {view && !view.hosts.length ? <p className="muted center">연결된 호스트가 없습니다.</p> : null}
+      <ToolHistory view={view} refresh={jobs.size + (view?.checkedAt ? 1 : 0)} />
       <p className="muted small tools-note">설치는 호스트에서 npm으로 합니다(호스트에 Node.js가 있어야 합니다). 한 호스트에서는 한 번에 하나씩 합니다.</p>
     </div>
   );
@@ -254,6 +262,11 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob, focus =
     if (focus && t.installed) rowRef.current?.scrollIntoView({ block: "center" });
   }, [focus, t.installed]);
   const loginJob = job?.kind === "login" ? job : null;
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const signIn = (relogin = false) => {
+    setLoginError(null);
+    api.loginTool(host.hostId, t.id, relogin).then((r) => onJob(r.job), (e) => setLoginError((e as Error).message));
+  };
   const doing = job?.status === "running";
   const recent = job && job.status !== "running" && Date.now() - Date.parse(job.finishedAt ?? job.startedAt) < 30 * 60_000 ? job : null;
   const log = useRef<HTMLPreElement>(null);
@@ -300,6 +313,11 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob, focus =
         ) : t.installed && t.update === "available" ? (
           <span className="muted small">허브에서 업데이트할 수 없음</span>
         ) : null}
+        {t.installed && t.canLogin && host.online && !doing ? (
+          <button type="button" className="button small" disabled={busy} onClick={() => signIn()}>
+            로그인
+          </button>
+        ) : null}
         {t.id === "mcodex" && t.installed && host.online ? (
           <button type="button" className={`button small ${accountsOpen ? "on" : ""}`} aria-expanded={accountsOpen} onClick={() => setAccountsOpen(!accountsOpen)}>
             계정
@@ -307,6 +325,14 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob, focus =
         ) : null}
       </div>
       {t.id === "mcodex" && (accountsOpen || loginJob?.status === "running") ? <McodexAccounts host={host} job={loginJob} busy={busy} onJob={onJob} /> : null}
+      {t.id !== "mcodex" && loginJob ? (
+        <LoginPanel
+          job={loginJob}
+          onJob={onJob}
+          onRelogin={() => setAsk({ key, text: `${t.label}에서 로그아웃한 뒤 다시 로그인합니다. 이 호스트의 ${t.label}가 잠시 로그아웃됩니다.`, run: () => signIn(true) })}
+        />
+      ) : null}
+      {loginError ? <div className="error small">{loginError}</div> : null}
       {!loginJob && (doing || (recent && recent.status === "failed") || (recent && recent.output)) ? (
         <details className={`tool-log ${recent?.status === "failed" ? "failed" : ""}`} open={doing || recent?.status === "failed"}>
           <summary className="small">
@@ -326,7 +352,6 @@ function ToolLine({ host, tool: t, job, ask, setAsk, start, busy, onJob, focus =
 function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: ToolJob | null; busy: boolean; onJob: (job: ToolJob) => void }) {
   const [accounts, setAccounts] = useState<McodexAccount[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const running = job?.status === "running";
   const load = useCallback(() => {
     setError(null);
@@ -344,6 +369,10 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
     setError(null);
     api.mcodexLogin(host.hostId, n).then((r) => onJob(r.job), (e) => setError((e as Error).message));
   };
+  const addAccount = () => {
+    setError(null);
+    api.mcodexLogin(host.hostId).then((r) => onJob(r.job), (e) => setError((e as Error).message));
+  };
   // Off: left out of the rotation without signing in; on again whenever wanted.
   const [switching, setSwitching] = useState<number | null>(null);
   const turn = (n: number, paused: boolean) => {
@@ -358,42 +387,9 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
       .catch((e) => setError((e as Error).message))
       .finally(() => setSwitching(null));
   };
-  const cancel = () => {
-    if (!job) return;
-    setError(null);
-    api.cancelToolJob(job.id).then((r) => onJob(r.job), (e) => setError((e as Error).message));
-  };
-  const device = running ? deviceLogin(job.output) : null;
-  const recent = job && !running && Date.now() - Date.parse(job.finishedAt ?? job.startedAt) < 10 * 60_000 ? job : null;
   return (
     <div className="mcodex-accounts">
-      {running ? (
-        <div className="mcodex-login" role="status">
-          {device ? (
-            <>
-              <div>
-                1. 이 주소를 엽니다:{" "}
-                <a href={device.url} target="_blank" rel="noopener noreferrer">
-                  {device.url}
-                </a>
-              </div>
-              <div className="mcodex-code">
-                2. 이 코드를 넣습니다: <b>{device.code}</b>
-                <button type="button" className="button small" onClick={() => void copyText(device.code).then((ok) => setCopied(ok))}>
-                  {copied ? "복사함" : "복사"}
-                </button>
-              </div>
-              <div className="muted small">로그인을 마치면 여기가 스스로 바뀝니다. 코드는 다른 사람에게 보여 주지 마세요.</div>
-            </>
-          ) : (
-            <span className="muted small">호스트에서 로그인 코드를 받는 중…</span>
-          )}
-          <button type="button" className="button small mcodex-cancel" onClick={cancel}>
-            로그인 안 하고 취소
-          </button>
-        </div>
-      ) : null}
-      {recent ? <div className={`small ${recent.status === "failed" ? "error" : "ok-text"}`}>{recent.message}</div> : null}
+      {job ? <LoginPanel job={job} onJob={onJob} /> : null}
       {error ? <div className="error small">{error}</div> : null}
       {!accounts && !error ? <div className="muted small">계정을 읽는 중…</div> : null}
       {accounts?.length === 0 ? <div className="muted small">등록된 계정이 없습니다.</div> : null}
@@ -417,6 +413,11 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
           )}
         </div>
       ))}
+      <div className="mcodex-add">
+        <button type="button" className="button small" disabled={busy || running} onClick={() => addAccount()}>
+          + 계정 추가
+        </button>
+      </div>
     </div>
   );
 }
