@@ -232,7 +232,9 @@ try {
       return;
     }
     const status = error.statusCode ?? (error.code === "invalid_connection" ? 400 : 500);
-    if (status >= 500) request.log.error(error);
+    // A host that is not connected (the hub just started, or a PC is off) is expected, not an error.
+    if (status === 503) request.log.warn({ message: error.message }, "service unavailable");
+    else if (status >= 500) request.log.error(error);
     void reply.code(status).send({ error: error.message ?? String(error), code: error.code ?? null, detail: error.detail ?? null });
   });
 
