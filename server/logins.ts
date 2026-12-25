@@ -113,3 +113,18 @@ export function parseLoginOutput(raw: string): LoginOutput {
     signedIn: /already logged in|already signed in|이미 로그인/i.test(text),
   };
 }
+
+/**
+ * Why a login failed, from what it printed: the last line that says so ("Login failed: Device auth
+ * timed out after 15 minutes", "error: ..."), so the message does not have to send the user to read the output.
+ */
+export function failureReason(raw: string): string | null {
+  const lines = plain(raw)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/\b(error|fail(ed|ure)?|invalid|expired|denied|timed out|cannot|unable|not authorized|forbidden|refused)\b/i.test(lines[i]) && !/https?:\/\//.test(lines[i])) return lines[i].replace(/^(error|login failed)\s*[:：]\s*/i, "").slice(0, 200);
+  }
+  return null;
+}

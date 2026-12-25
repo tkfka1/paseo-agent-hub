@@ -38,6 +38,12 @@ export function LoginPanel({ job, onJob, onRelogin }: { job: ToolJob; onJob: (jo
         <div className={`small ${job.status === "failed" ? "error" : "ok-text"}`} role="status">
           {job.status === "failed" && info.signedIn ? `${info.label}은(는) 이미 로그인돼 있습니다. 다시 로그인하려면 먼저 로그아웃해야 합니다.` : job.message}
         </div>
+        {job.status === "failed" && !info.signedIn && job.output.trim() ? (
+          <details className="tool-log failed" open>
+            <summary className="small">호스트에 찍힌 출력</summary>
+            <pre className="tool-output">{job.output.trim()}</pre>
+          </details>
+        ) : null}
         {job.status === "failed" && info.signedIn && onRelogin ? (
           <button type="button" className="button small danger" onClick={onRelogin}>
             로그아웃하고 다시 로그인

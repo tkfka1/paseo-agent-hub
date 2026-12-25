@@ -229,7 +229,7 @@ export default async function ({ p, w, h, label, dark }) {
     if (!dark) await check(`${label}: AI 도구: signing a tool in from the page (link, pasted code, already signed in)`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       const row = (id, label, over = {}) => ({ id, label, installed: true, version: "1.0.0", latest: "1.0.0", update: "current", updateVia: "npm", canInstall: false, canLogin: true, note: null, installLine: null, updateLine: null, docs: null, job: null, ...over });
-      const view = { checkedAt: new Date().toISOString(), hosts: [{ hostId: "h_x", label: "서버1", online: true, paseo: null, error: null, tools: [row("claude", "Claude Code"), row("kiro", "Kiro"), row("muse", "Muse", { canLogin: false })] }] };
+      const view = { checkedAt: new Date().toISOString(), hosts: [{ hostId: "h_x", label: "서버1", online: true, paseo: null, error: null, tools: [row("claude", "Claude Code"), row("kiro", "Kiro"), row("grok", "Grok"), row("muse", "Muse", { canLogin: false })] }] };
       const login = (tool, over = {}) => ({ mode: "paste", url: "https://claude.ai/oauth/authorize?x=1", code: null, waiting: true, signedIn: false, terminalId: null, hint: null, label: tool, ...over });
       let job = null;
       const asked = [];
@@ -241,7 +241,9 @@ export default async function ({ p, w, h, label, dark }) {
         const tool = r.request().url().split("/").pop();
         const body = JSON.parse(r.request().postData() || "{}");
         asked.push(`${tool}${body.relogin ? ":relogin" : ""}`);
-        job = tool === "kiro" && !body.relogin
+        job = tool === "grok"
+          ? { id: "j" + asked.length, hostId: "h_x", tool, kind: "login", status: "failed", output: "Waiting for authorization...\nLogin failed: access_denied", message: "로그인하지 못했습니다: access_denied", startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), login: login("Grok", { mode: "device" }) }
+          : tool === "kiro" && !body.relogin
           ? { id: "j" + asked.length, hostId: "h_x", tool, kind: "login", status: "failed", output: "error: Already logged in", message: "로그인하지 못했습니다 (종료 코드 1). 아래 출력을 보세요.", startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), login: login("Kiro", { mode: "terminal", url: null, waiting: false, signedIn: true }) }
           : { id: "j" + asked.length, hostId: "h_x", tool, kind: "login", status: "running", output: "", message: null, startedAt: new Date().toISOString(), finishedAt: null, login: login(tool === "kiro" ? "Kiro" : "Claude Code") };
         r.fulfill({ json: { job } });
@@ -263,17 +265,22 @@ export default async function ({ p, w, h, label, dark }) {
       await v.waitForSelector('[data-login="claude"] :text("Claude Code에 로그인했습니다.")', { timeout: 10_000 });
       assert(JSON.stringify(typed) === '["abc#def"]' && asked[0] === "claude", `asked ${asked}, typed ${typed}`);
       if (process.env.E2E_SHOTS) await v.screenshot({ path: `${process.env.E2E_SHOTS}/login-claude-${label.replace(/\s/g, "-")}.png` });
+      // A login that fails says why, and shows what the host printed (the message used to point to an output nobody showed).
+      await v.locator('[data-tool="grok"] button', { hasText: "로그인" }).click();
+      await v.waitForSelector('[data-login="grok"] pre');
+      const failed = await v.locator('[data-login="grok"]').innerText();
+      assert(/access_denied/.test(failed) && /Login failed/.test(failed), `the reason and the output are shown: ${failed}`);
       // Kiro refuses while signed in: the page says so and offers to sign out first (asking before it does).
       await v.locator('[data-tool="kiro"] button', { hasText: "로그인" }).click();
       await v.waitForSelector('[data-login="kiro"] button:text("로그아웃하고 다시 로그인")');
       assert(/이미 로그인돼 있습니다/.test(await v.locator('[data-login="kiro"]').innerText()), "says it is signed in already");
       await v.locator('[data-login="kiro"] button', { hasText: "로그아웃하고 다시 로그인" }).click();
       assert(/로그아웃한 뒤 다시 로그인합니다/.test(await v.locator('[data-tool="kiro"]').innerText()), "asks before signing out");
-      assert(asked.join() === "claude,kiro", "nothing is signed out before the question is answered");
+      assert(asked.join() === "claude,grok,kiro", "nothing is signed out before the question is answered");
       await v.locator('[data-tool="kiro"] button', { hasText: "실행" }).click();
       await v.waitForFunction(() => /kiro:relogin/.test(String(window.__asked ?? "")) || true);
       await v.waitForTimeout(400);
-      assert(asked.join() === "claude,kiro,kiro:relogin", `asked: ${asked}`);
+      assert(asked.join() === "claude,grok,kiro,kiro:relogin", `asked: ${asked}`);
       await v.close();
     });
     if (w > 900 && !dark) await check(`${label}: AI 도구 lists each host's tools, asks before installing, follows the job to its end and then shows the tool as installed`, async () => {

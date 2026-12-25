@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LOGINS, loginLine, loginOf, parseLoginOutput } from "../server/logins.ts";
+import { LOGINS, failureReason, loginLine, loginOf, parseLoginOutput } from "../server/logins.ts";
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
@@ -62,4 +62,11 @@ test("the commands: fixed, one per tool, and a re-login signs out first only whe
   assert.equal(loginLine(loginOf("opencode")!, { relogin: true }), "opencode auth login", "no logout command: just the login");
   assert.equal(loginOf("muse"), undefined);
   for (const l of LOGINS) assert.match(l.command, /^[a-z-]+( [a-z-]+)*$/, `${l.provider}: only words and dashes, nothing a host shell would act on`);
+});
+
+test("why a login failed, from the last line that says so", () => {
+  assert.equal(failureReason("Device auth login\nOpen: https://auth.openai.com/codex/device\nCode: ABCD-1234\nLogin failed: Device auth timed out after 15 minutes"), "Device auth timed out after 15 minutes");
+  assert.equal(failureReason("Opening browser…\nerror: Already logged in, please logout with kiro-cli logout first"), "Already logged in, please logout with kiro-cli logout first");
+  assert.equal(failureReason("Visit https://example.com/error?x=1\nPaste code here >"), null, "a link that says error is not a reason");
+  assert.equal(failureReason(""), null);
 });

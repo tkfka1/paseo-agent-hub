@@ -7,7 +7,7 @@ import { paseoNotes, olderThan } from "../patchnotes.js";
 import { ToolJobs } from "../toolJobs.js";
 import { NpmLatest } from "../toolVersions.js";
 import { hostStatus, newRun, planFleet, type FleetRun } from "../fleet.js";
-import { loginLine, loginOf, parseLoginOutput } from "../logins.js";
+import { failureReason, loginLine, loginOf, parseLoginOutput } from "../logins.js";
 import { TOOLS, buildRows, installCommand, toolOf, updateCommand, versionOf, type CheckResult, type HostProvider, type JobView, type ToolDef } from "../tools.js";
 
 type Any = Record<string, any>;
@@ -339,7 +339,10 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
           })
           .finally(() => cancels.delete(self.id));
         if (r.aborted) throw new Error("로그인을 취소했습니다.");
-        if (r.code !== 0) throw new Error(r.code === null ? "로그인을 기다리다 시간이 지났습니다. 다시 해 주세요." : `로그인하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
+        if (r.code !== 0) {
+          const why = failureReason(r.output);
+          throw new Error(r.code === null ? "로그인을 기다리다 시간이 지났습니다. 다시 해 주세요." : why ? `로그인하지 못했습니다: ${why}` : `로그인하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
+        }
         // The usage was read before this: read it again now, so it does not show the old state for half an hour.
         await localUsage.refreshNow(hostId);
         await conn.refreshProviders().catch(() => undefined);
