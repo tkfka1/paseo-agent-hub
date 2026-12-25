@@ -308,4 +308,10 @@ test("a model another host has and this one lacks: what to update (Paseo, the to
   assert.deepEqual([hints.oldBoth.paseo, hints.oldBoth.tool], [null, "2.1.357"], "the tool is what is old");
   assert.deepEqual([hints.oldTool.paseo, hints.oldTool.tool], ["0.22.4", "2.1.357"], "both");
   assert.deepEqual(modelHints([hosts[0]]), [], "one host: nothing to compare with");
+  // A list that differs between hosts on its own (OpenCode's free models): both are new, so nothing is said.
+  const same = [
+    { hostId: "x", label: "x", paseo: "0.22.4", tools: { opencode: "2.4.2" }, models: { opencode: m("free-a", "free-b") } },
+    { hostId: "y", label: "y", paseo: "0.22.4", tools: { opencode: "2.4.2" }, models: { opencode: m("free-c") } },
+  ];
+  assert.deepEqual(modelHints(same), [], "no update would explain it: no hint");
 });

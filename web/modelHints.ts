@@ -3,7 +3,8 @@
  * that knows it and a tool (Claude Code, …) new enough to run it. The hub does not have Paseo's model
  * list, but the hosts that do have the model show how new those two must be: the lowest versions
  * among the hosts that have it. A host older than that needs the update (a newer one may need it
- * too; this is the safe version to ask for).
+ * too; this is the safe version to ask for). Nothing is said when no update would explain it: the
+ * lists of some tools differ from host to host on their own (OpenCode's free models, per account).
  */
 export interface HintHost {
   hostId: string;
@@ -62,13 +63,10 @@ export function modelHints(hosts: HintHost[], max = 3): ModelHint[] {
       const owners = [...new Set(ids.flatMap((id) => missing.get(id)!.owners))];
       const wantPaseo = lowest(owners.map((o) => o.paseo));
       const wantTool = lowest(owners.map((o) => o.tools[provider] ?? null));
-      out.push({
-        hostId: h.hostId,
-        provider,
-        missing: ids.map((id) => ({ id, label: missing.get(id)!.label })),
-        paseo: older(h.paseo, wantPaseo) ? wantPaseo : null,
-        tool: older(h.tools[provider], wantTool) ? wantTool : null,
-      });
+      const paseo = older(h.paseo, wantPaseo) ? wantPaseo : null;
+      const tool = older(h.tools[provider], wantTool) ? wantTool : null;
+      if (!paseo && !tool) continue;
+      out.push({ hostId: h.hostId, provider, missing: ids.map((id) => ({ id, label: missing.get(id)!.label })), paseo, tool });
     }
   }
   return out;

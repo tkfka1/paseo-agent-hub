@@ -5,6 +5,7 @@ import { InlineCode } from "../../components/Copy";
 import { useDismiss, useMenu, useMenuKeys } from "../../a11y";
 import { type Agent, type ProviderInfo } from "../../types";
 import { providersChanged, useLive } from "../../live";
+import { older } from "../../modelHints";
 import { PaneIcon } from "../../components/PaneIcon";
 
 /** "⋯" menu: mode, stop the running turn, reload, archive. */
@@ -347,7 +348,11 @@ export function ModelPicker({ agent }: { agent: Agent }) {
       if (!live) return;
       const own = new Set(info.models.map((m) => m.id));
       const seen = new Map<string, string>();
-      for (const list of lists) for (const m of list.find((p) => p.provider === agent.provider)?.models ?? []) if (!own.has(m.id) && !seen.has(m.id)) seen.set(m.id, m.label);
+      lists.forEach((list, i) => {
+        // Only a host with a newer Paseo than this one explains a missing model by an update.
+        const newer = older(allHosts.find((h) => h.id === agent.hostId)?.version, others[i]?.version);
+        if (newer) for (const m of list.find((p) => p.provider === agent.provider)?.models ?? []) if (!own.has(m.id) && !seen.has(m.id)) seen.set(m.id, m.label);
+      });
       setLacking([...seen.values()].slice(0, 3));
     });
     return () => {
