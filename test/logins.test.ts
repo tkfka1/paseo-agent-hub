@@ -70,3 +70,8 @@ test("why a login failed, from the last line that says so", () => {
   assert.equal(failureReason("Visit https://example.com/error?x=1\nPaste code here >"), null, "a link that says error is not a reason");
   assert.equal(failureReason(""), null);
 });
+
+test("signing in as another OpenAI account than the one asked for: the reason is the line the tool printed", () => {
+  const out = "Device auth login\nOpen: https://auth.openai.com/codex/device\nCode: LQ7B-WW3FA\nThis code expires in 15 minutes. Never share it.\nRe-authentication failed: The authenticated Codex identity does not match the account requested for re-authentication. No saved credentials were changed.";
+  assert.match(failureReason(out)!, /^Re-authentication failed: The authenticated Codex identity does not match/);
+});

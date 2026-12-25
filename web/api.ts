@@ -118,6 +118,7 @@ export const api = {
   mcodexPause: (hostId: string, account: number, paused: boolean) => request<{ ok: boolean }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/pause`, { account, paused }),
   cancelToolJob: (id: string) => request<{ job: ToolJob }>("POST", `/api/tool-jobs/${encodeURIComponent(id)}/cancel`, {}),
   mcodexLogin: (hostId: string, account?: number) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/login`, account ? { account } : {}),
+  mcodexManage: (hostId: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/manage`, {}),
   loginTool: (hostId: string, provider: string, relogin = false) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/logins/${encodeURIComponent(provider)}`, relogin ? { relogin } : {}),
   sendLoginInput: (jobId: string, text: string) => request<{ ok: boolean }>("POST", `/api/tool-jobs/${encodeURIComponent(jobId)}/input`, { text }),
   installTool: (hostId: string, tool: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/tools/${encodeURIComponent(tool)}/install`, {}),

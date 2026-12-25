@@ -373,6 +373,13 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
     setError(null);
     api.mcodexLogin(host.hostId).then((r) => onJob(r.job), (e) => setError((e as Error).message));
   };
+  // Delete an account, or anything else its own menu does.
+  const manage = () => {
+    setError(null);
+    api.mcodexManage(host.hostId).then((r) => onJob(r.job), (e) => setError((e as Error).message));
+  };
+  // Signed in as another OpenAI account than the one asked for: that is not a re-login but another account.
+  const wrongIdentity = job?.status === "failed" && /does not match the account requested/i.test(job.output);
   // Off: left out of the rotation without signing in; on again whenever wanted.
   const [switching, setSwitching] = useState<number | null>(null);
   const turn = (n: number, paused: boolean) => {
@@ -390,6 +397,21 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
   return (
     <div className="mcodex-accounts">
       {job ? <LoginPanel job={job} onJob={onJob} /> : null}
+      {wrongIdentity ? (
+        <div className="login-panel small" role="status">
+          <span>
+            <b>다시 로그인은 같은 OpenAI 계정으로만 됩니다.</b> 다른 계정으로 바꾸려면 새 계정을 추가하고, 쓰지 않을 옛 계정은 끄거나 삭제하세요.
+          </span>
+          <span className="tool-actions">
+            <button type="button" className="button small primary" disabled={busy || running} onClick={addAccount}>
+              다른 계정으로 추가
+            </button>
+            <button type="button" className="button small" disabled={busy || running} onClick={manage}>
+              계정 삭제 (관리 화면)
+            </button>
+          </span>
+        </div>
+      ) : null}
       {error ? <div className="error small">{error}</div> : null}
       {!accounts && !error ? <div className="muted small">계정을 읽는 중…</div> : null}
       {accounts?.length === 0 ? <div className="muted small">등록된 계정이 없습니다.</div> : null}
@@ -413,9 +435,12 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
           )}
         </div>
       ))}
-      <div className="mcodex-add">
+      <div className="mcodex-add tool-actions">
         <button type="button" className="button small" disabled={busy || running} onClick={() => addAccount()}>
           + 계정 추가
+        </button>
+        <button type="button" className="button small" disabled={busy || running} onClick={manage} title="mCodex의 계정 메뉴를 터미널로 엽니다. 계정을 삭제할 수 있습니다.">
+          계정 관리·삭제
         </button>
       </div>
     </div>

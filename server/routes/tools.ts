@@ -374,6 +374,25 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
     };
   });
 
+  /**
+   * mcodex's own account menu in a terminal (pick an account, delete it, add one): there is no command
+   * that deletes an account, only this menu. Ends when the user leaves the menu.
+   */
+  app.post("/api/hosts/:hostId/mcodex/manage", async (request) => {
+    const { hostId } = request.params as Record<string, string>;
+    return {
+      job: beginLogin(request, {
+        hostId,
+        tool: "mcodex",
+        label: "mCodex 계정 관리",
+        mode: "terminal",
+        hint: "계정을 고르고 삭제(Delete)하거나 새 계정을 넣을 수 있습니다. 화살표와 Enter로 고르고, 끝나면 메뉴에서 나오기(Esc 또는 q)를 하세요.",
+        script: "codex-multi-auth login",
+        done: async () => "계정 관리를 마쳤습니다.",
+      }),
+    };
+  });
+
   /** Signs a tool in on a host (the tool's own command: see server/logins.ts). `relogin` signs it out first. */
   app.post("/api/hosts/:hostId/logins/:provider", async (request) => {
     const { hostId, provider } = request.params as Record<string, string>;

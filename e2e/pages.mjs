@@ -102,6 +102,12 @@ export default async function ({ p, w, h, label, dark }) {
       let job = null;
       let loggedIn = false;
       let paused2 = false;
+      let wrong = 0;
+      const manageCalls = [];
+      await v.route("**/api/hosts/h_x/mcodex/manage", (r) => {
+        manageCalls.push(1);
+        r.fulfill({ json: { job: { id: "jm", hostId: "h_x", tool: "mcodex", kind: "login", status: "running", output: "", message: null, startedAt: new Date().toISOString(), finishedAt: null, login: { mode: "terminal", url: null, code: null, waiting: false, signedIn: false, terminalId: null, hint: "계정을 고르고 삭제", label: "mCodex 계정 관리" } } } });
+      });
       const pauseCalls = [];
       const accounts = () => [
         { number: 1, label: "Account 1 (am***@***.com)", plan: "Plus", enabled: true, current: false, needsLogin: !loggedIn, reason: loggedIn ? null : "token-invalid — re-login needed", paused: false },
@@ -123,6 +129,11 @@ export default async function ({ p, w, h, label, dark }) {
       await v.route("**/api/hosts/h_x/mcodex/accounts", (r) => r.fulfill({ json: { accounts: accounts() } }));
       await v.route("**/api/hosts/h_x/mcodex/login", (r) => {
         asked = JSON.parse(r.request().postData() || "{}");
+        if (wrong === 1) {
+          wrong = 2;
+          job = { id: "jw", hostId: "h_x", tool: "mcodex", kind: "login", status: "failed", output: "Code: ABCD-1234\nRe-authentication failed: The authenticated Codex identity does not match the account requested for re-authentication.", message: "로그인하지 못했습니다: Re-authentication failed: The authenticated Codex identity does not match the account requested for re-authentication.", startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), login: { mode: "device", url: null, code: null, waiting: false, signedIn: false, terminalId: null, hint: null, label: "mCodex" } };
+          return r.fulfill({ json: { job } });
+        }
         job = { id: "jl", hostId: "h_x", tool: "mcodex", kind: "login", status: "running", output: "Device auth login\n", message: null, startedAt: new Date().toISOString(), finishedAt: null, login: { mode: "device", url: null, code: null, waiting: false, signedIn: false, terminalId: null, hint: null, label: "mCodex" } };
         r.fulfill({ json: { job } });
       });
@@ -146,6 +157,15 @@ export default async function ({ p, w, h, label, dark }) {
       await v.locator(".login-cancel").click();
       await v.waitForSelector(".mcodex-accounts :text('로그인을 취소했습니다.')", { timeout: 10_000 });
       assert(!(await v.locator(".login-panel a.primary, .login-code").count()), "the link and code are gone after cancelling");
+      // Signed in as another OpenAI account than the one asked for: it says so, and offers another account or the menu to delete one.
+      wrong = 1;
+      await v.locator('.mcodex-account[data-account="1"] button', { hasText: "다시 로그인" }).click();
+      await v.waitForSelector(".mcodex-accounts :text('같은 OpenAI 계정으로만')");
+      assert((await v.locator(".mcodex-accounts").innerText()).includes("다른 계정으로 추가"), "offers another account");
+      await v.locator(".mcodex-accounts button", { hasText: "계정 삭제 (관리 화면)" }).click();
+      await v.waitForSelector('[data-login="mcodex"] :text("mCodex 계정 관리")');
+      assert(manageCalls.length === 1, "opens mcodex's own menu");
+      await v.locator(".login-cancel").click();
       await v.locator('.mcodex-account[data-account="1"] button', { hasText: "다시 로그인" }).click();
       await v.waitForSelector(".login-panel");
       assert(asked?.account === 1, `asked for ${JSON.stringify(asked)}`);
