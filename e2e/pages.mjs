@@ -109,9 +109,16 @@ export default async function ({ p, w, h, label, dark }) {
         r.fulfill({ json: { job: { id: "jm", hostId: "h_x", tool: "mcodex", kind: "login", status: "running", output: "", message: null, startedAt: new Date().toISOString(), finishedAt: null, login: { mode: "terminal", url: null, code: null, waiting: false, signedIn: false, terminalId: null, hint: "계정을 고르고 삭제", label: "mCodex 계정 관리" } } } });
       });
       const pauseCalls = [];
+      let deleted2 = false;
+      const deleteCalls = [];
+      await v.route("**/api/hosts/h_x/mcodex/delete", (r) => {
+        deleteCalls.push(JSON.parse(r.request().postData() || "{}"));
+        deleted2 = true;
+        r.fulfill({ json: { ok: true, deleted: 2, left: 1 } });
+      });
       const accounts = () => [
-        { number: 1, label: "Account 1 (am***@***.com)", plan: "Plus", enabled: true, current: false, needsLogin: !loggedIn, reason: loggedIn ? null : "token-invalid — re-login needed", paused: false },
-        { number: 2, label: "Account 2 (li***@***.cc)", plan: "Plus", enabled: true, current: true, needsLogin: false, reason: null, paused: paused2 },
+        { number: 1, label: "Account 1 (am***@***.com)", email: "am***@***.com", plan: "Plus", enabled: true, current: false, needsLogin: !loggedIn, reason: loggedIn ? null : "token-invalid — re-login needed", paused: false },
+        ...(deleted2 ? [] : [{ number: 2, label: "Account 2 (li***@***.cc)", email: "li***@***.cc", plan: "Plus", enabled: true, current: true, needsLogin: false, reason: null, paused: paused2 }]),
       ];
       await v.route("**/api/hosts/h_x/mcodex/pause", (r) => {
         const b = JSON.parse(r.request().postData() || "{}");
@@ -162,10 +169,8 @@ export default async function ({ p, w, h, label, dark }) {
       await v.locator('.mcodex-account[data-account="1"] button', { hasText: "다시 로그인" }).click();
       await v.waitForSelector(".mcodex-accounts :text('같은 OpenAI 계정으로만')");
       assert((await v.locator(".mcodex-accounts").innerText()).includes("다른 계정으로 추가"), "offers another account");
-      await v.locator(".mcodex-accounts button", { hasText: "계정 삭제 (관리 화면)" }).click();
-      await v.waitForSelector('[data-login="mcodex"] :text("mCodex 계정 관리")');
-      assert(manageCalls.length === 1, "opens mcodex's own menu");
-      await v.locator(".login-cancel").click();
+      assert(!(await v.locator(".mcodex-accounts button", { hasText: "관리" }).count()), "no terminal menu to open for this");
+      assert(manageCalls.length === 0, "the terminal menu is not opened");
       await v.locator('.mcodex-account[data-account="1"] button', { hasText: "다시 로그인" }).click();
       await v.waitForSelector(".login-panel");
       assert(asked?.account === 1, `asked for ${JSON.stringify(asked)}`);
@@ -181,6 +186,15 @@ export default async function ({ p, w, h, label, dark }) {
       await v.waitForSelector(".mcodex-accounts .ok-text:text('Account 1에 다시 로그인했습니다.')", { timeout: 10_000 });
       await v.waitForFunction(() => /정상/.test(document.querySelector('.mcodex-account[data-account="1"]')?.textContent || ""), null, { timeout: 10_000 });
       assert(!(await v.locator(".login-panel a.primary, .login-code").count()), "the link and code are gone after the login");
+      // Deleting an account: asks first (naming it), does nothing on 취소, and the list loses it.
+      await v.locator('.mcodex-account[data-account="2"] button', { hasText: "삭제" }).click();
+      assert(/Account 2[\s\S]*되돌릴 수 없습니다/.test(await v.locator('.mcodex-account[data-account="2"]').innerText()), "names the account and says it cannot be undone");
+      await v.locator('.mcodex-account[data-account="2"] button', { hasText: "취소" }).click();
+      assert(deleteCalls.length === 0, "nothing is deleted before the question is answered");
+      await v.locator('.mcodex-account[data-account="2"] button', { hasText: "삭제" }).click();
+      await v.locator('.mcodex-account[data-account="2"] button', { hasText: "지우기" }).click();
+      await v.waitForSelector('.mcodex-account[data-account="2"]', { state: "detached", timeout: 10_000 });
+      assert(JSON.stringify(deleteCalls) === JSON.stringify([{ account: 2, email: "li***@***.cc" }]), `asked: ${JSON.stringify(deleteCalls)}`);
       await v.close();
     });
     if (!dark) await check(`${label}: AI 도구: update of every host at once, with the table of what each host did, and the history`, async () => {

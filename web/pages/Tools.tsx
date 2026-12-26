@@ -373,7 +373,27 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
     setError(null);
     api.mcodexLogin(host.hostId).then((r) => onJob(r.job), (e) => setError((e as Error).message));
   };
-  // Delete an account, or anything else its own menu does.
+  // Deleting asks first, names the account, and cannot be undone from here.
+  const [deleting, setDeleting] = useState<number | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [canMenu, setCanMenu] = useState(false);
+  const remove = (a: McodexAccount) => {
+    setError(null);
+    setRemoving(true);
+    api
+      .mcodexDelete(host.hostId, a.number, a.email ?? "")
+      .then(() => {
+        setDeleting(null);
+        load();
+        window.dispatchEvent(new Event("agent-hub:usage-changed"));
+      })
+      .catch((e) => {
+        setError((e as Error).message);
+        // A version of mcodex the hub cannot delete from: its own menu is the way left.
+        setCanMenu(/이 버전|찾지 못했/.test((e as Error).message));
+      })
+      .finally(() => setRemoving(false));
+  };
   const manage = () => {
     setError(null);
     api.mcodexManage(host.hostId).then((r) => onJob(r.job), (e) => setError((e as Error).message));
@@ -400,14 +420,11 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
       {wrongIdentity ? (
         <div className="login-panel small" role="status">
           <span>
-            <b>다시 로그인은 같은 OpenAI 계정으로만 됩니다.</b> 다른 계정으로 바꾸려면 새 계정을 추가하고, 쓰지 않을 옛 계정은 끄거나 삭제하세요.
+            <b>다시 로그인은 같은 OpenAI 계정으로만 됩니다.</b> 다른 계정으로 바꾸려면 새 계정을 추가하고, 쓰지 않을 옛 계정은 아래 목록에서 삭제하세요.
           </span>
           <span className="tool-actions">
             <button type="button" className="button small primary" disabled={busy || running} onClick={addAccount}>
               다른 계정으로 추가
-            </button>
-            <button type="button" className="button small" disabled={busy || running} onClick={manage}>
-              계정 삭제 (관리 화면)
             </button>
           </span>
         </div>
@@ -433,14 +450,34 @@ function McodexAccounts({ host, job, busy, onJob }: { host: HostTools; job: Tool
               다시 로그인
             </button>
           )}
+          {deleting === a.number ? (
+            <span className="tool-confirm small">
+              <span>{a.label}을(를) 지웁니다. 되돌릴 수 없습니다 (호스트에 계정 파일 사본은 남깁니다).</span>
+              <button type="button" className="button small danger" disabled={removing} onClick={() => remove(a)}>
+                {removing ? "지우는 중…" : "지우기"}
+              </button>
+              <button type="button" className="button small" disabled={removing} onClick={() => setDeleting(null)}>
+                취소
+              </button>
+            </span>
+          ) : (
+            <button type="button" className="button small" disabled={busy || running || removing} onClick={() => setDeleting(a.number)}>
+              삭제
+            </button>
+          )}
         </div>
       ))}
+      {canMenu ? (
+        <div className="muted small">
+          이 버전의 mCodex는 허브에서 지울 수 없습니다.{" "}
+          <button type="button" className="link-btn" onClick={manage}>
+            mCodex 계정 메뉴 열기
+          </button>
+        </div>
+      ) : null}
       <div className="mcodex-add tool-actions">
         <button type="button" className="button small" disabled={busy || running} onClick={() => addAccount()}>
           + 계정 추가
-        </button>
-        <button type="button" className="button small" disabled={busy || running} onClick={manage} title="mCodex의 계정 메뉴를 터미널로 엽니다. 계정을 삭제할 수 있습니다.">
-          계정 관리·삭제
         </button>
       </div>
     </div>

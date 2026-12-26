@@ -315,3 +315,15 @@ test("a model another host has and this one lacks: what to update (Paseo, the to
   ];
   assert.deepEqual(modelHints(same), [], "no update would explain it: no hint");
 });
+
+test("deleting an mcodex account: one fixed program with the number and e-mail as plain arguments, and its one result line", async () => {
+  const { deleteLine, parseDeleteOutput, DELETE_PROGRAM } = await import("../server/mcodexDelete.ts");
+  const line = deleteLine(2, "li***@***.cc'; rm -rf /; '", false);
+  assert.match(line, /^echo '[A-Za-z0-9+/=]+' \| base64 -d \| node --input-type=module - 2 '[A-Za-z0-9@._+*-]*'$/, "nothing from the page reaches the shell except the number and a cleaned e-mail");
+  assert.ok(!line.includes("rm -rf"), "the e-mail is cleaned of everything but what an address has");
+  assert.match(deleteLine(1, "a@b.c", true), /^\[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('[A-Za-z0-9+/=]+'\)\) \| node --input-type=module - 1 'a@b\.c'$/);
+  assert.match(DELETE_PROGRAM, /handleManageAction/, "it uses mcodex's own delete");
+  assert.deepEqual(parseDeleteOutput("noise\n__MCODEX_DELETE__{\"ok\":true,\"deleted\":2,\"left\":1,\"backup\":\"/x.bak\"}\n"), { ok: true, deleted: 2, left: 1, backup: "/x.bak" });
+  assert.deepEqual(parseDeleteOutput('__MCODEX_DELETE__{"ok":false,"error":"다릅니다"}'), { ok: false, error: "다릅니다" });
+  assert.equal(parseDeleteOutput("node: command not found").ok, false);
+});

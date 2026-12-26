@@ -7,6 +7,7 @@ import { paseoNotes, olderThan } from "../patchnotes.js";
 import { ToolJobs } from "../toolJobs.js";
 import { NpmLatest } from "../toolVersions.js";
 import { hostStatus, newRun, planFleet, type FleetRun } from "../fleet.js";
+import { deleteLine, parseDeleteOutput } from "../mcodexDelete.js";
 import { failureReason, loginLine, loginOf, parseLoginOutput } from "../logins.js";
 import { TOOLS, buildRows, installCommand, toolOf, updateCommand, versionOf, type CheckResult, type HostProvider, type JobView, type ToolDef } from "../tools.js";
 
@@ -34,6 +35,8 @@ export interface McodexAccount {
   number: number;
   label: string;
   plan: string | null;
+  /** The account's e-mail as the list shows it (it may be masked), for the check before deleting. */
+  email: string | null;
   enabled: boolean;
   current: boolean;
   needsLogin: boolean;
@@ -74,6 +77,7 @@ export function parseMcodexStatus(output: string, paused: Set<number> = new Set(
       number: Number.isInteger(a.index) ? a.index + 1 : i + 1,
       label: `Account ${Number.isInteger(a.index) ? a.index + 1 : i + 1}${who ? ` (${who})` : ""}`,
       plan: a.subscription?.planLabel ?? a.subscription?.planType ?? null,
+      email: who ?? null,
       enabled: a.enabled !== false,
       current: a.current === true,
       needsLogin: /re-?login|sign-?in required|token-invalid|needs login/i.test(`${reason ?? ""} ${block}`),
@@ -372,6 +376,22 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
         done: async () => (account ? `Account ${account}에 다시 로그인했습니다.` : "계정을 추가했습니다."),
       }),
     };
+  });
+
+  /** Deletes one mcodex account (its own delete, with a copy of the accounts file kept on the host). */
+  app.post("/api/hosts/:hostId/mcodex/delete", async (request) => {
+    const { hostId } = request.params as Record<string, string>;
+    const { account, email } = z.object({ account: z.number().int().min(1).max(50), email: z.string().max(200) }).parse(request.body ?? {});
+    const host = manager.hosts().find((h) => h.id === hostId);
+    if (!host || host.status !== "online") throw Object.assign(new Error("호스트가 연결되어 있지 않습니다."), { statusCode: 409, code: "host_offline" });
+    const conn = manager.connection(hostId);
+    request.log.warn({ hostId, account, ip: request.ip }, "mcodex account deleted from the hub");
+    const r = await conn.runScript(deleteLine(account, email, conn.isWindows), { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 90_000, onOutput: () => undefined });
+    const result = parseDeleteOutput(r.output);
+    recordAudit(audit, { action: "mcodex.delete", actor: actorOf(request, auth), ip: request.ip, detail: { hostId, account, status: result.ok ? "succeeded" : "failed", message: result.error ?? null } });
+    if (!result.ok) throw Object.assign(new Error(result.error ?? "지우지 못했습니다."), { statusCode: 409, code: "delete_failed" });
+    await localUsage.refreshNow(hostId);
+    return result;
   });
 
   /**

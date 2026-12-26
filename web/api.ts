@@ -118,6 +118,7 @@ export const api = {
   mcodexPause: (hostId: string, account: number, paused: boolean) => request<{ ok: boolean }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/pause`, { account, paused }),
   cancelToolJob: (id: string) => request<{ job: ToolJob }>("POST", `/api/tool-jobs/${encodeURIComponent(id)}/cancel`, {}),
   mcodexLogin: (hostId: string, account?: number) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/login`, account ? { account } : {}),
+  mcodexDelete: (hostId: string, account: number, email: string) => request<{ ok: boolean; left: number }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/delete`, { account, email }),
   mcodexManage: (hostId: string) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/mcodex/manage`, {}),
   loginTool: (hostId: string, provider: string, relogin = false) => request<{ job: ToolJob }>("POST", `/api/hosts/${encodeURIComponent(hostId)}/logins/${encodeURIComponent(provider)}`, relogin ? { relogin } : {}),
   sendLoginInput: (jobId: string, text: string) => request<{ ok: boolean }>("POST", `/api/tool-jobs/${encodeURIComponent(jobId)}/input`, { text }),
@@ -364,7 +365,7 @@ export interface FileEntry {
 }
 
 /** One tool on a host, as the AI 도구 page shows it (server/tools.ts). */
-export type McodexAccount = { number: number; label: string; plan: string | null; enabled: boolean; current: boolean; needsLogin: boolean; reason: string | null; paused: boolean };
+export type McodexAccount = { number: number; label: string; plan: string | null; email: string | null; enabled: boolean; current: boolean; needsLogin: boolean; reason: string | null; paused: boolean };
 export type LoginInfo = { mode: "device" | "paste" | "terminal"; url: string | null; code: string | null; waiting: boolean; signedIn: boolean; terminalId: string | null; hint: string | null; label: string };
 export type ToolJob = { id: string; hostId: string; tool: string; kind: "install" | "update" | "login"; status: "running" | "succeeded" | "failed"; output: string; message: string | null; startedAt: string; finishedAt: string | null; login?: LoginInfo };
 export type ToolRow = {
