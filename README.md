@@ -1,5 +1,8 @@
 # Paseo 에이전트허브 (Paseo Agent Hub)
 
+[![CI](https://github.com/tkfka1/paseo-agent-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/tkfka1/paseo-agent-hub/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/tkfka1/paseo-agent-hub)](https://github.com/tkfka1/paseo-agent-hub/releases)
+
 A self-hosted web dashboard that collects agents from several [Paseo](https://paseo.sh) daemons into one place.
 
 The hub server connects to each Paseo daemon with the Paseo SDK, keeps a live list of agents and workspaces, and pushes changes to browsers over a WebSocket. Browsers only talk to the hub. Daemon passwords stay on the hub server and are never sent to the browser.
@@ -75,6 +78,19 @@ The UI is in Korean.
 - The usage page lists one row per account (provider), with the hosts it is logged in on as small tags; the same account on several hosts is one row (same provider and e-mail, or, when the e-mail is hidden or masked, the same limits and reset times). The usage widget does the same. 호스트별로 보기 switches back to one table section per host.
 
 ## Quick start
+
+### With Docker
+
+Every release is published as an image for amd64 and arm64 (the same one the author runs):
+
+```sh
+docker run -d --name agent-hub -p 8787:8787 -v agent-hub-data:/data ghcr.io/tkfka1/paseo-agent-hub:latest
+docker logs agent-hub | grep -A2 "access token"   # printed once, on first start
+```
+
+Open `http://localhost:8787`, enter the token, then go to **호스트** (Hosts) and add a Paseo daemon. Pin a version (`:0.24.1`) rather than `:latest` for anything you depend on; settings go in as `-e HUB_...` variables (see Configuration). Behind a reverse proxy, set `HUB_PUBLIC_URL` and `HUB_TRUST_PROXY`.
+
+### From source
 
 Requirements: Node.js 22.18+ or 24.11+, and network access from the hub to your Paseo daemons.
 
@@ -218,6 +234,8 @@ Layout:
 - `web/pages/` are the screens; `web/pages/agent/` and `web/pages/dashboard/` are the parts of the agent pane and the list.
 - `web/a11y.ts` has the menu and focus-trap hooks; `web/components/` the shared pieces.
 
+
+Every pull request and push to `main` runs the checks in `.github/workflows/ci.yml` (types, unit tests and the build on Node 22 and 24, the screen tests that need no Paseo host, the storage tests against PostgreSQL and MySQL, `npm audit`). Pushing a version tag (`v1.2.3`, the same as `package.json`'s version) runs `.github/workflows/release.yml`: it tests, builds the image for amd64 and arm64, starts it once as a smoke test, and publishes it to `ghcr.io/tkfka1/paseo-agent-hub` as `:<version>`, `:latest` and `:<commit>`. See CONTRIBUTING.md.
 
 Screen tests: `npm run build && npm run test:e2e`; `scripts/build-image.sh` runs them (and the unit tests) before it builds, and stops on a failure (`SKIP_E2E=1` skips them). They start a throwaway Paseo daemon and hub on free ports, add two quick Kiro agents when Kiro is installed, and check every page plus the widgets, chats, favorites and 자동화 at desktop, dark and phone sizes in headless Chromium, and on iPhone 15 Pro and iPhone SE in WebKit (Safari's engine) at every 글자 크기: one screen tall, no sideways scroll, fields at 16px or more, the message box above the keyboard. WebKit needs its system libraries (`npx playwright install-deps webkit`) and is skipped without them (`npx playwright-core install chromium-headless-shell` once). Everything they create is removed afterwards.
 ## License
