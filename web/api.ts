@@ -375,7 +375,7 @@ export type ToolRow = {
   version: string | null;
   latest: string | null;
   update: "available" | "current" | "unknown";
-  updateVia: "daemon" | "npm" | null;
+  updateVia: "daemon" | "npm" | "native" | null;
   canInstall: boolean;
   /** The hub can sign this tool in (see server/logins.ts). */
   canLogin: boolean;

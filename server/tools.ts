@@ -4,6 +4,7 @@
  * commands written here: the browser sends a tool's id, never a command.
  */
 import { loginOf } from "./logins.js";
+import { nativeOf, type NativeCheck } from "./nativeTools.js";
 import { olderThan } from "./patchnotes.js";
 
 export interface ToolDef {
@@ -105,7 +106,8 @@ export interface ToolRow {
   latest: string | null;
   update: UpdateState;
   /** Who updates it: Paseo on the host (its own updater), or the hub with npm; null when it cannot be done from here. */
-  updateVia: "daemon" | "npm" | null;
+  /** "native": the tool updates itself (server/nativeTools.ts). */
+  updateVia: "daemon" | "npm" | "native" | null;
   canInstall: boolean;
   /** The hub can sign this tool in (see logins.ts): installed, and it has a login command. */
   canLogin: boolean;
@@ -134,7 +136,7 @@ export interface CheckResult {
  * order). `checks` are the hosts' own answers to "is there a newer version"; `npmLatest` is npm's
  * newest version of a tool's package, used when the host cannot say.
  */
-export function buildRows(providers: HostProvider[], checks: Map<string, CheckResult>, npmLatest: Map<string, string>, jobs: Map<string, JobView>, packageVersions: Map<string, string> = new Map()): ToolRow[] {
+export function buildRows(providers: HostProvider[], checks: Map<string, CheckResult>, npmLatest: Map<string, string>, jobs: Map<string, JobView>, packageVersions: Map<string, string> = new Map(), nativeChecks: Map<string, NativeCheck> = new Map()): ToolRow[] {
   const known = TOOLS.map((t) => t.id);
   const order = (id: string) => (known.includes(id) ? known.indexOf(id) : known.length);
   const have = (id: string) => providers.find((p) => p.provider === id)?.available === true;
@@ -146,14 +148,20 @@ export function buildRows(providers: HostProvider[], checks: Map<string, CheckRe
       const def = toolOf(p.provider);
       const wrapper = def?.wrapper;
       // A wrapper's own version is its package's: the host reports the program inside it.
-      const version = wrapper ? (packageVersions.get(p.provider) ?? null) : versionOf(p.version);
+      const native = nativeOf(p.provider);
+      const nat = native ? nativeChecks.get(p.provider) : undefined;
+      const version = wrapper ? (packageVersions.get(p.provider) ?? null) : (nat?.version ?? versionOf(p.version));
       const check = wrapper ? undefined : checks.get(p.provider);
-      const updateVia: ToolRow["updateVia"] = p.available ? (wrapper ? "npm" : p.canUpdate ? "daemon" : def ? "npm" : null) : null;
+      const updateVia: ToolRow["updateVia"] = p.available ? (wrapper ? "npm" : p.canUpdate ? "daemon" : native ? "native" : def ? "npm" : null) : null;
       let latest: string | null = null;
       let update: UpdateState = "unknown";
       if (p.available && check && check.status !== "error" && check.status !== "unknown") {
         update = check.status === "available" ? "available" : "current";
         latest = check.status === "available" ? (check.versions?.[0] ?? null) : version;
+      } else if (p.available && native && nat && nat.available !== null) {
+        // The tool's own answer (Kiro, Grok).
+        update = nat.available ? "available" : "current";
+        latest = nat.latest ?? version;
       } else if (p.available && def && version && npmLatest.has(def.npm)) {
         latest = npmLatest.get(def.npm)!;
         update = olderThan(version, latest) ? "available" : "current";
@@ -171,7 +179,7 @@ export function buildRows(providers: HostProvider[], checks: Map<string, CheckRe
         canLogin: p.available && Boolean(loginOf(p.provider)),
         note: missingNeed ? `${toolOf(missingNeed)?.label ?? missingNeed}가 먼저 있어야 합니다` : null,
         installLine: def ? installCommand(def) : null,
-        updateLine: wrapper ? updateCommand(def) : p.canUpdate ? "호스트의 업데이트 기능으로" : def ? updateCommand(def) : null,
+        updateLine: wrapper ? updateCommand(def) : p.canUpdate ? "호스트의 업데이트 기능으로" : native ? native.update : def ? updateCommand(def) : null,
         docs: def?.docs ?? null,
         job: jobs.get(p.provider) ?? null,
       };

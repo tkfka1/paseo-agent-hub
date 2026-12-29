@@ -411,7 +411,7 @@ export default async function ({ p, w, h, label, dark }) {
       const host = view.hosts.find((x) => x.hostId === agents[0].hostId);
       assert(host?.online && host.paseo?.version && host.tools.length > 0, JSON.stringify(view).slice(0, 300));
       const kiro = host.tools.find((t) => t.id === "kiro");
-      assert(kiro?.installed && !kiro.canInstall && kiro.updateVia === null, "Kiro is shown, and the hub cannot install or update it");
+      assert(kiro?.installed && !kiro.canInstall && kiro.updateVia === "native", "Kiro is shown: the hub cannot install it, and it updates itself");
       assert(host.tools.every((t) => t.label && typeof t.installed === "boolean"), "every row has a name and a state");
       const mcodex = host.tools.find((t) => t.id === "mcodex");
       assert(mcodex?.label === "mCodex" && mcodex.updateVia === (mcodex.installed ? "npm" : null), "mCodex is listed, and is updated with npm, not with the host's Codex updater");
@@ -419,7 +419,8 @@ export default async function ({ p, w, h, label, dark }) {
       const base = `/api/hosts/${agents[0].hostId}/tools`;
       const noInstall = await post(`${base}/kiro/install`);
       assert(noInstall.status === 400 || noInstall.status === 409, `kiro install: ${noInstall.status}`);
-      assert((await post(`${base}/kiro/update`)).status === 400, "kiro update is not something the hub can do");
+      // (Kiro and Grok update themselves now: not asked here, it would update the machine the tests run on.)
+      assert([400, 404, 409].includes((await post(`${base}/muse/update`)).status), "what the hub has no command for is refused");
       assert((await post(`${base}/not-a-tool/update`)).status === 404, "an unknown tool");
       assert((await post(`/api/hosts/h_nope/tools/codex/update`)).status === 409, "a host that is not connected");
       assert((await fetch(B + "/api/tools")).status === 401, "signed in only");

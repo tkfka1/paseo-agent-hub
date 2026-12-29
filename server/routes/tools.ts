@@ -7,6 +7,7 @@ import { paseoNotes, olderThan } from "../patchnotes.js";
 import { ToolJobs } from "../toolJobs.js";
 import { NpmLatest } from "../toolVersions.js";
 import { hostStatus, newRun, planFleet, type FleetRun } from "../fleet.js";
+import { nativeOf, NATIVE_TOOLS, type NativeCheck } from "../nativeTools.js";
 import { deleteLine, parseDeleteOutput } from "../mcodexDelete.js";
 import { failureReason, loginLine, loginOf, parseLoginOutput } from "../logins.js";
 import { TOOLS, buildRows, installCommand, toolOf, updateCommand, versionOf, type CheckResult, type HostProvider, type JobView, type ToolDef } from "../tools.js";
@@ -115,7 +116,23 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
   const checks = new Map<string, Map<string, CheckResult>>();
   /** The version of a wrapper's package on each host (the host reports the program inside it, not the package). */
   const packageVersions = new Map<string, Map<string, string>>();
+  /** What Kiro and Grok said about a newer version, per host (they are asked, not the host's Paseo). */
+  const nativeChecks = new Map<string, Map<string, NativeCheck>>();
   let checkedAt: string | null = null;
+
+  async function readNativeCheck(hostId: string, toolId: string): Promise<void> {
+    const native = nativeOf(toolId);
+    if (!native) return;
+    const conn = manager.connection(hostId);
+    try {
+      const r = await conn.runScript(conn.isWindows ? native.check : `${native.check} 2>&1`, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: 45_000, onOutput: () => undefined });
+      const mine = nativeChecks.get(hostId) ?? new Map<string, NativeCheck>();
+      mine.set(toolId, r.code === 0 ? native.parse(r.output) : { version: null, latest: null, available: null });
+      nativeChecks.set(hostId, mine);
+    } catch {
+      /* the host cannot answer now: the version stays as it was */
+    }
+  }
 
   /** Reads what version of a wrapper's package a host has, by asking it. */
   async function readPackageVersion(hostId: string, tool: ToolDef): Promise<void> {
@@ -155,7 +172,7 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
             ...base,
             running: manager.connection(h.id).runningAgents(),
             paseo: { version: info.version, latest, behind: olderThan(info.version, latest) },
-            tools: buildRows(info.providers, checks.get(h.id) ?? new Map(), npmLatest, jobs.latestOf(h.id), packageVersions.get(h.id) ?? new Map()),
+            tools: buildRows(info.providers, checks.get(h.id) ?? new Map(), npmLatest, jobs.latestOf(h.id), packageVersions.get(h.id) ?? new Map(), nativeChecks.get(h.id) ?? new Map()),
             error: null as string | null,
           };
         } catch (error) {
@@ -179,6 +196,8 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
       const next = new Map<string, CheckResult>();
       // A wrapper's version is its package's: asked of the host itself.
       for (const t of TOOLS.filter((x) => x.wrapper && providers.find((p) => p.provider === x.id)?.available)) await readPackageVersion(hostId, t);
+      // Kiro and Grok have no updater in Paseo: each is asked itself.
+      for (const t of NATIVE_TOOLS.filter((x) => providers.find((p) => p.provider === x.id)?.available)) await readNativeCheck(hostId, t.id);
       // The host's updater only knows the program inside a wrapper, so a wrapper is not asked.
       const todo = providers.filter((p) => p.available && p.canUpdate && !toolOf(p.provider)?.wrapper);
       const worker = async () => {
@@ -232,7 +251,17 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
       };
     } else {
       if (!p.available) throw Object.assign(new Error("설치되어 있지 않아 업데이트할 수 없습니다."), { statusCode: 409, code: "not_installed" });
-      if (p.canUpdate && !def?.wrapper) {
+      const native = nativeOf(tool);
+      if (native && !p.canUpdate) {
+        // Kiro, Grok: the tool updates itself.
+        run = async (output: (t: string) => void) => {
+          const r = await conn.runScript(conn.isWindows ? native.update : `${native.update} 2>&1`, { marker: `__HUB_${randomBytes(6).toString("hex")}__`, timeoutMs: INSTALL_MS, onOutput: output });
+          if (r.code !== 0) throw new Error(r.code === null ? "시간이 너무 오래 걸려 멈췄습니다. 호스트에서 확인해 주세요." : `업데이트하지 못했습니다 (종료 코드 ${r.code}). 아래 출력을 보세요.`);
+          await conn.refreshProviders().catch(() => undefined);
+          await readNativeCheck(hostId, tool);
+          return "업데이트했습니다.";
+        };
+      } else if (p.canUpdate && !def?.wrapper) {
         run = async (output: (t: string) => void) => {
           const message = await conn.updateProviderAndWait(tool, { timeoutMs: INSTALL_MS, onOutput: output });
           await conn.refreshProviders().catch(() => undefined);

@@ -41,7 +41,7 @@ test("the rows of a host: the tools the hub knows first, what is missing can be 
   assert.deepEqual([by.claude.update, by.claude.latest], ["current", "2.1.348"]);
   assert.deepEqual([by.pi.installed, by.pi.canInstall, by.pi.installLine], [false, true, "npm install -g @mariozechner/pi-coding-agent"]);
   assert.deepEqual([by["qwen-code"].update, by["qwen-code"].latest, by["qwen-code"].updateVia, by["qwen-code"].updateLine], ["available", "0.30.3", "npm", "npm install -g @qwen-code/qwen-code@latest"], "npm's newest when the host cannot say");
-  assert.deepEqual([by.kiro.canInstall, by.kiro.updateVia, by.kiro.docs], [false, null, null], "the hub cannot install or update what it has no command for");
+  assert.deepEqual([by.kiro.canInstall, by.kiro.updateVia, by.kiro.docs], [false, "native", null], "Kiro updates itself; the hub cannot install it");
   assert.deepEqual([by.grok.installed, by.grok.canInstall], [false, false]);
 });
 
@@ -326,4 +326,27 @@ test("deleting an mcodex account: one fixed program with the number and e-mail a
   assert.deepEqual(parseDeleteOutput("noise\n__MCODEX_DELETE__{\"ok\":true,\"deleted\":2,\"left\":1,\"backup\":\"/x.bak\"}\n"), { ok: true, deleted: 2, left: 1, backup: "/x.bak" });
   assert.deepEqual(parseDeleteOutput('__MCODEX_DELETE__{"ok":false,"error":"다릅니다"}'), { ok: false, error: "다릅니다" });
   assert.equal(parseDeleteOutput("node: command not found").ok, false);
+});
+
+test("Kiro and Grok say themselves whether there is a newer version", async () => {
+  const { parseGrokCheck, parseKiroCheck, nativeOf } = await import("../server/nativeTools.ts");
+  assert.deepEqual(parseGrokCheck('{"currentVersion":"1.0.116","latestVersion":"1.0.122","updateAvailable":true,"installer":"internal","channel":"stable","autoUpdate":true,"error":null}'), { version: "1.0.116", latest: "1.0.122", available: true });
+  assert.deepEqual(parseGrokCheck('{"currentVersion":"1.0.122","latestVersion":"1.0.122","updateAvailable":false,"error":null}'), { version: "1.0.122", latest: "1.0.122", available: false });
+  assert.deepEqual(parseGrokCheck('{"currentVersion":"1.0.116","latestVersion":null,"updateAvailable":false,"error":"network"}'), { version: "1.0.116", latest: null, available: null }, "an error is not \"up to date\"");
+  assert.deepEqual(parseGrokCheck("not json"), { version: null, latest: null, available: null });
+  assert.deepEqual(parseKiroCheck("Checking for updates...\nYou are on the current version (3.14.0)\n"), { version: "3.14.0", latest: "3.14.0", available: false });
+  assert.deepEqual(parseKiroCheck("Checking for updates...\nA new version is available: 3.15.2 (current 3.14.0)\n"), { version: "3.14.0", latest: "3.15.2", available: true });
+  assert.deepEqual(parseKiroCheck("Checking for updates...\nsomething unexpected"), { version: null, latest: null, available: null }, "what it does not understand is not \"up to date\"");
+  assert.deepEqual([nativeOf("grok")?.check, nativeOf("kiro")?.update, nativeOf("muse")], ["grok update --check --json", "kiro-cli update", undefined]);
+});
+
+test("Kiro and Grok rows: the tool's own answer decides the update, and it updates itself", () => {
+  const checks = new Map([["grok", { version: "1.0.116", latest: "1.0.122", available: true }], ["kiro", { version: "3.14.0", latest: "3.14.0", available: false }]]);
+  const rows = buildRows([p("grok", true, null, false), p("kiro", true, null, false), p("claude", true, "2.1.357", true)], new Map(), new Map(), new Map(), new Map(), checks);
+  const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+  assert.deepEqual([by.grok.version, by.grok.latest, by.grok.update, by.grok.updateVia, by.grok.updateLine], ["1.0.116", "1.0.122", "available", "native", "grok update"]);
+  assert.deepEqual([by.kiro.version, by.kiro.update, by.kiro.updateVia], ["3.14.0", "current", "native"]);
+  // Not asked yet (or no answer): no claim either way, as before.
+  const none = buildRows([p("grok", true)], new Map(), new Map(), new Map()).find((r) => r.id === "grok")!;
+  assert.deepEqual([none.update, none.latest], ["unknown", null]);
 });

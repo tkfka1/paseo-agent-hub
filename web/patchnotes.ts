@@ -12,6 +12,15 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.24.0",
+    date: "2026-12-29",
+    title: "Kiro와 Grok도 최신 버전 확인, 업데이트",
+    items: [
+      "Kiro와 Grok는 npm에도 Paseo 업데이터에도 없어서 지금까지 최신 버전을 알 수 없었습니다. 이제 각 프로그램이 스스로 알려 주는 명령(kiro-cli update --check, grok update --check)으로 확인하고, '업데이트' 버튼은 그 프로그램의 자체 업데이트를 호스트에서 실행합니다.",
+      "'새 버전 모두 업데이트'와 '모든 호스트 한 번에 업데이트'에도 이 둘이 포함됩니다.",
+    ],
+  },
+  {
     version: "0.23.4",
     date: "2026-12-26",
     title: "mCodex 계정 바로 삭제",
