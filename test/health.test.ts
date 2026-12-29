@@ -1,9 +1,14 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { createReadinessProbe, readiness, registerReadyzRoute } from "../server/health.ts";
 import type { Storage } from "../server/storage.ts";
 import { memoryStorage } from "./helpers.ts";
+
+// The probe's timers do not keep a process alive (right for the server, which has its own listener).
+// Node 22 ends a test run that has only those left while a hung read is still being waited for: hold it.
+const keepAlive = setInterval(() => undefined, 1000);
+after(() => clearInterval(keepAlive));
 
 const deferred = <T = void,>() => {
   let resolve!: (value: T) => void;

@@ -103,7 +103,8 @@ async function runCli(args: string[], env: Record<string, string> = {}) {
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, ["--import", "tsx", script, ...args], {
       cwd: root,
-      env: { ...process.env, ...env },
+      // Node 22 warns that node:sqlite is experimental (24 does not): the test is about what the CLI says.
+      env: { ...process.env, NODE_OPTIONS: "--disable-warning=ExperimentalWarning", ...env },
     });
     return { code: 0, stdout, stderr };
   } catch (error) {
