@@ -9,7 +9,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 # The data folder, owned by the app's user: a volume mounted on it starts out with the same owner.
 # (Copied, not made with RUN: this Dockerfile has no RUN steps.)
-COPY --chown=node:node docker/data /data
+COPY --chown=node:node docker/data-skel /data
 COPY --chown=node:node package.json ./
 COPY --chown=node:node prod-modules/node_modules ./node_modules
 COPY --chown=node:node dist-server ./dist-server
