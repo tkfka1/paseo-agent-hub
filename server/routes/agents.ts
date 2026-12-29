@@ -52,10 +52,20 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, uplo
   app.post("/api/hosts/:hostId/agents/:agentId/model", async (request) => {
     const { hostId, agentId } = request.params as Record<string, string>;
     const body = z.object({ modelId: z.string().min(1).max(200).optional(), thinkingOptionId: z.string().max(100).nullable().optional() }).parse(request.body);
+    const before = manager.connection(hostId).agents.get(agentId)?.model ?? null;
     await manager.controlAgent(hostId, agentId, {
       ...(body.modelId ? { model: body.modelId } : {}),
       ...(body.thinkingOptionId !== undefined ? { thinking: body.thinkingOptionId } : {}),
     });
+    // The host says "ok" even when the agent's session does not take the model (an old session that
+    // does not know a newer model): if nothing changed after a few seconds, say so instead of looking done.
+    if (body.modelId && body.modelId !== before) {
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        if ((manager.connection(hostId).agents.get(agentId)?.model ?? null) !== before) return { ok: true };
+      }
+      throw Object.assign(new Error("호스트가 모델을 바꾸지 못했습니다. 에이전트의 세션이 오래돼서 이 모델을 모르는 것일 수 있습니다. 더 보기(⋯) → 다시 로드를 한 뒤 다시 해 보세요."), { statusCode: 409, code: "model_not_applied" });
+    }
     return { ok: true };
   });
   app.post("/api/hosts/:hostId/agents/:agentId/queued/:id/promote", async (request) => {
