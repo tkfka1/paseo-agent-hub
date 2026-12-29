@@ -12,6 +12,15 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.24.2",
+    date: "2026-12-29",
+    title: "공개 이미지와 공개 CI",
+    items: [
+      "버전을 태그하면 GitHub가 테스트하고 amd64·arm64 이미지를 만들어 ghcr.io/tkfka1/paseo-agent-hub에 공개합니다. 누구나 docker run으로 같은 이미지를 실행할 수 있습니다.",
+      "풀 리퀘스트와 main 푸시마다 타입 검사, 단위 테스트(Node 22·24), 화면 테스트, 저장소 테스트(PostgreSQL·MySQL), 의존성 점검이 자동으로 돌아 결과가 PR에 표시됩니다.",
+    ],
+  },
+  {
     version: "0.24.1",
     date: "2026-12-29",
     title: "모델 변경이 안 먹으면 알려 줌",
