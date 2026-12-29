@@ -4,10 +4,10 @@
  * The checks themselves are in e2e/*.mjs by area; e2e/run.mjs runs them in order.
  */
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readdirSync, existsSync, writeFileSync, readFileSync, cpSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, readdirSync, existsSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
+import net, { createServer } from "node:net";
 import { chromium } from "playwright-core";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -143,10 +143,23 @@ if (hasPaseo) {
   const custom = cfg.agents?.providers;
   if (custom) for (const [id, def] of Object.entries(custom)) if (def && typeof def === "object" && "extends" in def && def.extends !== "acp") delete custom[id];
   writeFileSync(join(home, "config.json"), JSON.stringify(cfg));
-  if (existsSync(join(homedir(), ".paseo", "projects"))) cpSync(join(homedir(), ".paseo", "projects"), join(home, "projects"), { recursive: true });
+  // (The user's old ~/.paseo/projects files are not copied: a Paseo that has already moved them into its
+  // database crashes when a fresh home is given them again.)
   const daemon = spawn("paseo", ["daemon", "run", "--home", home], { cwd: tmpdir(), detached: true, stdio: "ignore", env: { ...process.env, PASEO_HOME: home, PASEO_LISTEN: `127.0.0.1:${dPort}`, PASEO_PASSWORD: "e2e-pw" } });
   children.push(daemon);
-  await sleep(6000);
+  // Wait until the daemon answers (a newer Paseo takes longer to start on a busy machine than a fixed pause).
+  const started = Date.now();
+  for (let i = 0; i < 60; i++) {
+    const up = await new Promise((res) => {
+      const s = net.connect({ host: "127.0.0.1", port: dPort, timeout: 800 }, () => (s.destroy(), res(true)));
+      s.on("error", () => res(false));
+      s.on("timeout", () => (s.destroy(), res(false)));
+    });
+    if (up) break;
+    await sleep(1000);
+  }
+  if (process.env.E2E_DEBUG) console.log(`  (daemon answered after ${Date.now() - started} ms)`);
+  await sleep(1500);
   const host = await api("POST", "/api/hosts", { label: "테스트", direct: { host: "127.0.0.1", port: dPort, password: "e2e-pw" } });
   await sleep(4000);
   // Providers report ready a little after the daemon starts.
