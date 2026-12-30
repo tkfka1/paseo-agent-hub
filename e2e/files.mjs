@@ -4,6 +4,32 @@ import { B, agents, assert, browser, check, storageState, token, work } from "./
 
 /** Pictures and files: images in replies, the files panel, photos made smaller before sending. Runs once per window size (desktop, desktop dark, phone) on the shared page `p`. */
 export default async function ({ p, w, h, label, dark }) {
+  if (agents.length && !dark && w > 900 && agents.length > 1) await check(`${label}: files on a message sit on their own row in a narrow pane, and a link in my message stays readable`, async () => {
+    const v = await browser.newPage({ storageState, viewport: { width: 1100, height: h } });
+    await v.route("**/timeline*", async (r) => {
+      const res = await r.fetch(); const j = await res.json();
+      j.entries = [...(j.entries ?? []), { timestamp: new Date().toISOString(), item: { type: "user_message", text: "이 링크 봐줘 https://example.com/a/b 그리고 [문서](https://example.com/doc)" } }];
+      return r.fulfill({ json: j });
+    });
+    const open = agents.slice(0, 2).map((a) => `${encodeURIComponent(a.hostId)}/${encodeURIComponent(a.agentId)}`).join(",");
+    await v.goto(B + `/#/?open=${open}`); await v.waitForSelector(".agent-page.pane .composer textarea", { timeout: 15_000 });
+    const pane = v.locator(".agent-page.pane").first();
+    for (const name of ["02 경력기술서-정한교.pdf", "01 이력서-정한교.pdf", "03 자기소개서-정한교.pdf"])
+      await pane.locator(".composer-attach input[type=file]").setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n") });
+    await pane.locator(".composer-file").nth(2).waitFor();
+    const m = await pane.evaluate((el) => {
+      const c = el.querySelector(".composer"), rect = (q) => el.querySelector(q).getBoundingClientRect();
+      const link = el.querySelector(".msg.user .bubble a"), bub = el.querySelector(".msg.user .bubble");
+      return { composer: c.getBoundingClientRect().width, files: rect(".composer-images").width, filesTop: rect(".composer-images").top, box: rect(".composer textarea").width, boxTop: rect(".composer textarea").top, send: rect(".composer-actions .button.primary").height,
+        link: link ? getComputedStyle(link).color : null, bubble: bub ? getComputedStyle(bub).backgroundColor : null, underline: link ? getComputedStyle(link).textDecorationLine : null };
+    });
+    if (process.env.E2E_SHOTS) await v.screenshot({ path: join(process.env.E2E_SHOTS, "pane-files.png") });
+    assert(m.files > m.composer * 0.9 && m.filesTop < m.boxTop, `files on a row above the box: ${JSON.stringify(m)}`);
+    assert(m.box > 120, `the message box keeps its width: ${JSON.stringify(m)}`);
+    assert(m.send < 50, `보내기 stays on one line: ${JSON.stringify(m)}`);
+    assert(m.link && m.link !== m.bubble && m.underline.includes("underline"), `a link in my message differs from the bubble: ${JSON.stringify(m)}`);
+    await v.close();
+  });
   if (agents.length) {
     if (agents.length && !dark && w > 900) await check(`${label}: an image in a reply shows, from the agent's folder only`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });

@@ -313,6 +313,8 @@ code.copyable.copied { background: color-mix(in srgb, var(--ok) 22%, transparent
 /* A message you sent: tap it for copy / send again / put in the box / rewind */
 .msg.user .user-bubble-wrap { max-width: 80%; }
 .msg.user .user-bubble-wrap .bubble { max-width: 100%; }
+/* Links in my own message: the bubble is the accent color, so a link in the accent color vanished. */
+.msg.user .bubble a, .msg.user .bubble a.md-link-internal { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; border-bottom: 0; word-break: break-all; }
 .bubble.tappable { cursor: pointer; transition: filter 0.12s; }
 /* The design system makes [role=button] unselectable; the words of a message must stay selectable (to copy part of them). */
 .bubble.tappable { -webkit-user-select: text; user-select: text; }
