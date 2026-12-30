@@ -17,6 +17,7 @@ export default async function ({ p, w, h, label, dark }) {
     for (const name of ["02 경력기술서-정한교.pdf", "01 이력서-정한교.pdf", "03 자기소개서-정한교.pdf"])
       await pane.locator(".composer-attach input[type=file]").setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n") });
     await pane.locator(".composer-file").nth(2).waitFor();
+    await pane.locator(".msg.user .bubble a").first().waitFor({ timeout: 15_000 });
     const m = await pane.evaluate((el) => {
       const c = el.querySelector(".composer"), rect = (q) => el.querySelector(q).getBoundingClientRect();
       const link = el.querySelector(".msg.user .bubble a"), bub = el.querySelector(".msg.user .bubble");
