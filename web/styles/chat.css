@@ -360,3 +360,4 @@ code.copyable.copied { background: color-mix(in srgb, var(--ok) 22%, transparent
 .side-chips .auto-accept-text, .side-chips .subagents-text { display: inline !important; }
 .side-chips .mode-chip { min-height: 36px; padding-inline: 12px; font-size: 13.5px; }
 .side-action.star-action .pane-icon { width: auto; height: auto; min-width: 0; min-height: 0; padding: 0; }
+.model-warn { color: var(--warn); font-weight: 700; }

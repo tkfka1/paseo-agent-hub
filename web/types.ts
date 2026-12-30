@@ -50,6 +50,7 @@ export interface Agent {
   title: string | null;
   provider: string;
   model: string | null;
+  runtimeModel?: string | null;
   status: string;
   cwd: string;
   workspaceId: string | null;

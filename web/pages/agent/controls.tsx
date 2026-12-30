@@ -7,6 +7,7 @@ import { type Agent, type ProviderInfo } from "../../types";
 import { providersChanged, useLive } from "../../live";
 import { older } from "../../modelHints";
 import { PaneIcon } from "../../components/PaneIcon";
+import { modelMismatch } from "../../../shared/modelMismatch";
 
 /** "⋯" menu: mode, stop the running turn, reload, archive. */
 export function AgentMenu({
@@ -364,6 +365,7 @@ export function ModelPicker({ agent }: { agent: Agent }) {
     void catalogOf(agent.hostId).catch(() => {});
   }, [agent.hostId]);
   const current = info?.models.find((m) => m.id === agent.model);
+  const mismatch = modelMismatch(agent.model, agent.runtimeModel);
   const btn = useRef<HTMLButtonElement>(null);
   useDismiss(open, [ref, menuRef], () => setOpen(false));
   useMenuKeys(open && !!info, menuRef, btn, () => setOpen(false));
@@ -377,8 +379,8 @@ export function ModelPicker({ agent }: { agent: Agent }) {
   };
   return (
     <span className="agent-menu model-picker" ref={ref}>
-      <button ref={btn} type="button" className="model-btn" title="모델 바꾸기" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {current?.label ?? agent.model ?? agent.provider} ▾
+      <button ref={btn} type="button" className="model-btn" title={mismatch ? `설정은 ${agent.model}인데 에이전트 세션은 ${agent.runtimeModel}(으)로 돌고 있습니다. 더 보기(⋯) → 다시 로드 후 다시 골라 보세요.` : "모델 바꾸기"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {current?.label ?? agent.model ?? agent.provider} ▾{mismatch ? <span className="model-warn" aria-hidden="true"> ⚠</span> : null}
       </button>
       {open ? createPortal(
         <div
@@ -388,6 +390,11 @@ export function ModelPicker({ agent }: { agent: Agent }) {
           style={pos ? { position: "fixed", top: pos.top, left: pos.left, right: "auto", maxHeight: `calc(100vh - ${pos.top + 12}px)` } : undefined}
         >
           <div className="agent-menu-label">모델</div>
+          {mismatch ? (
+            <div className="agent-menu-error small" role="alert">
+              설정은 {agent.model}인데 세션은 {agent.runtimeModel}(으)로 돌고 있습니다. 더 보기(⋯) → 다시 로드 후 다시 골라 보세요.
+            </div>
+          ) : null}
           {!info && !error ? <div className="muted small agent-menu-error">불러오는 중…</div> : null}
           {info && agent.model && !current ? (
             // The host no longer lists the model this agent runs on (e.g. a removed local model).

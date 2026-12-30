@@ -6,6 +6,7 @@ import { needsLogin, plain, quotaOf, toAgentView, toWorkspaceView, type AgentVie
 import { HeldStore, TurnStore, type HeldImages, type UploadedFile } from "./stores.js";
 import { MessageQueue, type QueueClient } from "./hostQueue.js";
 import * as ops from "./hostOps.js";
+import type { BrowserHosts } from "./browserHost.js";
 import type { HostRef, RawClient } from "./paseoShapes.js";
 
 type Any = Record<string, any>;
@@ -61,6 +62,7 @@ export class HostConnection {
     private readonly turns: TurnStore,
     /** Replaceable in tests, so a connection can be exercised without a daemon. */
     private readonly make: { client: typeof createHostClient; api: typeof createPaseoApi } = { client: createHostClient, api: createPaseoApi },
+    private readonly browserHosts: BrowserHosts | null = null,
   ) {
     this.queue = new MessageQueue(saved.id, {
       client: () => this.client as unknown as QueueClient | null,
@@ -144,6 +146,38 @@ export class HostConnection {
     this.providerTimer = setTimeout(() => void this.refreshProviders(), delay);
     this.providerTimer.unref();
   }
+  /** Paseo plugins installed on this host. A Paseo too old for plugins answers with `unsupported: true`. */
+  async plugins(): Promise<{ unsupported: boolean; plugins: Array<{ id: string; name: string | null; description: string | null; enabled: boolean; status: string; source: string | null; error: string | null }> }> {
+    const c = this.client as Any | null;
+    if (!c) throw ops.notConnected();
+    if (typeof c.listPlugins !== "function") return { unsupported: true, plugins: [] };
+    try {
+      const list = (await c.listPlugins()) as Any[];
+      return {
+        unsupported: false,
+        plugins: list.map((p) => ({ id: String(p.id), name: p.name ?? null, description: p.description ?? null, enabled: !!p.enabled, status: String(p.status ?? "disabled"), source: p.source ?? null, error: p.error ?? null })),
+      };
+    } catch (error) {
+      if (/unknown|unsupported|not supported|invalid.*type/i.test((error as Error).message)) return { unsupported: true, plugins: [] };
+      throw error;
+    }
+  }
+
+  async managePlugin(pluginId: string, action: "enable" | "disable" | "reload"): Promise<void> {
+    const c = this.client as Any | null;
+    if (!c) throw ops.notConnected();
+    if (action === "enable") await c.enablePlugin(pluginId);
+    else if (action === "disable") await c.disablePlugin(pluginId);
+    else await c.reloadPlugin(pluginId);
+  }
+
+  async pluginLogs(pluginId: string): Promise<Array<{ at: string; stream: string; message: string }>> {
+    const c = this.client as Any | null;
+    if (!c) throw ops.notConnected();
+    const logs = (await c.getPluginLogs(pluginId)) as Any[];
+    return logs.slice(-200).map((l) => ({ at: String(l.timestamp), stream: String(l.stream), message: String(l.message).slice(0, 2000) }));
+  }
+
   async refreshProviders(): Promise<{ notReady: string[] }> {
     let notReady: string[] = [];
     const api = this.api;
@@ -283,6 +317,7 @@ export class HostConnection {
       }
     });
     this.releases.push(unsubscribeStatus);
+    if (this.browserHosts) this.releases.push(this.browserHosts.attach(this.saved.id, client, this.saved.label || this.saved.id));
     try {
       const directoryReady = await this.observeDirectory(this.api, () => this.isCurrent(epoch, client));
       if (!directoryReady || disconnectedBeforeReady || !this.isCurrent(epoch, client)) {

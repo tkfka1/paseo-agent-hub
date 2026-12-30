@@ -197,6 +197,42 @@ export default async function ({ p, w, h, label, dark }) {
       assert(JSON.stringify(deleteCalls) === JSON.stringify([{ account: 2, email: "li***@***.cc" }]), `asked: ${JSON.stringify(deleteCalls)}`);
       await v.close();
     });
+    if (!dark) await check(`${label}: AI 도구: the hub browser line and the Paseo plugins of a host (on/off, reload, log)`, async () => {
+      const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+      const view = { checkedAt: new Date().toISOString(), hosts: [{ hostId: "h_a", label: "집", online: true, running: 0, error: null, paseo: null, tools: [] }] };
+      let plugins = [{ id: "zai-usage-source", name: "z.ai 사용량", description: "z.ai 사용량을 보여 줍니다", enabled: true, status: "running", source: "git", error: null }, { id: "broken", name: null, description: null, enabled: true, status: "failed", source: null, error: "시작하지 못했습니다" }];
+      const posts = [];
+      await v.route("**/api/tools", (r) => r.fulfill({ json: view }));
+      await v.route("**/api/tool-jobs", (r) => r.fulfill({ json: { jobs: [] } }));
+      await v.route("**/api/tools/fleet", (r) => r.fulfill({ json: { run: null } }));
+      await v.route("**/api/browser-host", (r) => r.fulfill({ json: { enabled: true, problem: null, tabs: 2, hosts: 1, allowPrivate: false } }));
+      await v.route("**/api/hosts/h_a/plugins/*/*", (r) => {
+        posts.push(new URL(r.request().url()).pathname.split("/").slice(-2).join("/"));
+        const [, action] = posts.at(-1).split("/");
+        plugins = plugins.map((p) => (p.id === "zai-usage-source" && action !== "reload" ? { ...p, enabled: action === "enable", status: action === "enable" ? "running" : "disabled" } : p));
+        r.fulfill({ json: { unsupported: false, plugins } });
+      });
+      await v.route("**/api/hosts/h_a/plugins/*/logs", (r) => r.fulfill({ json: { logs: [{ at: "2026-12-30T01:02:03.000Z", stream: "stdout", message: "Plugin ready" }] } }));
+      await v.route("**/api/hosts/h_a/plugins", (r) => r.fulfill({ json: { unsupported: false, plugins } }));
+      await v.goto(B + "/#/tools"); await v.waitForSelector(".browser-host");
+      const line = await v.locator(".browser-host").innerText();
+      assert(/켜짐/.test(line) && /열린 탭 2개/.test(line), `hub browser line: ${line}`);
+      await v.locator(".plugins-panel > summary").click();
+      await v.waitForSelector("[data-plugin='zai-usage-source']");
+      assert((await v.locator(".plugin-row").count()) === 2, "both plugins listed");
+      assert(/시작하지 못했습니다/.test(await v.locator("[data-plugin='broken']").innerText()), "a failed plugin shows why");
+      await v.locator("[data-plugin='zai-usage-source'] button", { hasText: "끄기" }).click();
+      await v.locator("[data-plugin='zai-usage-source'] button", { hasText: "켜기" }).waitFor();
+      assert(posts.at(-1) === "zai-usage-source/disable", `posted ${posts.at(-1)}`);
+      assert(/꺼짐/.test(await v.locator("[data-plugin='zai-usage-source']").innerText()), "shows off");
+      await v.locator("[data-plugin='zai-usage-source'] button", { hasText: "로그" }).click();
+      await v.waitForSelector(".plugin-log");
+      assert(/Plugin ready/.test(await v.locator(".plugin-log").innerText()), "log shown");
+      const overflow = await v.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+      assert(!overflow, "no sideways scroll");
+      if (process.env.E2E_SHOTS) await v.screenshot({ path: `${process.env.E2E_SHOTS}/plugins-${w}.png` });
+      await v.close();
+    });
     if (!dark) await check(`${label}: AI 도구: update of every host at once, with the table of what each host did, and the history`, async () => {
       const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
       const row = (id, label, over = {}) => ({ id, label, installed: true, version: "1.0.0", latest: "2.0.0", update: "available", updateVia: "daemon", canInstall: false, canLogin: false, note: null, installLine: null, updateLine: null, docs: null, job: null, ...over });

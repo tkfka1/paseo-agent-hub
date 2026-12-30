@@ -25,6 +25,19 @@ export async function hostsRoutes(app: FastifyInstance, ctx: Ctx): Promise<void>
     })
     .refine((v) => Boolean(v.connection) !== Boolean(v.direct), "connection 또는 direct 중 하나만 보내세요.");
   app.get("/api/hosts", async () => manager.hosts());
+  // Paseo plugins on a host: what is installed, turn one on or off, reload it, read its log.
+  const pluginId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,80}$/i);
+  app.get("/api/hosts/:hostId/plugins", async (request) => manager.connection((request.params as Record<string, string>).hostId!).plugins());
+  app.post("/api/hosts/:hostId/plugins/:pluginId/:action", async (request) => {
+    const params = z.object({ hostId: z.string().min(1).max(100), pluginId, action: z.enum(["enable", "disable", "reload"]) }).parse(request.params);
+    await manager.connection(params.hostId).managePlugin(params.pluginId, params.action);
+    recordAudit(audit, { action: `plugin.${params.action}`, actor: actorOf(request, auth), ip: request.ip, detail: { hostId: params.hostId, plugin: params.pluginId } });
+    return manager.connection(params.hostId).plugins();
+  });
+  app.get("/api/hosts/:hostId/plugins/:pluginId/logs", async (request) => {
+    const params = z.object({ hostId: z.string().min(1).max(100), pluginId }).parse(request.params);
+    return { logs: await manager.connection(params.hostId).pluginLogs(params.pluginId) };
+  });
   app.post("/api/hosts", async (request) => {
     const body = hostInput.parse(request.body);
     let connection = body.direct ? buildDirectConnection(body.direct) : body.connection!.trim();

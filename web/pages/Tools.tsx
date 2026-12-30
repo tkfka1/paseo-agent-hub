@@ -8,6 +8,8 @@ import { api, type HostTools, type McodexAccount, type ToolJob, type ToolRow, ty
 import { LoginPanel } from "../components/LoginPanel";
 import type { ProviderInfo } from "../types";
 import { FleetBar, ToolHistory } from "./tools/Fleet";
+import { BrowserHostLine } from "./tools/BrowserHost";
+import { PluginsPanel } from "./tools/Plugins";
 import { ModelHints } from "./tools/Hints";
 import { modelHints, type HintHost } from "../modelHints";
 
@@ -232,6 +234,8 @@ export function Tools({ focus }: { focus?: string } = {}) {
         </section>
       ))}
       {view && !view.hosts.length ? <p className="muted center">연결된 호스트가 없습니다.</p> : null}
+      <BrowserHostLine />
+      <PluginsPanel hosts={(view?.hosts ?? []).map((h) => ({ id: h.hostId, label: h.label, online: h.online }))} />
       <ToolHistory view={view} refresh={jobs.size + (view?.checkedAt ? 1 : 0)} />
       <p className="muted small tools-note">설치는 호스트에서 npm으로 합니다(호스트에 Node.js가 있어야 합니다). 한 호스트에서는 한 번에 하나씩 합니다.</p>
     </div>

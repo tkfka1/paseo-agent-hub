@@ -1,3 +1,4 @@
+import type { BrowserHosts } from "./browserHost.js";
 import { EventEmitter } from "node:events";
 import type { PaseoApi } from "@getpaseo/client";
 import { HostConnection } from "./hosts.js";
@@ -23,6 +24,8 @@ export class HostManager extends EventEmitter {
   constructor(
     private readonly store: HostStore,
     private readonly gate: RestoreGate = store.gate,
+    /** The hub's own headless browser, offered to every daemon it connects to (off unless HUB_BROWSER=1). */
+    readonly browserHosts: BrowserHosts | null = null,
   ) {
     super();
     this.setMaxListeners(0);
@@ -45,7 +48,7 @@ export class HostManager extends EventEmitter {
   }
 
   private spawn(saved: SavedHost): void {
-    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload), this.held, this.turns);
+    const connection = new HostConnection(saved, (event, payload) => this.emit(event, payload), this.held, this.turns, undefined, this.browserHosts);
     this.connections.set(saved.id, connection);
     connection.start();
   }

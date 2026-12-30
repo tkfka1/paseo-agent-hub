@@ -213,6 +213,8 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
   }
 
   app.get("/api/tools", async () => view());
+  // The hub's own headless browser, which agents on any connected host can use through Paseo's browser tools.
+  app.get("/api/browser-host", async () => manager.browserHosts?.status() ?? { enabled: false, problem: "꺼져 있습니다 (HUB_BROWSER=1로 켭니다)", tabs: 0, hosts: 0, allowPrivate: false });
   app.post("/api/tools/check", async (request) => {
     const { hostId } = z.object({ hostId: z.string().min(1).max(100).optional() }).parse(request.body ?? {});
     const online = manager.hosts().filter((h) => h.status === "online" && (!hostId || h.id === hostId));

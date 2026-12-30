@@ -98,6 +98,8 @@ export interface AgentView {
   title: string | null;
   provider: string;
   model: string | null;
+  /** The model the provider's own session reports it is running (can differ from `model`). */
+  runtimeModel: string | null;
   status: string;
   cwd: string;
   workspaceId: string | null;
@@ -155,6 +157,7 @@ export function toAgentView(hostId: string, agent: Any): AgentView {
     title: agent.title ?? null,
     provider: agent.provider,
     model: agent.model ?? null,
+    runtimeModel: agent.runtimeInfo?.model ?? null,
     status: agent.status,
     cwd: agent.cwd,
     workspaceId: agent.workspaceId ?? null,

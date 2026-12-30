@@ -50,6 +50,7 @@ import { auditRoutes } from "./routes/audit.js";
 import { HubSettingsStore } from "./settings.js";
 import { bindHostStatePersistence, RestoreGate } from "./restore.js";
 import { closeFastifyWithGrace } from "./shutdown.js";
+import { BrowserHosts, browserHostConfig, browserHostProblem } from "./browserHost.js";
 
 type Any = Record<string, any>;
 
@@ -91,6 +92,7 @@ function safeLog(level: "info" | "warn" | "error", message: string, extra?: Reco
 let storageRef: Storage | null = null;
 let managerRef: HostManager | null = null;
 let auditRef: AuditLog | null = null;
+let browserHostsRef: BrowserHosts | null = null;
 let localUsageRef: LocalUsage | null = null;
 let notifierRef: Notifier | null = null;
 let automationRef: Automation | null = null;
@@ -112,6 +114,7 @@ const shutdown = createShutdown({
     { name: "auto-approve", run: () => autoApproverRef?.stop() },
     { name: "auth", run: () => authRef?.stop() },
     { name: "hosts", run: () => managerRef?.stop() },
+    { name: "browser", run: () => browserHostsRef?.close() },
     { name: "host-metrics", run: () => reconcileHostMetrics([]) },
     { name: "audit", run: () => auditRef?.flushStrict() },
     { name: "storage", run: () => storageRef?.close() },
@@ -165,7 +168,11 @@ try {
   const audit = new AuditLog(storage, (msg, extra) => app.log.warn(extra ?? {}, msg));
   auditRef = audit;
   await audit.load();
-  const manager = new HostManager(new HostStore(storage, restoreGate, warn), restoreGate);
+  const browserConfig = browserHostConfig();
+  const browserHosts = browserConfig.enabled ? new BrowserHosts(browserConfig) : null;
+  browserHostsRef = browserHosts;
+  if (browserHosts) app.log.info({ problem: browserHostProblem(browserConfig) }, "hub browser host on");
+  const manager = new HostManager(new HostStore(storage, restoreGate, warn), restoreGate, browserHosts);
   managerRef = manager;
   manager.on("host", (host: Any) => trackHostMetrics(host));
   manager.on("host_rm", (payload: Any) => forgetHostMetrics(String(payload.hostId ?? "")));

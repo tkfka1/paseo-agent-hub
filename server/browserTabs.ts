@@ -1,0 +1,263 @@
+import { randomUUID } from "node:crypto";
+import { assertPublicUrl } from "./browserGuard.js";
+
+type Any = Record<string, any>;
+
+/** Commands the hub's browser answers. `upload` is left out on purpose: it would read files from the hub's own disk. */
+export const HUB_BROWSER_COMMANDS = [
+  "list_tabs", "new_tab", "snapshot", "click", "fill", "wait", "type", "keypress", "navigate", "back", "forward", "reload",
+  "screenshot", "select", "hover", "drag", "logs", "evaluate", "scroll", "resize", "close_tab",
+] as const;
+
+const MAX_TABS = 12;
+const SNAPSHOT_LIMIT = 60_000;
+const EVALUATE_LIMIT = 100_000;
+const ACTION_TIMEOUT_MS = 10_000;
+
+export class BrowserCommandError extends Error {
+  constructor(readonly code: string, message: string, readonly retryable = false) {
+    super(message);
+  }
+}
+
+interface Tab {
+  id: string;
+  page: Any;
+  workspaceId: string;
+  console: Any[];
+  network: Any[];
+  dialogs: Any[];
+}
+
+export interface BrowserOptions {
+  executablePath?: string;
+  allowPrivate?: boolean;
+  noSandbox?: boolean;
+}
+
+/** One headless Chromium shared by every daemon connection, started on first use and closed when idle. */
+export class HubBrowser {
+  private browser: Any | null = null;
+  private context: Any | null = null;
+  private starting: Promise<Any> | null = null;
+  private readonly tabs = new Map<string, Tab>();
+
+  constructor(private readonly options: BrowserOptions = {}) {}
+
+  get tabCount(): number {
+    return this.tabs.size;
+  }
+
+  private async ensure(): Promise<Any> {
+    if (this.context) return this.context;
+    this.starting ??= (async () => {
+      const { chromium } = (await import("playwright-core")) as Any;
+      const browser = await chromium.launch({
+        headless: true,
+        ...(this.options.executablePath ? { executablePath: this.options.executablePath } : {}),
+        ...(this.options.noSandbox ? { args: ["--no-sandbox"] } : {}),
+      });
+      browser.on("disconnected", () => {
+        this.browser = null;
+        this.context = null;
+        this.starting = null;
+        this.tabs.clear();
+      });
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false, serviceWorkers: "block" });
+      context.setDefaultTimeout(ACTION_TIMEOUT_MS);
+      // Every request (also redirects and sub-resources) goes through the same address check as the first one.
+      await context.route("**/*", async (route: Any) => {
+        try {
+          await assertPublicUrl(route.request().url(), this.options.allowPrivate);
+          await route.continue();
+        } catch {
+          await route.abort("blockedbyclient");
+        }
+      });
+      this.browser = browser;
+      this.context = context;
+      return context;
+    })();
+    try {
+      return await this.starting;
+    } catch (error) {
+      this.starting = null;
+      throw new BrowserCommandError("browser_unsupported", `허브 브라우저를 시작하지 못했습니다: ${(error as Error).message.split("\n")[0]}`);
+    }
+  }
+
+  async close(): Promise<void> {
+    const browser = this.browser;
+    this.browser = null;
+    this.context = null;
+    this.starting = null;
+    this.tabs.clear();
+    await browser?.close().catch(() => {});
+  }
+
+  private tab(id: string): Tab {
+    const tab = this.tabs.get(id);
+    if (!tab) throw new BrowserCommandError("browser_tab_not_found", "이 탭을 찾을 수 없습니다. browser_list_tabs로 다시 확인하세요.");
+    return tab;
+  }
+
+  private target(tab: Tab, ref: string): Any {
+    return tab.page.locator(`aria-ref=${ref.replace(/^@/, "")}`);
+  }
+
+  private async withDialogs(tab: Tab | null, run: () => Promise<Any>): Promise<{ result: Any; dialogs: Any[] }> {
+    const result = await run();
+    const dialogs = tab ? tab.dialogs.splice(0) : [];
+    return { result, dialogs };
+  }
+
+  /** Runs one command from the daemon and returns `{ result, dialogs }`, or throws a BrowserCommandError. */
+  async execute(command: Any, scope: { workspaceId?: string } = {}): Promise<{ result: Any; dialogs: Any[] }> {
+    const name = command.command as string;
+    const args = (command.args ?? {}) as Any;
+    try {
+      if (name === "list_tabs") {
+        const tabs = await Promise.all(
+          [...this.tabs.values()]
+            .filter((t) => !scope.workspaceId || t.workspaceId === scope.workspaceId)
+            .map(async (t) => ({
+              browserId: t.id,
+              workspaceId: t.workspaceId,
+              url: t.page.url(),
+              title: await t.page.title().catch(() => ""),
+              isActive: false,
+              isLoading: false,
+            })),
+        );
+        return { result: { command: name, tabs }, dialogs: [] };
+      }
+      if (name === "new_tab") {
+        if (this.tabs.size >= MAX_TABS) throw new BrowserCommandError("browser_denied", `탭은 ${MAX_TABS}개까지 열 수 있습니다.`);
+        if (args.url) await assertPublicUrl(args.url, this.options.allowPrivate).catch((e) => Promise.reject(new BrowserCommandError("browser_denied", e.message)));
+        const context = await this.ensure();
+        const page = await context.newPage();
+        const tab: Tab = { id: randomUUID(), page, workspaceId: scope.workspaceId ?? "hub", console: [], network: [], dialogs: [] };
+        this.tabs.set(tab.id, tab);
+        page.on("console", (m: Any) => {
+          tab.console.push({ level: m.type(), message: m.text().slice(0, 2000), timestamp: Date.now() });
+          if (tab.console.length > 200) tab.console.shift();
+        });
+        page.on("response", (r: Any) => {
+          tab.network.push({ url: r.url().slice(0, 500), method: r.request().method(), status: r.status(), startTime: Date.now(), duration: 0 });
+          if (tab.network.length > 200) tab.network.shift();
+        });
+        page.on("dialog", (d: Any) => {
+          tab.dialogs.push({ type: d.type(), message: d.message().slice(0, 1000), action: d.type() === "alert" ? "accepted" : "dismissed", timestamp: Date.now() });
+          void (d.type() === "alert" ? d.accept() : d.dismiss()).catch(() => {});
+        });
+        page.on("close", () => this.tabs.delete(tab.id));
+        if (args.url) await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 15_000 }).catch((e: Error) => {
+          if (/blockedbyclient/i.test(e.message)) throw new BrowserCommandError("browser_denied", "내부 주소는 열 수 없습니다.");
+          throw e;
+        });
+        return { result: { command: name, browserId: tab.id, workspaceId: tab.workspaceId, url: page.url() || args.url || "about:blank" }, dialogs: [] };
+      }
+      const tab = this.tab(args.browserId);
+      const { page } = tab;
+      const done = (result: Any) => this.withDialogs(tab, async () => ({ command: name, browserId: tab.id, ...result }));
+      switch (name) {
+        case "snapshot": {
+          let text: string = await page.ariaSnapshot({ mode: "ai", timeout: ACTION_TIMEOUT_MS });
+          const truncated = text.length > SNAPSHOT_LIMIT;
+          if (truncated) text = text.slice(0, SNAPSHOT_LIMIT);
+          return done({
+            workspaceId: tab.workspaceId, url: page.url(), title: await page.title().catch(() => ""), format: "aria-yaml", snapshot: text, truncated,
+            stats: { nodeCount: text.split("\n").length, refCount: (text.match(/\[ref=e\d+\]/g) ?? []).length, textLength: text.length },
+          });
+        }
+        case "click": {
+          const el = this.target(tab, args.ref);
+          const box = await el.boundingBox().catch(() => null);
+          await el.click({ button: args.button, clickCount: args.doubleClick ? 2 : 1, modifiers: args.modifiers });
+          return done({ ref: args.ref, ...(box ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) } : {}) });
+        }
+        case "fill":
+          await this.target(tab, args.ref).fill(args.value);
+          return done({ ref: args.ref });
+        case "type":
+          if (args.ref) await this.target(tab, args.ref).focus();
+          await page.keyboard.type(args.text);
+          return done({ ...(args.ref ? { ref: args.ref } : {}) });
+        case "keypress":
+          if (args.ref) await this.target(tab, args.ref).focus();
+          await page.keyboard.press(args.key);
+          return done({ key: args.key, ...(args.ref ? { ref: args.ref } : {}) });
+        case "wait": {
+          const timeout = args.timeoutMs ?? 5000;
+          if (args.text) await page.waitForFunction("(t) => document.body && document.body.innerText.includes(t)", args.text, { timeout });
+          else await page.waitForFunction("(u) => location.href.includes(u)", args.url, { timeout });
+          return done({ matched: args.text ? "text" : "url" });
+        }
+        case "navigate":
+          await assertPublicUrl(args.url, this.options.allowPrivate).catch((e) => Promise.reject(new BrowserCommandError("browser_denied", e.message)));
+          await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 15_000 });
+          return done({ url: page.url() });
+        case "back":
+          await page.goBack({ timeout: ACTION_TIMEOUT_MS });
+          return done({});
+        case "forward":
+          await page.goForward({ timeout: ACTION_TIMEOUT_MS });
+          return done({});
+        case "reload":
+          await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+          return done({});
+        case "screenshot": {
+          const png: Buffer = await page.screenshot({ fullPage: !!args.fullPage, type: "png" });
+          return done({ mimeType: "image/png", dataBase64: png.toString("base64"), width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
+        }
+        case "select":
+          await this.target(tab, args.ref).selectOption(args.value);
+          return done({ ref: args.ref, value: args.value });
+        case "hover":
+          await this.target(tab, args.ref).hover();
+          return done({ ref: args.ref });
+        case "drag":
+          await this.target(tab, args.sourceRef).dragTo(this.target(tab, args.targetRef));
+          return done({ sourceRef: args.sourceRef, targetRef: args.targetRef });
+        case "logs":
+          return done({ console: tab.console.slice(-args.maxEntries), network: tab.network.slice(-args.maxEntries) });
+        case "evaluate": {
+          // A function written as text is not called by Playwright, so call it here (with the element when a ref is given).
+          const raw = args.ref
+            ? await this.target(tab, args.ref).evaluate((el: any, fn: string) => (0, eval)(`(${fn})`)(el), args.function)
+            : await page.evaluate(`(${args.function})()`);
+          let json = JSON.stringify(raw === undefined ? null : raw) ?? "null";
+          const truncated = json.length > EVALUATE_LIMIT;
+          if (truncated) json = json.slice(0, EVALUATE_LIMIT);
+          return done({ resultJson: json, truncated });
+        }
+        case "scroll":
+          if (args.ref) await this.target(tab, args.ref).hover();
+          await page.mouse.wheel(args.deltaX, args.deltaY);
+          return done({ ...(args.ref ? { ref: args.ref } : {}), deltaX: args.deltaX, deltaY: args.deltaY });
+        case "resize":
+          await page.setViewportSize({ width: args.width, height: args.height });
+          return done({ width: args.width, height: args.height });
+        case "close_tab":
+          this.tabs.delete(tab.id);
+          await page.close();
+          return { result: { command: name, browserId: tab.id }, dialogs: [] };
+        default:
+          throw new BrowserCommandError("browser_unsupported", `허브 브라우저는 ${name} 명령을 지원하지 않습니다.`);
+      }
+    } catch (error) {
+      throw toCommandError(error);
+    }
+  }
+}
+
+function toCommandError(error: unknown): BrowserCommandError {
+  if (error instanceof BrowserCommandError) return error;
+  const message = (error as Error)?.message ?? String(error);
+  const first = message.split("\n")[0] ?? message;
+  if (/Timeout .*exceeded|timed out/i.test(message)) return new BrowserCommandError("browser_timeout", first, true);
+  if (/aria-ref|strict mode violation|no element|resolved to 0/i.test(message)) return new BrowserCommandError("browser_stale_ref", "이 요소를 찾을 수 없습니다. browser_snapshot으로 화면을 다시 읽으세요.", true);
+  if (/Target (page|closed)|has been closed/i.test(message)) return new BrowserCommandError("browser_tab_closed", "탭이 닫혔습니다.");
+  if (/blockedbyclient/i.test(message)) return new BrowserCommandError("browser_denied", "내부 주소는 열 수 없습니다.");
+  return new BrowserCommandError("browser_unknown_error", first.slice(0, 500));
+}

@@ -120,6 +120,10 @@ All settings are environment variables.
 | `HUB_SESSION_DAYS` | `30` | Login session lifetime |
 | `HUB_TRUST_PROXY` | off | Reverse proxy to trust: `true` or a comma-separated list of proxy addresses/CIDRs (for example `127.0.0.1` or `127.0.0.1,10.0.0.0/8`). Numeric hop counts are rejected at startup because Fastify ignores them. |
 | `HUB_PUBLIC_URL` | unset | Public origin browsers use, e.g. `https://hub.example.com`. Must be an http(s) origin only — no path, query, credentials or hash; surrounding whitespace, a single trailing slash, default port and trailing dot are normalized, and invalid values fail startup. Binds passkeys and restricts cross-origin Origin checks to this one origin (recommended behind a reverse proxy that does not preserve Host/port). |
+| `HUB_BROWSER` | off | `1` makes the hub a Paseo **browser host**: agents on any connected daemon can open pages in a headless Chromium run by the hub (the `browser_*` tools). Needs `playwright-core` and a Chromium on the hub's machine, which the published image does not include. |
+| `HUB_BROWSER_EXECUTABLE` | unset | Path to the Chromium (or chrome-headless-shell) the hub browser starts. |
+| `HUB_BROWSER_ALLOW_PRIVATE` | off | `1` lets the hub browser open loopback, private-network and cluster addresses. Off by default, so an agent cannot reach services next to the hub through it. |
+| `HUB_BROWSER_NO_SANDBOX` | off | `1` starts Chromium with `--no-sandbox`, for containers that cannot create a sandbox. |
 | `HUB_BACKUP_DIR` | unset | Write a daily JSON backup here (hosts with passwords, groups, memos). Keep the directory private. |
 | `HUB_BACKUP_S3_BUCKET` | unset | Also upload the daily backup to an S3-compatible bucket (AWS S3, OCI Object Storage, MinIO, R2). Set `HUB_BACKUP_S3_ACCESS_KEY` and `HUB_BACKUP_S3_SECRET_KEY`, and for non-AWS stores `HUB_BACKUP_S3_ENDPOINT` and `HUB_BACKUP_S3_REGION`. Objects go under `HUB_BACKUP_S3_PREFIX` (default `agent-hub/`). |
 | `HUB_BACKUP_KEEP` | `14` | Number of daily backups to keep in each target |
