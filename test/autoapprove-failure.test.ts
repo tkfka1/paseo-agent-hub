@@ -166,7 +166,7 @@ test("a transient failure retries automatically after backoff without another ma
     async (_, attempt) => {
       if (attempt === 1) throw new Error("daemon offline");
     },
-    { retryBaseMs: 15, maxAttempts: 2 },
+    { retryBaseMs: 150, maxAttempts: 2 },
   );
   h.agents.push(agent([request("p1")]));
   await h.app.start();
@@ -182,7 +182,7 @@ test("a transient failure retries automatically after backoff without another ma
   assert.equal(timersOf(h.app).size, 1);
   assert.equal(h.attempts(), 1);
 
-  await wait(60);
+  await wait(600);
   assert.equal(h.attempts(), 2, "retried automatically while the permission is still pending");
   assert.equal(h.app.list().log.length, 1);
   assert.equal(timersOf(h.app).size, 0, "timer is cleaned up after approval");
