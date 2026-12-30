@@ -110,6 +110,9 @@ export const api = {
   plugins: (hostId: string) => request<PluginsView>("GET", `/api/hosts/${encodeURIComponent(hostId)}/plugins`),
   pluginAction: (hostId: string, id: string, action: "enable" | "disable" | "reload") => request<PluginsView>("POST", `/api/hosts/${encodeURIComponent(hostId)}/plugins/${encodeURIComponent(id)}/${action}`, {}),
   pluginLogs: (hostId: string, id: string) => request<{ logs: Array<{ at: string; stream: string; message: string }> }>("GET", `/api/hosts/${encodeURIComponent(hostId)}/plugins/${encodeURIComponent(id)}/logs`),
+  browserTabs: () => request<{ tabs: BrowserTab[] }>("GET", "/api/browser/tabs"),
+  browserInput: (id: string, action: BrowserInput) => request<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/input`, action),
+  browserCloseTab: (id: string) => request<{ closed: boolean }>("DELETE", `/api/browser/tabs/${encodeURIComponent(id)}`),
   browserHost: () => request<BrowserHostView>("GET", "/api/browser-host"),
   checkTools: (hostId?: string) => request<ToolsView>("POST", "/api/tools/check", hostId ? { hostId } : {}),
   toolJobs: () => request<{ jobs: ToolJob[] }>("GET", "/api/tool-jobs"),
@@ -395,6 +398,16 @@ export type FleetRun = { id: string; startedAt: string; finishedAt: string | nul
 export type AuditEntry = { id: string; at: string; action: string; actor?: string; ip?: string; detail?: Record<string, unknown> };
 export type PluginItem = { id: string; name: string | null; description: string | null; enabled: boolean; status: string; source: string | null; error: string | null };
 export type PluginsView = { unsupported: boolean; plugins: PluginItem[] };
+export type BrowserTab = { browserId: string; hostId: string | null; hostLabel: string | null; agentId: string | null; agentTitle: string | null; workspaceId: string; url: string; title: string; openedAt: string; usedAt: string };
+export type BrowserInput =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; deltaY: number }
+  | { kind: "navigate"; url: string }
+  | { kind: "back" }
+  | { kind: "forward" }
+  | { kind: "reload" };
 export type BrowserHostView = { enabled: boolean; problem: string | null; tabs: number; hosts: number; allowPrivate: boolean; mode: "remote" | "local" };
 export type HostTools = { hostId: string; label: string; online: boolean; running: number; paseo: { version: string | null; latest: string | null; behind: boolean } | null; tools: ToolRow[]; error: string | null };
 export type ToolsView = { hosts: HostTools[]; checkedAt: string | null };

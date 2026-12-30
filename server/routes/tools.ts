@@ -214,6 +214,60 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
 
   app.get("/api/tools", async () => view());
   // The hub's own headless browser, which agents on any connected host can use through Paseo's browser tools.
+  // The hub browser's tabs on the hub's own 브라우저 screen: what agents opened, a picture of each, and using it by hand.
+  const browserOf = () => {
+    const b = manager.browserHosts;
+    if (!b || b.status().problem) throw Object.assign(new Error("허브 브라우저가 꺼져 있습니다."), { statusCode: 409, code: "browser_off" });
+    return b.browser;
+  };
+  const tabId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  const tabError = (e: unknown) => {
+    const c = (e as { code?: string }).code;
+    if (c === "browser_tab_not_found" || c === "browser_tab_closed") return Object.assign(e as Error, { statusCode: 404 });
+    if (c === "browser_denied") return Object.assign(e as Error, { statusCode: 403 });
+    return Object.assign(e as Error, { statusCode: 422 });
+  };
+  app.get("/api/browser/tabs", async () => {
+    const tabs = await browserOf().list();
+    const titleOf = (hostId: string | null, agentId: string | null) => {
+      if (!hostId || !agentId) return null;
+      const a = manager.agents().find((x) => x.hostId === hostId && x.id === agentId);
+      return a ? a.title ?? a.provider : null;
+    };
+    const label = (hostId: string | null) => manager.hosts().find((h) => h.id === hostId)?.label ?? null;
+    return { tabs: tabs.map((t) => ({ ...t, hostLabel: label(t.hostId), agentTitle: titleOf(t.hostId, t.agentId) })) };
+  });
+  app.get("/api/browser/tabs/:id/view", async (request, reply) => {
+    const id = tabId.parse((request.params as Record<string, string>).id);
+    const shot = await browserOf().view(id).catch((e) => Promise.reject(tabError(e)));
+    reply.header("content-type", "image/jpeg");
+    reply.header("cache-control", "no-store");
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("x-view-width", String(shot.width));
+    reply.header("x-view-height", String(shot.height));
+    return reply.send(shot.jpeg);
+  });
+  const tabInput = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("click"), x: z.number().min(0).max(10_000), y: z.number().min(0).max(100_000) }),
+    z.object({ kind: z.literal("type"), text: z.string().min(1).max(2000) }),
+    z.object({ kind: z.literal("key"), key: z.enum(["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]) }),
+    z.object({ kind: z.literal("scroll"), deltaY: z.number().min(-20_000).max(20_000) }),
+    z.object({ kind: z.literal("navigate"), url: z.string().min(1).max(2000) }),
+    z.object({ kind: z.literal("back") }),
+    z.object({ kind: z.literal("forward") }),
+    z.object({ kind: z.literal("reload") }),
+  ]);
+  app.post("/api/browser/tabs/:id/input", async (request) => {
+    const id = tabId.parse((request.params as Record<string, string>).id);
+    const action = tabInput.parse(request.body);
+    if (action.kind === "navigate" && !/^https?:\/\//i.test(action.url)) action.url = `https://${action.url}`;
+    await browserOf().input(id, action).catch((e) => Promise.reject(tabError(e)));
+    return { ok: true };
+  });
+  app.delete("/api/browser/tabs/:id", async (request) => {
+    const id = tabId.parse((request.params as Record<string, string>).id);
+    return { closed: await browserOf().closeTab(id) };
+  });
   app.get("/api/browser-host", async () => manager.browserHosts?.status() ?? { enabled: false, problem: "꺼져 있습니다 (HUB_BROWSER=1로 켭니다)", tabs: 0, hosts: 0, allowPrivate: false, mode: "local" });
   app.post("/api/tools/check", async (request) => {
     const { hostId } = z.object({ hostId: z.string().min(1).max(100).optional() }).parse(request.body ?? {});

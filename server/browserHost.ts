@@ -71,7 +71,7 @@ export class BrowserHosts {
       if (!id || seen.has(id)) return;
       seen.add(id);
       if (seen.size > 500) seen.delete(seen.values().next().value as string);
-      void this.answer(client, message);
+      void this.answer(client, message, hostId);
     };
     let release: (() => Promise<unknown>) | null = null;
     let stopRaw: (() => void) | null = null;
@@ -96,10 +96,10 @@ export class BrowserHosts {
     };
   }
 
-  private async answer(client: Any, request: Any): Promise<void> {
+  private async answer(client: Any, request: Any, hostId: string): Promise<void> {
     const requestId = request.requestId as string;
     try {
-      const { result, dialogs } = await this.browser.execute(request.command, { workspaceId: request.workspaceId });
+      const { result, dialogs } = await this.browser.execute(request.command, { workspaceId: request.workspaceId, agentId: request.agentId, hostId });
       client.sendBrowserAutomationExecuteResponse({
         type: "browser.automation.execute.response",
         payload: { requestId, ok: true, result, ...(dialogs.length ? { dialogs } : {}) },
@@ -119,6 +119,23 @@ export class BrowserHosts {
 
   async close(): Promise<void> {
     await this.browser.close();
+  }
+
+  /** Closes an agent's tabs when it is archived, removed or closed. Returns the function that stops it. */
+  follow(events: { on(event: string, fn: (payload: Any) => void): unknown; off(event: string, fn: (payload: Any) => void): unknown }): () => void {
+    const gone = (agentId: unknown) => {
+      if (typeof agentId === "string" && agentId) void this.browser.closeAgentTabs(agentId).catch(() => {});
+    };
+    const onRemoved = (p: Any) => gone(p?.agentId);
+    const onAgent = (a: Any) => {
+      if (a?.status === "closed" || a?.archivedAt) gone(a?.id);
+    };
+    events.on("agent_rm", onRemoved);
+    events.on("agent", onAgent);
+    return () => {
+      events.off("agent_rm", onRemoved);
+      events.off("agent", onAgent);
+    };
   }
 }
 

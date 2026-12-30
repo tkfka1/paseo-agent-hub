@@ -24,10 +24,41 @@ interface Tab {
   id: string;
   page: Any;
   workspaceId: string;
+  /** Who opened it, so the tab can be closed with its agent and shown on the hub's 브라우저 screen. */
+  agentId: string | null;
+  hostId: string | null;
+  openedAt: number;
+  usedAt: number;
   console: Any[];
   network: Any[];
   dialogs: Any[];
 }
+
+/** A tab as the hub's own screen shows it. */
+export interface TabView {
+  browserId: string;
+  hostId: string | null;
+  agentId: string | null;
+  workspaceId: string;
+  url: string;
+  title: string;
+  openedAt: string;
+  usedAt: string;
+}
+
+/** What a person does on the 브라우저 screen. */
+export type TabInput =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; deltaY: number }
+  | { kind: "navigate"; url: string }
+  | { kind: "back" }
+  | { kind: "forward" }
+  | { kind: "reload" };
+
+/** Tabs nobody used for this long are closed (an agent that forgot to close its tab). */
+export const IDLE_TAB_MS = 30 * 60_000;
 
 export interface BrowserOptions {
   /** A Playwright server (`playwright run-server`) to use instead of starting a Chromium here. */
@@ -44,7 +75,101 @@ export class HubBrowser {
   private starting: Promise<Any> | null = null;
   private readonly tabs = new Map<string, Tab>();
 
+  private sweeper: NodeJS.Timeout | null = null;
+
   constructor(private readonly options: BrowserOptions = {}) {}
+
+  /** The tabs, newest first, for the hub's 브라우저 screen. */
+  async list(): Promise<TabView[]> {
+    const tabs = await Promise.all(
+      [...this.tabs.values()].map(async (t) => ({
+        browserId: t.id,
+        hostId: t.hostId,
+        agentId: t.agentId,
+        workspaceId: t.workspaceId,
+        url: t.page.url(),
+        title: await t.page.title().catch(() => ""),
+        openedAt: new Date(t.openedAt).toISOString(),
+        usedAt: new Date(t.usedAt).toISOString(),
+      })),
+    );
+    return tabs.sort((a, b) => b.openedAt.localeCompare(a.openedAt));
+  }
+
+  /** A JPEG of what the tab shows now, and its viewport size (clicks are given in these pixels). */
+  async view(id: string): Promise<{ jpeg: Buffer; width: number; height: number }> {
+    const tab = this.tab(id);
+    const size = tab.page.viewportSize() ?? { width: 1280, height: 800 };
+    const jpeg: Buffer = await tab.page.screenshot({ type: "jpeg", quality: 70, timeout: ACTION_TIMEOUT_MS });
+    return { jpeg, width: size.width, height: size.height };
+  }
+
+  /** A person using the tab from the hub's screen. */
+  async input(id: string, action: TabInput): Promise<void> {
+    const tab = this.tab(id);
+    tab.usedAt = Date.now();
+    const { page } = tab;
+    try {
+      switch (action.kind) {
+        case "click":
+          await page.mouse.click(action.x, action.y);
+          break;
+        case "type":
+          await page.keyboard.type(action.text);
+          break;
+        case "key":
+          await page.keyboard.press(action.key);
+          break;
+        case "scroll":
+          await page.mouse.wheel(0, action.deltaY);
+          break;
+        case "navigate":
+          await assertPublicUrl(action.url, this.options.allowPrivate).catch((e) => Promise.reject(new BrowserCommandError("browser_denied", e.message)));
+          await page.goto(action.url, { waitUntil: "domcontentloaded", timeout: 15_000 });
+          break;
+        case "back":
+          await page.goBack({ timeout: ACTION_TIMEOUT_MS });
+          break;
+        case "forward":
+          await page.goForward({ timeout: ACTION_TIMEOUT_MS });
+          break;
+        case "reload":
+          await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+          break;
+      }
+    } catch (error) {
+      throw toCommandError(error);
+    }
+  }
+
+  async closeTab(id: string): Promise<boolean> {
+    const tab = this.tabs.get(id);
+    if (!tab) return false;
+    this.tabs.delete(id);
+    await tab.page.close().catch(() => {});
+    return true;
+  }
+
+  /** Closes the tabs an agent opened (it was archived or closed). Returns how many. */
+  async closeAgentTabs(agentId: string): Promise<number> {
+    const ids = [...this.tabs.values()].filter((t) => t.agentId === agentId).map((t) => t.id);
+    for (const id of ids) await this.closeTab(id);
+    return ids.length;
+  }
+
+  /** Closes tabs unused for IDLE_TAB_MS, and the browser itself when no tab is left. */
+  async sweep(now = Date.now()): Promise<number> {
+    const idle = [...this.tabs.values()].filter((t) => now - t.usedAt > IDLE_TAB_MS).map((t) => t.id);
+    for (const id of idle) await this.closeTab(id);
+    if (!this.tabs.size && this.browser) await this.close();
+    return idle.length;
+  }
+
+  private startSweeper(): void {
+    if (this.sweeper) return;
+    this.sweeper = setInterval(() => void this.sweep().catch(() => {}), 60_000);
+    this.sweeper.unref?.();
+  }
 
   get tabCount(): number {
     return this.tabs.size;
@@ -91,6 +216,8 @@ export class HubBrowser {
   }
 
   async close(): Promise<void> {
+    if (this.sweeper) clearInterval(this.sweeper);
+    this.sweeper = null;
     const browser = this.browser;
     this.browser = null;
     this.context = null;
@@ -101,6 +228,7 @@ export class HubBrowser {
 
   private tab(id: string): Tab {
     const tab = this.tabs.get(id);
+    if (tab) tab.usedAt = Date.now();
     if (!tab) throw new BrowserCommandError("browser_tab_not_found", "이 탭을 찾을 수 없습니다. browser_list_tabs로 다시 확인하세요.");
     return tab;
   }
@@ -116,7 +244,7 @@ export class HubBrowser {
   }
 
   /** Runs one command from the daemon and returns `{ result, dialogs }`, or throws a BrowserCommandError. */
-  async execute(command: Any, scope: { workspaceId?: string } = {}): Promise<{ result: Any; dialogs: Any[] }> {
+  async execute(command: Any, scope: { workspaceId?: string; agentId?: string; hostId?: string } = {}): Promise<{ result: Any; dialogs: Any[] }> {
     const name = command.command as string;
     const args = (command.args ?? {}) as Any;
     try {
@@ -140,7 +268,9 @@ export class HubBrowser {
         if (args.url) await assertPublicUrl(args.url, this.options.allowPrivate).catch((e) => Promise.reject(new BrowserCommandError("browser_denied", e.message)));
         const context = await this.ensure();
         const page = await context.newPage();
-        const tab: Tab = { id: randomUUID(), page, workspaceId: scope.workspaceId ?? "hub", console: [], network: [], dialogs: [] };
+        const now = Date.now();
+        const tab: Tab = { id: randomUUID(), page, workspaceId: scope.workspaceId ?? "hub", agentId: scope.agentId ?? null, hostId: scope.hostId ?? null, openedAt: now, usedAt: now, console: [], network: [], dialogs: [] };
+        this.startSweeper();
         this.tabs.set(tab.id, tab);
         page.on("console", (m: Any) => {
           tab.console.push({ level: m.type(), message: m.text().slice(0, 2000), timestamp: Date.now() });

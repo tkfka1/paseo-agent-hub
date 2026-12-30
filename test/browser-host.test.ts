@@ -147,3 +147,55 @@ test("a separate browser server: the hub connects to it instead of starting Chro
     web.close();
   }
 });
+
+test("an agent's tabs close with it; idle tabs close; a person can click, type and navigate", { skip: exe ? false : "no Chromium found" }, async () => {
+  const web = createServer((_req, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(`<title>입력</title><input id="q" style="position:absolute;left:10px;top:10px;width:300px;height:40px"><button id="b" style="position:absolute;left:10px;top:80px;width:120px;height:40px" onclick="document.title='눌림 '+document.getElementById('q').value">go</button>`);
+  });
+  await new Promise<void>((r) => web.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(web.address() as any).port}/`;
+  const b = new HubBrowser({ executablePath: exe!, noSandbox: true, allowPrivate: true });
+  const hosts = new BrowserHosts({ enabled: true, allowPrivate: true, noSandbox: true }, "agent-hub", b);
+  const { EventEmitter } = await import("node:events");
+  const manager = new EventEmitter();
+  const stop = hosts.follow(manager);
+  try {
+    const a1 = (await b.execute({ command: "new_tab", args: { url } }, { workspaceId: "w", agentId: "agent-1", hostId: "h1" })).result.browserId;
+    await b.execute({ command: "new_tab", args: { url } }, { workspaceId: "w", agentId: "agent-1", hostId: "h1" });
+    const a2 = (await b.execute({ command: "new_tab", args: { url } }, { workspaceId: "w", agentId: "agent-2", hostId: "h1" })).result.browserId;
+    const listed = await b.list();
+    assert.equal(listed.length, 3);
+    assert.equal(listed.find((t) => t.browserId === a1)?.agentId, "agent-1");
+    assert.equal(listed.find((t) => t.browserId === a1)?.hostId, "h1");
+
+    // A person uses agent-2's tab from the hub's screen.
+    await b.input(a2, { kind: "click", x: 50, y: 30 });
+    await b.input(a2, { kind: "type", text: "한글 ok" });
+    await b.input(a2, { kind: "click", x: 50, y: 100 });
+    assert.equal(JSON.parse((await b.execute({ command: "evaluate", args: { browserId: a2, function: "() => document.title" } })).result.resultJson), "눌림 한글 ok");
+    const shot = await b.view(a2);
+    assert.equal(shot.jpeg.subarray(0, 2).toString("hex"), "ffd8");
+    assert.equal(shot.width, 1280);
+    await assert.rejects(b.input(a2, { kind: "navigate", url: "http://169.254.169.254/" }), () => true);
+
+    // Archiving agent-1 closes its two tabs and leaves agent-2's.
+    manager.emit("agent_rm", { hostId: "h1", agentId: "agent-1" });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual((await b.list()).map((t) => t.agentId), ["agent-2"]);
+    // A closed agent too.
+    manager.emit("agent", { id: "agent-2", status: "closed" });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(b.tabCount, 0);
+
+    // A tab nobody used for 30 minutes is closed by the sweep.
+    const idle = (await b.execute({ command: "new_tab", args: {} }, { agentId: "agent-3" })).result.browserId;
+    assert.equal(await b.sweep(Date.now() + 29 * 60_000), 0);
+    assert.equal(await b.sweep(Date.now() + 31 * 60_000), 1);
+    assert.equal((await b.list()).some((t) => t.browserId === idle), false);
+  } finally {
+    stop();
+    await b.close();
+    web.close();
+  }
+});

@@ -174,6 +174,7 @@ try {
   if (browserHosts) app.log.info({ problem: browserHostProblem(browserConfig) }, "hub browser host on");
   const manager = new HostManager(new HostStore(storage, restoreGate, warn), restoreGate, browserHosts);
   managerRef = manager;
+  if (browserHosts) browserHosts.follow(manager);
   manager.on("host", (host: Any) => trackHostMetrics(host));
   manager.on("host_rm", (payload: Any) => forgetHostMetrics(String(payload.hostId ?? "")));
   const boards = new BoardStore(storage, restoreGate, warn);
