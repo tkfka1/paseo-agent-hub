@@ -237,6 +237,18 @@ export async function toolsRoutes(app: FastifyInstance, { manager, audit, auth, 
     const label = (hostId: string | null) => manager.hosts().find((h) => h.id === hostId)?.label ?? null;
     return { tabs: tabs.map((t) => ({ ...t, hostLabel: label(t.hostId), agentTitle: titleOf(t.hostId, t.agentId) })) };
   });
+  // A person opens a tab for an agent from its chat; the agent sees it in browser_list_tabs (same workspace).
+  app.post("/api/browser/tabs", async (request) => {
+    const body = z.object({ hostId: z.string().min(1).max(100), agentId: z.string().min(1).max(100), url: z.string().max(2000).optional() }).parse(request.body);
+    const agent = manager.agents().find((a) => a.hostId === body.hostId && a.id === body.agentId);
+    if (!agent) throw Object.assign(new Error("에이전트를 찾을 수 없습니다."), { statusCode: 404 });
+    let url = body.url?.trim() || undefined;
+    if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
+    const made = await browserOf()
+      .execute({ command: "new_tab", args: url ? { url } : {} }, { workspaceId: agent.workspaceId ?? "hub", agentId: agent.id, hostId: agent.hostId })
+      .catch((e) => Promise.reject(tabError(e)));
+    return { browserId: made.result.browserId as string };
+  });
   app.get("/api/browser/tabs/:id/view", async (request, reply) => {
     const id = tabId.parse((request.params as Record<string, string>).id);
     const shot = await browserOf().view(id).catch((e) => Promise.reject(tabError(e)));

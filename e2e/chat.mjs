@@ -296,4 +296,53 @@ export default async function ({ p, w, h, label, dark }) {
       assert((await p.locator(".msg.assistant").count()) >= before, "conversation lost");
     });
   }
+  if (agents.length && !dark) await check(`${label}: 🌐 in a chat shows the hub browser beside it like the terminal: the agent's tab live, a new tab, closing`, async () => {
+    const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+    const a = agents[0];
+    const jpeg = Buffer.from((await v.evaluate(() => { const c = document.createElement("canvas"); c.width = 1280; c.height = 800; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 1280, 800); x.fillStyle = "#111"; x.font = "64px sans-serif"; x.fillText("Example Domain", 80, 160); return c.toDataURL("image/jpeg", 0.8); })).split(",")[1], "base64");
+    const id1 = "1f7615f0-d301-4b05-930b-12bf0851bba4", id2 = "2a7615f0-d301-4b05-930b-12bf0851bba4";
+    const tab = (browserId, title, agentId) => ({ browserId, hostId: a.hostId, hostLabel: "테스트", agentId, agentTitle: null, workspaceId: "w-other", url: "https://example.com/", title, openedAt: new Date().toISOString(), usedAt: new Date().toISOString() });
+    let tabs = [tab(id1, "Example Domain", a.agentId), tab("3b7615f0-d301-4b05-930b-12bf0851bba4", "남의 탭", "someone-else")];
+    let opened = null;
+    await v.route("**/api/browser-host", (r) => r.fulfill({ json: { enabled: true, problem: null, tabs: tabs.length, hosts: 1, allowPrivate: false, mode: "remote" } }));
+    await v.route("**/api/browser/tabs", (r) => {
+      if (r.request().method() === "POST") { opened = r.request().postDataJSON(); tabs = [tab(id2, "새 탭", a.agentId), ...tabs]; return r.fulfill({ json: { browserId: id2 } }); }
+      return r.fulfill({ json: { tabs } });
+    });
+    await v.route("**/api/browser/tabs/*/view*", (r) => r.fulfill({ body: jpeg, contentType: "image/jpeg" }));
+    await v.route("**/api/browser/tabs/*/input", (r) => r.fulfill({ json: { ok: true } }));
+    await v.route(`**/api/browser/tabs/${id2}`, (r) => { tabs = tabs.filter((t) => t.browserId !== id2); return r.fulfill({ json: { closed: true } }); });
+    await v.goto(B + `/#/agent/${a.hostId}/${a.agentId}`); await v.waitForSelector(".composer textarea");
+    if (w > 900) {
+      const btn = v.locator(".pane-actions button[aria-label='브라우저']");
+      await btn.waitFor();
+      assert(/1/.test(await btn.innerText()), "the button counts this agent's tab only");
+      await btn.click();
+    } else {
+      await v.locator(".agent-more-phone").click();
+      await v.locator(".side-action", { hasText: "브라우저" }).click();
+    }
+    await v.waitForSelector("[data-browser-panel] .browser-shot");
+    await v.waitForFunction(() => document.querySelector("[data-browser-panel] .browser-shot")?.naturalWidth === 1280);
+    assert(!(await v.locator("[data-browser-panel]").innerText()).includes("남의 탭"), "another agent's tab is not shown");
+    const chatShown = await v.locator(".agent-body > .timeline").isVisible();
+    if (w > 900) assert(chatShown, "the chat stays beside it on a computer");
+    else assert(!chatShown && !(await v.locator(".agent-page > .composer").isVisible()), "on a phone the browser takes the chat's place");
+    const shot = await v.locator("[data-browser-panel] .browser-shot").boundingBox();
+    assert(shot.width > 200 && shot.x >= 0 && shot.x + shot.width <= w + 1, `picture fits: ${JSON.stringify(shot)}`);
+    await v.locator("[data-browser-panel] input[aria-label='새 탭 주소']").fill("example.org");
+    await v.locator("[data-browser-panel] button", { hasText: "새 탭" }).click();
+    await v.waitForSelector("[data-browser-panel] .browser-side-tabs");
+    assert(opened && opened.agentId === a.agentId && opened.hostId === a.hostId && opened.url === "example.org", JSON.stringify(opened));
+    assert(/새 탭/.test(await v.locator("[data-browser-panel] .browser-side-tabs .chip.on").innerText()), "the new tab is shown");
+    const overflow = await v.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+    assert(!overflow, "no sideways scroll");
+    if (process.env.E2E_SHOTS) await v.screenshot({ path: `${process.env.E2E_SHOTS}/chat-browser-${w}.png` });
+    await v.locator("[data-browser-panel] .browser-view button", { hasText: "탭 닫기" }).click();
+    await v.waitForFunction(() => !document.querySelector("[data-browser-panel] .browser-side-tabs"));
+    await v.locator(w > 900 ? ".pane-actions button[aria-label='브라우저']" : ".agent-head button[aria-label='브라우저']").click();
+    await v.waitForSelector("[data-browser-panel]", { state: "detached" });
+    assert(await v.locator(".agent-body > .timeline").isVisible(), "back to the chat");
+    await v.close();
+  });
 }

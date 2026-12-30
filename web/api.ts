@@ -110,6 +110,7 @@ export const api = {
   plugins: (hostId: string) => request<PluginsView>("GET", `/api/hosts/${encodeURIComponent(hostId)}/plugins`),
   pluginAction: (hostId: string, id: string, action: "enable" | "disable" | "reload") => request<PluginsView>("POST", `/api/hosts/${encodeURIComponent(hostId)}/plugins/${encodeURIComponent(id)}/${action}`, {}),
   pluginLogs: (hostId: string, id: string) => request<{ logs: Array<{ at: string; stream: string; message: string }> }>("GET", `/api/hosts/${encodeURIComponent(hostId)}/plugins/${encodeURIComponent(id)}/logs`),
+  browserOpenTab: (hostId: string, agentId: string, url?: string) => request<{ browserId: string }>("POST", "/api/browser/tabs", { hostId, agentId, ...(url ? { url } : {}) }),
   browserTabs: () => request<{ tabs: BrowserTab[] }>("GET", "/api/browser/tabs"),
   browserInput: (id: string, action: BrowserInput) => request<{ ok: boolean }>("POST", `/api/browser/tabs/${encodeURIComponent(id)}/input`, action),
   browserCloseTab: (id: string) => request<{ closed: boolean }>("DELETE", `/api/browser/tabs/${encodeURIComponent(id)}`),

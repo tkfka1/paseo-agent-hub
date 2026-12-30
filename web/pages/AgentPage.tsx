@@ -24,6 +24,7 @@ import { lazyNamed } from "../lazy";
 /** xterm.js is large; it loads the first time a terminal opens. */
 const TerminalPanel = lazyNamed<{ hostId: string; workspaceId: string }>(() => import("../components/TerminalPanel"), "TerminalPanel");
 import { TerminalCount, useCloseTerminal } from "../terminals";
+import { BrowserPanel, useAgentTabCount } from "../components/BrowserPanel";
 import { AgentTitle, NoteBar, TurnTime, Unarchive } from "./agent/header";
 
 /**
@@ -79,17 +80,20 @@ export function AgentPage({
   const [loading, setLoading] = useState(!cached);
   const [showTerminal, setShowTerminalRaw] = useState(false);
   const [showFiles, setShowFilesRaw] = useState(false);
+  const [showBrowser, setShowBrowserRaw] = useState(false);
   // In the split view, files and terminal open as panes of their own beside the chat.
   const filesOpen = variant === "pane" && isOpen({ hostId, agentId, tool: "files" });
   const termOpen = variant === "pane" && isOpen({ hostId, agentId, tool: "term" });
   // One side panel at a time: files or terminal.
-  const setShowTerminal = (v: boolean) => (setShowTerminalRaw(v), v && setShowFilesRaw(false), setTermBehind(false));
+  const setShowTerminal = (v: boolean) => (setShowTerminalRaw(v), v && (setShowFilesRaw(false), setShowBrowserRaw(false)), setTermBehind(false));
   // A phone has no room for the chat and a terminal at once: the terminal takes the chat's place, and
   // the terminal button switches between the two. Going back to the chat only hides the terminal.
   const phone = useMedia("(max-width: 699.98px)") && variant !== "pane";
   const [termBehind, setTermBehind] = useState(false);
   const termFull = phone && showTerminal && !termBehind;
-  const setShowFiles = (v: boolean) => (setShowFilesRaw(v), v && setShowTerminalRaw(false));
+  const setShowFiles = (v: boolean) => (setShowFilesRaw(v), v && (setShowTerminalRaw(false), setShowBrowserRaw(false)));
+  // The hub browser beside the chat, like files: one side panel at a time.
+  const setShowBrowser = (v: boolean) => (setShowBrowserRaw(v), v && (setShowTerminalRaw(false), setShowFilesRaw(false)));
   const closeTerm = useCloseTerminal(hostId, agent?.workspaceId, () => {
     if (variant === "pane" && termOpen) location.hash = toolHref({ hostId, agentId }, "term").replace(/^#?/, "#");
     else setShowTerminal(false);
@@ -213,6 +217,21 @@ export function AgentPage({
       <TerminalCount hostId={hostId} workspaceId={agent.workspaceId} />
     </button>
   ) : null;
+  const browserTabs = useAgentTabCount(hostId, agentId, agent?.workspaceId ?? null);
+  const browserButton =
+    agent && (browserTabs.on || showBrowser) ? (
+      <button
+        type="button"
+        className={`pane-icon ${showBrowser ? "on" : ""}`}
+        title={showBrowser ? "브라우저 닫기" : browserTabs.count ? `브라우저 (탭 ${browserTabs.count}개)` : "브라우저"}
+        aria-label="브라우저"
+        aria-pressed={showBrowser}
+        onClick={() => setShowBrowser(!showBrowser)}
+      >
+        <PaneIcon name="globe" />
+        {browserTabs.count ? <span className="term-count" aria-label={`열린 탭 ${browserTabs.count}개`}>{browserTabs.count}</span> : null}
+      </button>
+    ) : null;
   const archived = () => (variant === "pane" ? (location.hash = closeHref ?? href({ page: "dashboard" })) : navigate({ page: "dashboard" }));
   const shown = useMemo(() => shownImages(rows), [rows]);
   // Images in replies load from this agent's working folder.
@@ -220,7 +239,7 @@ export function AgentPage({
   return (
     <AgentCtx.Provider value={ctxValue}>
     <ImageSource.Provider value={imageSource}>
-    <div className={`agent-page ${variant}${termFull ? " term-full" : phone && showTerminal ? " term-behind" : ""}`}>
+    <div className={`agent-page ${variant}${termFull ? " term-full" : phone && showTerminal ? " term-behind" : ""}${phone && showBrowser ? " browser-full" : ""}`}>
       <header className="agent-head">
         {variant === "page" ? (
           <a className="back" href={backHref({ hostId, agentId })} aria-label="목록으로">
@@ -251,6 +270,7 @@ export function AgentPage({
           <>
             {/* While the terminal is open it stays one tap away, to go back to the chat. */}
             {showTerminal ? termButton : null}
+            {showBrowser ? browserButton : null}
             <AgentSideSheet
               hostId={hostId}
               agentId={agentId}
@@ -260,6 +280,7 @@ export function AgentPage({
               actions={[
                 { key: "memo", label: "메모", icon: <PaneIcon name="memo" size={20} />, on: !!noteOf(boards, hostId, agentId), run: () => setNoteEditing(true) },
                 { key: "files", label: "파일", icon: <PaneIcon name="folder" size={20} />, on: showFiles, run: () => setShowFiles(!showFiles) },
+                ...(browserTabs.on || showBrowser ? [{ key: "browser", label: browserTabs.count ? `브라우저 ${browserTabs.count}` : "브라우저", icon: <PaneIcon name="globe" size={20} />, on: showBrowser, run: () => setShowBrowser(!showBrowser) }] : []),
                 ...(agent.workspaceId ? [{ key: "term", label: termFull ? "채팅으로" : "터미널", icon: <PaneIcon name="terminal" size={20} />, on: termFull, run: toggleTerminal }] : []),
               ]}
             />
@@ -307,6 +328,7 @@ export function AgentPage({
               termButton
             )
           ) : null}
+          {browserButton}
           {agent ? <StarButton hostId={hostId} agentId={agentId} on={(boards.favorites ?? []).includes(`${hostId}:${agentId}`)} /> : null}
           {agent ? (
             <AgentMenu
@@ -341,7 +363,7 @@ export function AgentPage({
         setEditing={setNoteEditing}
       />
 
-      <div className={`agent-body ${(showTerminal && !phone) || showFiles ? "split" : ""}`}>
+      <div className={`agent-body ${(showTerminal && !phone) || showFiles || showBrowser ? "split" : ""}`}>
         <div
           ref={(el) => {
             timelineRef.current = el;
@@ -380,6 +402,7 @@ export function AgentPage({
         </div>
         {showTerminal && agent?.workspaceId ? <TerminalPanel hostId={hostId} workspaceId={agent.workspaceId} /> : null}
         {showFiles && agent ? <FilesPanel hostId={hostId} agentId={agentId} onClose={() => setShowFiles(false)} /> : null}
+        {showBrowser && agent ? <BrowserPanel hostId={hostId} agentId={agentId} workspaceId={agent.workspaceId ?? null} onClose={() => setShowBrowser(false)} /> : null}
       </div>
 
       {agent?.pendingPermissions.map((request) => (
