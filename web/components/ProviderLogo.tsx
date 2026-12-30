@@ -6,7 +6,7 @@
 const MARKS: Record<string, { file: string; mono?: boolean }> = {
   claude: { file: "claude" },
   codex: { file: "codex" },
-  mcodex: { file: "codex" },
+  mcodex: { file: "mcodex" },
   openai: { file: "openai", mono: true },
   kiro: { file: "kiro" },
   opencode: { file: "opencode", mono: true },

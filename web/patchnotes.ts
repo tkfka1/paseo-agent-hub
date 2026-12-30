@@ -12,6 +12,14 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.24.3",
+    date: "2026-12-30",
+    title: "mCodex 로고 구분",
+    items: [
+      "mCodex의 로고에 오른쪽 아래 보라색 M 배지를 달아 Codex와 한눈에 구분됩니다.",
+    ],
+  },
+  {
     version: "0.24.2",
     date: "2026-12-29",
     title: "공개 이미지와 공개 CI",
