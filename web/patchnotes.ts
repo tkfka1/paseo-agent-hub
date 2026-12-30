@@ -12,6 +12,15 @@ interface HubNote {
 
 export const HUB_NOTES: HubNote[] = [
   {
+    version: "0.25.1",
+    date: "2026-12-31",
+    title: "허브 브라우저를 별도 서버로",
+    items: [
+      "허브 브라우저를 허브와 따로 도는 브라우저 서버(공개 이미지 paseo-agent-hub-browser)에 연결해서 쓸 수 있습니다(HUB_BROWSER_WS). 에이전트가 여는 웹페이지가 허브의 비밀 값과 같은 곳에서 실행되지 않습니다.",
+      "AI 도구 화면에 허브 브라우저가 별도 서버에 연결됐는지 표시됩니다.",
+    ],
+  },
+  {
     version: "0.25.0",
     date: "2026-12-30",
     title: "모델 불일치 경고, 허브 브라우저, 플러그인",

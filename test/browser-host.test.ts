@@ -130,6 +130,8 @@ test("a separate browser server: the hub connects to it instead of starting Chro
   try {
     assert.equal(browserHostConfig({ HUB_BROWSER_WS: "ws://browser:3000/x" }).enabled, true, "HUB_BROWSER_WS alone turns it on");
     assert.match(browserHostProblem(browserHostConfig({ HUB_BROWSER_WS: "http://nope" })) ?? "", /ws:\/\//);
+    assert.equal(browserHostConfig({ HUB_BROWSER_WS: "ws://browser:3000/", HUB_BROWSER_WS_PATH: "/abc" }).wsEndpoint, "ws://browser:3000/abc");
+    assert.equal(browserHostConfig({ HUB_BROWSER_WS: "ws://browser:3000/x" }).wsEndpoint, "ws://browser:3000/x");
     assert.equal(browserHostProblem(browserHostConfig({ HUB_BROWSER_WS: "ws://browser:3000/x" })), null);
     const made = await hub.execute({ command: "new_tab", args: { url } }, { workspaceId: "w" });
     const snap = (await hub.execute({ command: "snapshot", args: { browserId: made.result.browserId } })).result;

@@ -16,7 +16,10 @@ export interface BrowserHostConfig {
 /** HUB_BROWSER=1 turns the hub's own headless browser on; HUB_BROWSER_EXECUTABLE points at a Chromium. */
 export function browserHostConfig(env: NodeJS.ProcessEnv = process.env): BrowserHostConfig {
   const executablePath = env.HUB_BROWSER_EXECUTABLE?.trim() || undefined;
-  const wsEndpoint = env.HUB_BROWSER_WS?.trim() || undefined;
+  // The address and its secret path can come apart (the path is kept in a secret of its own).
+  const base = env.HUB_BROWSER_WS?.trim().replace(/\/+$/, "");
+  const secretPath = env.HUB_BROWSER_WS_PATH?.trim().replace(/^\/+/, "");
+  const wsEndpoint = base ? (secretPath ? `${base}/${secretPath}` : base) : undefined;
   return {
     enabled: env.HUB_BROWSER === "1" || env.HUB_BROWSER === "true" || Boolean(wsEndpoint),
     ...(wsEndpoint ? { wsEndpoint } : {}),
