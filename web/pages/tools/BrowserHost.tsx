@@ -21,7 +21,7 @@ export function BrowserHostLine() {
       <strong>허브 브라우저</strong>{" "}
       {on ? (
         <>
-          켜짐 · 연결된 호스트 {view.hosts}곳 · 열린 탭 {view.tabs}개{view.allowPrivate ? " · 내부 주소 허용" : ""}
+          켜짐{view.mode === "remote" ? " (별도 브라우저 서버)" : ""} · 연결된 호스트 {view.hosts}곳 · 열린 탭 {view.tabs}개{view.allowPrivate ? " · 내부 주소 허용" : ""}
         </>
       ) : (
         view.problem ?? "꺼져 있습니다"

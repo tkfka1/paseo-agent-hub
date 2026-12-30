@@ -395,7 +395,7 @@ export type FleetRun = { id: string; startedAt: string; finishedAt: string | nul
 export type AuditEntry = { id: string; at: string; action: string; actor?: string; ip?: string; detail?: Record<string, unknown> };
 export type PluginItem = { id: string; name: string | null; description: string | null; enabled: boolean; status: string; source: string | null; error: string | null };
 export type PluginsView = { unsupported: boolean; plugins: PluginItem[] };
-export type BrowserHostView = { enabled: boolean; problem: string | null; tabs: number; hosts: number; allowPrivate: boolean };
+export type BrowserHostView = { enabled: boolean; problem: string | null; tabs: number; hosts: number; allowPrivate: boolean; mode: "remote" | "local" };
 export type HostTools = { hostId: string; label: string; online: boolean; running: number; paseo: { version: string | null; latest: string | null; behind: boolean } | null; tools: ToolRow[]; error: string | null };
 export type ToolsView = { hosts: HostTools[]; checkedAt: string | null };
 

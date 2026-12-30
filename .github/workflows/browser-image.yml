@@ -1,0 +1,113 @@
+# Builds the browser server image the hub can drive (see Dockerfile.browser):
+#   ghcr.io/tkfka1/paseo-agent-hub-browser:pw-<playwright version>
+# The library inside must be the same version as `playwright-core` in package.json, so the tag says which.
+# It runs when the Dockerfile, this file or the playwright-core version changes on main, or by hand
+# (Actions → Browser image → Run workflow; ticking "publish" pushes the image).
+name: Browser image
+
+on:
+  push:
+    branches: [main]
+    paths: ["Dockerfile.browser", ".github/workflows/browser-image.yml", "package.json"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Push the image"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}-browser
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: The library version the hub uses
+        id: pw
+        run: |
+          version=$(node -p "require('./package.json').dependencies['playwright-core'].replace(/^[^0-9]*/, '')")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p browser-server
+          (cd browser-server && npm init -y >/dev/null && npm install --omit=dev --ignore-scripts --no-audit --no-fund "playwright-core@$version")
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Does the server start, and can the library connect and open a page? (amd64, nothing pushed.)
+      - name: Build for the smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.browser
+          build-args: PLAYWRIGHT_VERSION=${{ steps.pw.outputs.version }}
+          load: true
+          push: false
+          tags: browser-smoke:test
+      - name: Smoke test
+        run: |
+          docker run -d --name browser-smoke -e BROWSER_PATH=smoke-secret -p 3000:3000 browser-smoke:test
+          for i in $(seq 1 30); do docker logs browser-smoke 2>&1 | grep -q "Listening" && break; sleep 1; done
+          docker logs browser-smoke 2>&1 | tail -3
+          cd browser-server && node -e '
+            const { chromium } = require("playwright-core");
+            (async () => {
+              const wrong = await chromium.connect("ws://127.0.0.1:3000/not-the-path", { timeout: 5000 }).then(() => true, () => false);
+              if (wrong) throw new Error("connected without the secret path");
+              const browser = await chromium.connect("ws://127.0.0.1:3000/smoke-secret", { timeout: 20000 });
+              const page = await (await browser.newContext()).newPage();
+              await page.setContent("<title>smoke ok</title><h1>hello</h1>");
+              console.log("title:", await page.title());
+              if ((await page.title()) !== "smoke ok") throw new Error("wrong title");
+              await browser.close();
+            })().catch((e) => { console.error(e); process.exit(1); });'
+          docker rm -f browser-smoke >/dev/null
+
+      - name: Log in to the registry
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: push
+        name: Build both platforms${{ env.PUBLISH == 'true' && ' and push' || '' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.browser
+          build-args: PLAYWRIGHT_VERSION=${{ steps.pw.outputs.version }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: |
+            ${{ env.IMAGE }}:pw-${{ steps.pw.outputs.version }}
+            ${{ env.IMAGE }}:${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: What was built
+        run: |
+          {
+            echo "### Browser image"
+            echo "- published: $PUBLISH"
+            echo "- playwright: ${{ steps.pw.outputs.version }}"
+            echo "- digest: \`${{ steps.push.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

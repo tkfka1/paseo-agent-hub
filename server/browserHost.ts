@@ -6,6 +6,8 @@ type Any = Record<string, any>;
 
 export interface BrowserHostConfig {
   enabled: boolean;
+  /** A separate browser server the hub connects to (`ws://…`). It holds the secret path, so it is never shown. */
+  wsEndpoint?: string;
   executablePath?: string;
   allowPrivate: boolean;
   noSandbox: boolean;
@@ -14,8 +16,10 @@ export interface BrowserHostConfig {
 /** HUB_BROWSER=1 turns the hub's own headless browser on; HUB_BROWSER_EXECUTABLE points at a Chromium. */
 export function browserHostConfig(env: NodeJS.ProcessEnv = process.env): BrowserHostConfig {
   const executablePath = env.HUB_BROWSER_EXECUTABLE?.trim() || undefined;
+  const wsEndpoint = env.HUB_BROWSER_WS?.trim() || undefined;
   return {
-    enabled: env.HUB_BROWSER === "1" || env.HUB_BROWSER === "true",
+    enabled: env.HUB_BROWSER === "1" || env.HUB_BROWSER === "true" || Boolean(wsEndpoint),
+    ...(wsEndpoint ? { wsEndpoint } : {}),
     ...(executablePath ? { executablePath } : {}),
     allowPrivate: env.HUB_BROWSER_ALLOW_PRIVATE === "1",
     noSandbox: env.HUB_BROWSER_NO_SANDBOX === "1",
@@ -25,7 +29,8 @@ export function browserHostConfig(env: NodeJS.ProcessEnv = process.env): Browser
 /** Why the browser cannot run here, or null when it can. */
 export function browserHostProblem(config: BrowserHostConfig): string | null {
   if (!config.enabled) return "꺼져 있습니다 (HUB_BROWSER=1로 켭니다)";
-  if (config.executablePath && !existsSync(config.executablePath)) return `HUB_BROWSER_EXECUTABLE 경로에 파일이 없습니다: ${config.executablePath}`;
+  if (config.wsEndpoint && !/^wss?:\/\//i.test(config.wsEndpoint)) return "HUB_BROWSER_WS는 ws:// 또는 wss:// 주소여야 합니다";
+  if (config.executablePath && !config.wsEndpoint && !existsSync(config.executablePath)) return `HUB_BROWSER_EXECUTABLE 경로에 파일이 없습니다: ${config.executablePath}`;
   return null;
 }
 
@@ -35,6 +40,8 @@ export interface BrowserHostStatus {
   tabs: number;
   hosts: number;
   allowPrivate: boolean;
+  /** `remote` when a separate browser server does the work, `local` when the hub starts Chromium itself. */
+  mode: "remote" | "local";
 }
 
 /** The hub as a Paseo browser host: it registers with each connected daemon and answers the browser tools agents call. */
@@ -43,11 +50,11 @@ export class BrowserHosts {
   private readonly attached = new Set<string>();
 
   constructor(private readonly config: BrowserHostConfig, private readonly hubName = "agent-hub", browser?: HubBrowser) {
-    this.browser = browser ?? new HubBrowser({ executablePath: config.executablePath, allowPrivate: config.allowPrivate, noSandbox: config.noSandbox });
+    this.browser = browser ?? new HubBrowser({ wsEndpoint: config.wsEndpoint, executablePath: config.executablePath, allowPrivate: config.allowPrivate, noSandbox: config.noSandbox });
   }
 
   status(): BrowserHostStatus {
-    return { enabled: this.config.enabled, problem: browserHostProblem(this.config), tabs: this.browser.tabCount, hosts: this.attached.size, allowPrivate: this.config.allowPrivate };
+    return { enabled: this.config.enabled, problem: browserHostProblem(this.config), tabs: this.browser.tabCount, hosts: this.attached.size, allowPrivate: this.config.allowPrivate, mode: this.config.wsEndpoint ? "remote" : "local" };
   }
 
   /** Registers on one daemon connection. Returns the function that removes it. */

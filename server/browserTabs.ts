@@ -30,6 +30,8 @@ interface Tab {
 }
 
 export interface BrowserOptions {
+  /** A Playwright server (`playwright run-server`) to use instead of starting a Chromium here. */
+  wsEndpoint?: string;
   executablePath?: string;
   allowPrivate?: boolean;
   noSandbox?: boolean;
@@ -52,11 +54,13 @@ export class HubBrowser {
     if (this.context) return this.context;
     this.starting ??= (async () => {
       const { chromium } = (await import("playwright-core")) as Any;
-      const browser = await chromium.launch({
-        headless: true,
-        ...(this.options.executablePath ? { executablePath: this.options.executablePath } : {}),
-        ...(this.options.noSandbox ? { args: ["--no-sandbox"] } : {}),
-      });
+      const browser = this.options.wsEndpoint
+        ? await chromium.connect(this.options.wsEndpoint, { timeout: 15_000 })
+        : await chromium.launch({
+            headless: true,
+            ...(this.options.executablePath ? { executablePath: this.options.executablePath } : {}),
+            ...(this.options.noSandbox ? { args: ["--no-sandbox"] } : {}),
+          });
       browser.on("disconnected", () => {
         this.browser = null;
         this.context = null;

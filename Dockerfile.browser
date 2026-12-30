@@ -1,0 +1,14 @@
+# The headless Chromium the hub drives, as a server of its own (`playwright run-server`) behind a secret
+# path. Kept apart from the hub so a page an agent opens never runs next to the hub's secrets.
+# Build: put the matching client library in ./browser-server (see .github/workflows/browser-image.yml),
+# then `docker build -f Dockerfile.browser --build-arg PLAYWRIGHT_VERSION=<version> .`.
+# No RUN steps (the library is pure JavaScript), so one job builds amd64 and arm64 without emulation.
+ARG PLAYWRIGHT_VERSION=1.65.2
+FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
+WORKDIR /srv
+COPY browser-server/node_modules ./node_modules
+USER pwuser
+ENV PORT=3000
+EXPOSE 3000
+# BROWSER_PATH is the secret part of the address the hub connects to: ws://<host>:3000/<BROWSER_PATH>.
+CMD ["sh", "-c", "exec node node_modules/playwright-core/cli.js run-server --host 0.0.0.0 --port ${PORT} --max-clients 4 --path \"/${BROWSER_PATH:?set BROWSER_PATH}\""]

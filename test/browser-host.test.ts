@@ -116,3 +116,32 @@ test("real Chromium: open, read, click, fill, screenshot, evaluate, and refuse i
     server.close();
   }
 });
+
+test("a separate browser server: the hub connects to it instead of starting Chromium", { skip: exe ? false : "no Chromium found" }, async () => {
+  const { chromium } = (await import("playwright-core")) as any;
+  const remote = await chromium.launchServer({ executablePath: exe!, args: ["--no-sandbox"], wsPath: "/s3cret-path" });
+  const web = createServer((_req, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end("<title>원격</title><h1>remote ok</h1>");
+  });
+  await new Promise<void>((r) => web.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(web.address() as any).port}/`;
+  const hub = new HubBrowser({ wsEndpoint: remote.wsEndpoint(), allowPrivate: true });
+  try {
+    assert.equal(browserHostConfig({ HUB_BROWSER_WS: "ws://browser:3000/x" }).enabled, true, "HUB_BROWSER_WS alone turns it on");
+    assert.match(browserHostProblem(browserHostConfig({ HUB_BROWSER_WS: "http://nope" })) ?? "", /ws:\/\//);
+    assert.equal(browserHostProblem(browserHostConfig({ HUB_BROWSER_WS: "ws://browser:3000/x" })), null);
+    const made = await hub.execute({ command: "new_tab", args: { url } }, { workspaceId: "w" });
+    const snap = (await hub.execute({ command: "snapshot", args: { browserId: made.result.browserId } })).result;
+    assert.equal(snap.title, "원격");
+    assert.match(snap.snapshot, /remote ok/);
+    // The server going away is reported, and the next command starts over.
+    await remote.close();
+    await assert.rejects(hub.execute({ command: "snapshot", args: { browserId: made.result.browserId } }), (e: any) => ["browser_tab_not_found", "browser_tab_closed", "browser_unknown_error"].includes(e.code));
+    await assert.rejects(hub.execute({ command: "new_tab", args: {} }, { workspaceId: "w" }), (e: any) => e.code === "browser_unsupported");
+  } finally {
+    await hub.close();
+    await remote.close().catch(() => {});
+    web.close();
+  }
+});
