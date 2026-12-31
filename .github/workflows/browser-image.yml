@@ -83,6 +83,7 @@ jobs:
                 console.log(u, status);
                 if (status !== 403 && status !== "refused") throw new Error(`${u} was not blocked: ${status}`);
               }
+              await page.setContent("<title>ws</title>");
               const open = await page.evaluate(() => new Promise((res) => { const w = new WebSocket("ws://127.0.0.1:3000/"); w.onopen = () => res(true); w.onerror = () => res(false); setTimeout(() => res(false), 5000); }));
               if (open) throw new Error("a page script reached loopback over WebSocket");
               await browser.close();
