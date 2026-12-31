@@ -8,9 +8,12 @@ FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
 WORKDIR /srv
 COPY browser-server/node_modules ./node_modules
 COPY docker/browser-launch.mjs ./launch.mjs
+# launch.mjs imports playwright-core as an ES module.
+COPY docker/browser-package.json ./package.json
 USER pwuser
 ENV PORT=3000
 EXPOSE 3000
 # BROWSER_PATH is the secret part of the address the hub connects to: ws://<host>:3000/<BROWSER_PATH>.
-# launch.mjs starts the server and keeps that path out of the logs.
+# launch.mjs starts the server, keeps that path out of the logs, and sends every connection of the
+# browser through its egress guard (no private, loopback, link-local or cluster addresses).
 CMD ["node", "launch.mjs"]

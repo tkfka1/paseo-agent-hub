@@ -8,7 +8,7 @@ name: Browser image
 on:
   push:
     branches: [main]
-    paths: ["Dockerfile.browser", "docker/browser-launch.mjs", ".github/workflows/browser-image.yml", "package.json"]
+    paths: ["Dockerfile.browser", "docker/browser-launch.mjs", "docker/browser-package.json", ".github/workflows/browser-image.yml", "package.json"]
   workflow_dispatch:
     inputs:
       publish:
@@ -77,6 +77,14 @@ jobs:
               await page.setContent("<title>smoke ok</title><h1>hello</h1>");
               console.log("title:", await page.title());
               if ((await page.title()) !== "smoke ok") throw new Error("wrong title");
+              // The egress guard: loopback, metadata and a name that resolves to loopback are refused.
+              for (const u of ["http://127.0.0.1:3000/", "http://169.254.169.254/", "http://127.0.0.1.nip.io:3000/", "https://127.0.0.1:3000/"]) {
+                const status = await page.goto(u, { timeout: 15000 }).then((r) => r?.status(), () => "refused");
+                console.log(u, status);
+                if (status !== 403 && status !== "refused") throw new Error(`${u} was not blocked: ${status}`);
+              }
+              const open = await page.evaluate(() => new Promise((res) => { const w = new WebSocket("ws://127.0.0.1:3000/"); w.onopen = () => res(true); w.onerror = () => res(false); setTimeout(() => res(false), 5000); }));
+              if (open) throw new Error("a page script reached loopback over WebSocket");
               await browser.close();
             })().catch((e) => { console.error(e); process.exit(1); });'
           docker rm -f browser-smoke >/dev/null
