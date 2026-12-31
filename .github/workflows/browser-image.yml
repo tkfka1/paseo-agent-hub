@@ -8,7 +8,7 @@ name: Browser image
 on:
   push:
     branches: [main]
-    paths: ["Dockerfile.browser", ".github/workflows/browser-image.yml", "package.json"]
+    paths: ["Dockerfile.browser", "docker/browser-launch.mjs", ".github/workflows/browser-image.yml", "package.json"]
   workflow_dispatch:
     inputs:
       publish:
@@ -63,15 +63,16 @@ jobs:
           tags: browser-smoke:test
       - name: Smoke test
         run: |
-          docker run -d --name browser-smoke -e BROWSER_PATH=smoke-secret -p 3000:3000 browser-smoke:test
+          docker run -d --name browser-smoke -e BROWSER_PATH=smoke-secret-0123456789 -p 3000:3000 browser-smoke:test
           for i in $(seq 1 30); do docker logs browser-smoke 2>&1 | grep -q "Listening" && break; sleep 1; done
           docker logs browser-smoke 2>&1 | tail -3
+          if docker logs browser-smoke 2>&1 | grep -q "smoke-secret-0123456789"; then echo "the secret path is in the log" >&2; exit 1; fi
           cd browser-server && node -e '
             const { chromium } = require("playwright-core");
             (async () => {
               const wrong = await chromium.connect("ws://127.0.0.1:3000/not-the-path", { timeout: 5000 }).then(() => true, () => false);
               if (wrong) throw new Error("connected without the secret path");
-              const browser = await chromium.connect("ws://127.0.0.1:3000/smoke-secret", { timeout: 20000 });
+              const browser = await chromium.connect("ws://127.0.0.1:3000/smoke-secret-0123456789", { timeout: 20000 });
               const page = await (await browser.newContext()).newPage();
               await page.setContent("<title>smoke ok</title><h1>hello</h1>");
               console.log("title:", await page.title());
