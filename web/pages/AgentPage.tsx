@@ -84,6 +84,7 @@ export function AgentPage({
   // In the split view, files and terminal open as panes of their own beside the chat.
   const filesOpen = variant === "pane" && isOpen({ hostId, agentId, tool: "files" });
   const termOpen = variant === "pane" && isOpen({ hostId, agentId, tool: "term" });
+  const browserOpen = variant === "pane" && isOpen({ hostId, agentId, tool: "browser" });
   // One side panel at a time: files or terminal.
   const setShowTerminal = (v: boolean) => (setShowTerminalRaw(v), v && (setShowFilesRaw(false), setShowBrowserRaw(false)), setTermBehind(false));
   // A phone has no room for the chat and a terminal at once: the terminal takes the chat's place, and
@@ -218,8 +219,20 @@ export function AgentPage({
     </button>
   ) : null;
   const browserTabs = useAgentTabCount(hostId, agentId, agent?.workspaceId ?? null);
+  // In the split view the browser opens as a pane of its own beside the chat, like files and terminal.
   const browserButton =
-    agent && (browserTabs.on || showBrowser) ? (
+    agent && variant === "pane" && browserTabs.on ? (
+      <a
+        className={`pane-icon ${browserOpen ? "on" : ""}`}
+        href={toolHref({ hostId, agentId }, "browser")}
+        title={browserOpen ? "브라우저 닫기" : browserTabs.count ? `브라우저 (옆 창 · 탭 ${browserTabs.count}개)` : "브라우저 (옆 창)"}
+        aria-label="브라우저"
+        aria-pressed={browserOpen}
+      >
+        <PaneIcon name="globe" />
+        {browserTabs.count ? <span className="term-count" aria-label={`열린 탭 ${browserTabs.count}개`}>{browserTabs.count}</span> : null}
+      </a>
+    ) : agent && (browserTabs.on || showBrowser) ? (
       <button
         type="button"
         className={`pane-icon ${showBrowser ? "on" : ""}`}

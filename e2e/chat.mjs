@@ -345,4 +345,26 @@ export default async function ({ p, w, h, label, dark }) {
     assert(await v.locator(".agent-body > .timeline").isVisible(), "back to the chat");
     await v.close();
   });
+  if (agents.length && !dark && w > 900) await check(`${label}: in the split view 🌐 opens the hub browser as a pane of its own, like the terminal`, async () => {
+    const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+    const a = agents[0];
+    const jpeg = Buffer.from((await v.evaluate(() => { const c = document.createElement("canvas"); c.width = 1280; c.height = 800; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 1280, 800); x.fillStyle = "#111"; x.font = "64px sans-serif"; x.fillText("Example Domain", 80, 160); return c.toDataURL("image/jpeg", 0.8); })).split(",")[1], "base64");
+    const tabs = [{ browserId: "1f7615f0-d301-4b05-930b-12bf0851bba4", hostId: a.hostId, hostLabel: "테스트", agentId: a.agentId, agentTitle: null, workspaceId: "w", url: "https://example.com/", title: "Example Domain", openedAt: new Date().toISOString(), usedAt: new Date().toISOString() }];
+    await v.route("**/api/browser-host", (r) => r.fulfill({ json: { enabled: true, problem: null, tabs: 1, hosts: 1, allowPrivate: false, mode: "remote" } }));
+    await v.route("**/api/browser/tabs", (r) => r.fulfill({ json: { tabs } }));
+    await v.route("**/api/browser/tabs/*/view*", (r) => r.fulfill({ body: jpeg, contentType: "image/jpeg" }));
+    await v.goto(B + `/#/?open=${encodeURIComponent(a.hostId)}/${encodeURIComponent(a.agentId)}`);
+    const btn = v.locator(".agent-page.pane .pane-actions a[aria-label='브라우저']").first();
+    await btn.waitFor({ timeout: 15_000 });
+    await btn.click();
+    await v.waitForSelector(".tool-pane [data-browser-panel] .browser-shot");
+    assert(/\/browser/.test(decodeURIComponent(await v.evaluate(() => location.hash))), "the pane is in the address");
+    assert(/브라우저/.test(await v.locator(".tool-pane .tool-title").innerText()), "pane title");
+    const panes = await v.locator(".agent-page.pane").count();
+    assert(panes >= 2, `chat and browser side by side: ${panes}`);
+    if (process.env.E2E_SHOTS) await v.screenshot({ path: `${process.env.E2E_SHOTS}/pane-browser-${w}.png` });
+    await btn.click();
+    await v.waitForSelector(".tool-pane [data-browser-panel]", { state: "detached" });
+    await v.close();
+  });
 }

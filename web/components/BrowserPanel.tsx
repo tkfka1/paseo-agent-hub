@@ -8,7 +8,7 @@ import { PaneIcon } from "./PaneIcon";
  * The hub browser beside a chat, like the terminal: the tabs this agent opened (and others in its
  * workspace), the one picked shown live, and a new tab the agent can then use.
  */
-export function BrowserPanel({ hostId, agentId, workspaceId, onClose }: { hostId: string; agentId: string; workspaceId: string | null; onClose?: () => void }) {
+export function BrowserPanel({ hostId, agentId, workspaceId, onClose, bare = false }: { hostId: string; agentId: string; workspaceId: string | null; onClose?: () => void; bare?: boolean }) {
   const { tabs: all, on, host } = useHubBrowser(true);
   const tabs = all.filter((t) => t.hostId === hostId && (t.agentId === agentId || (!!workspaceId && t.workspaceId === workspaceId)));
   const [picked, setPicked] = useState<string | null>(null);
@@ -38,6 +38,7 @@ export function BrowserPanel({ hostId, agentId, workspaceId, onClose }: { hostId
 
   return (
     <div className="files-panel browser-side" data-browser-panel>
+      {bare ? null : (
       <div className="files-head">
         <PaneIcon name="globe" />
         <strong className="file-title">브라우저</strong>
@@ -49,6 +50,7 @@ export function BrowserPanel({ hostId, agentId, workspaceId, onClose }: { hostId
           </button>
         ) : null}
       </div>
+      )}
       <div className="browser-side-body">
         {!host ? <p className="muted small">불러오는 중…</p> : null}
         {host && !on ? <p className="muted small">허브 브라우저가 꺼져 있습니다. {host.problem}</p> : null}

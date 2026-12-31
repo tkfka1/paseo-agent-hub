@@ -10,8 +10,9 @@ import { lazyNamed } from "../lazy";
 const TerminalPanel = lazyNamed<{ hostId: string; workspaceId: string }>(() => import("./TerminalPanel"), "TerminalPanel");
 import { useCloseTerminal } from "../terminals";
 import { PaneIcon } from "./PaneIcon";
+import { BrowserPanel } from "./BrowserPanel";
 
-/** An agent's files or terminal as a pane of its own, next to the chat. The header is the drag handle. */
+/** An agent's files, terminal or hub browser as a pane of its own, next to the chat. The header is the drag handle. */
 export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
   const { agents, workspaces } = useLive();
   const agent = agents.find((a) => a.hostId === ref_.hostId && a.id === ref_.agentId);
@@ -22,14 +23,10 @@ export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
     <div className="agent-page pane tool-pane">
       <header className="agent-head tool-head">
         <span className="tool-icon" aria-hidden="true">
-          {tool === "files" ? (
-            <PaneIcon name="folder" />
-          ) : (
-            <PaneIcon name="terminal" />
-          )}
+          <PaneIcon name={tool === "files" ? "folder" : tool === "browser" ? "globe" : "terminal"} />
         </span>
         <div className="tool-title">
-          <strong>{tool === "files" ? "파일" : "터미널"}</strong>
+          <strong>{tool === "files" ? "파일" : tool === "browser" ? "브라우저" : "터미널"}</strong>
           <span className="muted small">
             {where}
             {agent?.title ? ` · ${agent.title}` : ""}
@@ -53,6 +50,7 @@ export function ToolPane({ ref_, tool }: { ref_: AgentRef; tool: PaneTool }) {
       <div className="tool-body">
         {!agent ? <p className="muted center">불러오는 중…</p> : null}
         {agent && tool === "files" ? <FilesPanel hostId={ref_.hostId} agentId={ref_.agentId} /> : null}
+        {agent && tool === "browser" ? <BrowserPanel hostId={ref_.hostId} agentId={ref_.agentId} workspaceId={agent.workspaceId ?? null} bare /> : null}
         {agent && tool === "term" ? (
           agent.workspaceId ? <TerminalPanel hostId={ref_.hostId} workspaceId={agent.workspaceId} /> : <p className="muted center">이 에이전트는 워크스페이스가 없어 터미널을 열 수 없습니다.</p>
         ) : null}

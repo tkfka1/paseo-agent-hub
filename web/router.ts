@@ -3,16 +3,16 @@ import { decode, encode, insertBeside, normalize, removeAt, resize, type LayoutN
 
 export type View = "groups" | "workspaces";
 /** A pane: an agent's chat, or its files or terminal (`tool`) as a pane of its own. */
-export type PaneTool = "files" | "term";
+export type PaneTool = "files" | "term" | "browser";
 export type AgentRef = { hostId: string; agentId: string; tool?: PaneTool };
-const TOOLS: PaneTool[] = ["files", "term"];
+const TOOLS: PaneTool[] = ["files", "term", "browser"];
 
 /**
  * Minimal hash router.
  *   #/                       my groups
  *   #/workspaces             workspaces
  *   #/...?open=<host>/<agent>,<host>/<agent>  the list with those agents open on the right
- *                            (<host>/<agent>/files or /term: that agent's files or terminal as a pane)
+ *                            (<host>/<agent>/files, /term or /browser: that agent's files, terminal or hub browser as a pane)
  *   #/agent/<host>/<agent>   one agent on its own page
  *   #/hosts, #/new
  */
