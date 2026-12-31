@@ -404,11 +404,12 @@ export type BrowserInput =
   | { kind: "click"; x: number; y: number }
   | { kind: "type"; text: string }
   | { kind: "key"; key: string }
-  | { kind: "scroll"; deltaY: number }
+  | { kind: "scroll"; deltaY: number; deltaX?: number }
   | { kind: "navigate"; url: string }
   | { kind: "back" }
   | { kind: "forward" }
-  | { kind: "reload" };
+  | { kind: "reload" }
+  | { kind: "resize"; width: number; height: number; mobile?: boolean; scale?: number };
 export type BrowserHostView = { enabled: boolean; problem: string | null; tabs: number; hosts: number; allowPrivate: boolean; mode: "remote" | "local" };
 export type HostTools = { hostId: string; label: string; online: boolean; running: number; paseo: { version: string | null; latest: string | null; behind: boolean } | null; tools: ToolRow[]; error: string | null };
 export type ToolsView = { hosts: HostTools[]; checkedAt: string | null };

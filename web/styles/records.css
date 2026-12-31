@@ -192,21 +192,25 @@ ul.note-body li { margin: 2px 0; }
 .browser-tab { all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; box-shadow: 0 0 0 1px var(--border); min-width: 0; }
 .browser-tab > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-tab.on { box-shadow: 0 0 0 2px var(--accent); }
-.browser-view { display: grid; gap: 6px; min-width: 0; }
 .browser-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .browser-url { flex: 1 1 160px; min-width: 0; display: flex; }
 .browser-url input { flex: 1; min-width: 0; }
-.browser-shot { display: block; width: 100%; height: auto; border-radius: 8px; box-shadow: 0 0 0 1px var(--border); cursor: pointer; background: #fff; touch-action: manipulation; }
-.browser-side-body { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 8px; padding: 8px 10px; }
 .browser-side-tabs { padding: 0; border: 0; }
 .browser-side-tabs .chip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-side-tabs .chip.on { box-shadow: 0 0 0 2px var(--accent); }
-.browser-side .browser-shot { max-height: none; }
 .pane-icon .tab-count { font-size: 10px; font-weight: 700; margin-left: 2px; }
 /* The browser beside a chat or in its own pane: the picture first, the controls in thin rows. */
-.browser-view > .browser-bar:last-of-type { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.browser-view > .browser-bar:last-of-type .browser-url { flex: 1 0 140px; }
 .browser-view > .browser-bar .button.small { flex: none; }
 .tool-body > .browser-side { border: 0; flex: 1; min-height: 0; background: transparent; }
-.browser-view > p.muted.small { margin: 0; }
 .tool-title > strong { white-space: nowrap; flex: none; }
+/* The hub browser used like a browser window: the page fills the area and is laid out at its size. */
+.browser-side-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; }
+.browser-view { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 auto; min-height: 0; }
+.browser-screen { position: relative; flex: 1 1 auto; min-height: min(70vh, 640px); overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--border); background: #fff; outline: none; }
+.browser-side .browser-screen, .tool-body .browser-screen { min-height: 240px; }
+.browser-screen:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.browser-shot { display: block; width: 100%; height: auto; cursor: default; user-select: none; -webkit-user-select: none; touch-action: none; }
+.browser-keys { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.browser-keys .browser-url { flex: 1 0 160px; }
+.browser-view.big { position: fixed; inset: 0; z-index: 1000; padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom)); background: var(--panel); }
+.browser-view.big .browser-screen { min-height: 0; }

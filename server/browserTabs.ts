@@ -24,6 +24,10 @@ interface Tab {
   id: string;
   page: Any;
   workspaceId: string;
+  /** How the tab is shown by hand (phone layout, pixel density), so it is set again only when it changes. */
+  shown?: { mobile: boolean; scale: number; width: number; height: number };
+  /** Kept open: what it overrides (size, phone, user agent) lasts only while the session does. */
+  cdp?: Any;
   /** Who opened it, so the tab can be closed with its agent and shown on the hub's 브라우저 screen. */
   agentId: string | null;
   hostId: string | null;
@@ -51,11 +55,15 @@ export type TabInput =
   | { kind: "click"; x: number; y: number }
   | { kind: "type"; text: string }
   | { kind: "key"; key: string }
-  | { kind: "scroll"; deltaY: number }
+  | { kind: "scroll"; deltaY: number; deltaX?: number }
   | { kind: "navigate"; url: string }
   | { kind: "back" }
   | { kind: "forward" }
-  | { kind: "reload" };
+  | { kind: "reload" }
+  | { kind: "resize"; width: number; height: number; mobile?: boolean; scale?: number };
+
+/** What a phone's browser says it is, so sites send their phone pages to a tab shown on a phone. */
+const MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
 /** Tabs nobody used for this long are closed (an agent that forgot to close its tab). */
 export const IDLE_TAB_MS = 30 * 60_000;
@@ -99,8 +107,11 @@ export class HubBrowser {
   /** A JPEG of what the tab shows now, and its viewport size (clicks are given in these pixels). */
   async view(id: string): Promise<{ jpeg: Buffer; width: number; height: number }> {
     const tab = this.tab(id);
-    const size = tab.page.viewportSize() ?? { width: 1280, height: 800 };
-    const jpeg: Buffer = await tab.page.screenshot({ type: "jpeg", quality: 70, timeout: ACTION_TIMEOUT_MS });
+    const size = tab.shown ? { width: tab.shown.width, height: tab.shown.height } : (tab.page.viewportSize() ?? { width: 1280, height: 800 });
+    // Playwright's own screenshot puts back its window size, which would undo a phone layout.
+    const jpeg: Buffer = tab.cdp && tab.shown
+      ? Buffer.from((await tab.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 70 })).data, "base64")
+      : await tab.page.screenshot({ type: "jpeg", quality: 70, timeout: ACTION_TIMEOUT_MS });
     return { jpeg, width: size.width, height: size.height };
   }
 
@@ -121,7 +132,7 @@ export class HubBrowser {
           await page.keyboard.press(action.key);
           break;
         case "scroll":
-          await page.mouse.wheel(0, action.deltaY);
+          await page.mouse.wheel(action.deltaX ?? 0, action.deltaY);
           break;
         case "navigate":
           await assertPublicUrl(action.url, this.options.allowPrivate).catch((e) => Promise.reject(new BrowserCommandError("browser_denied", e.message)));
@@ -136,6 +147,35 @@ export class HubBrowser {
         case "reload":
           await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
           break;
+        case "resize": {
+          // The page is laid out at the size it is shown at, like a real browser window; on a phone it
+          // also gets the phone version of the site and the screen's pixel density, so it is sharp.
+          const want = { mobile: !!action.mobile, scale: Math.max(1, Math.min(3, Math.round(action.scale ?? 1))), width: action.width, height: action.height };
+          const was = tab.shown;
+          if (was && was.mobile === want.mobile && was.scale === want.scale && was.width === want.width && was.height === want.height) break;
+          const emulated = want.mobile || want.scale !== 1;
+          if (emulated || was) {
+            try {
+              tab.cdp ??= await page.context().newCDPSession(page);
+              const cdp: Any = tab.cdp!;
+              await cdp.send("Emulation.setDeviceMetricsOverride", { width: want.width, height: want.height, deviceScaleFactor: want.scale, mobile: want.mobile });
+              await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: want.mobile, maxTouchPoints: want.mobile ? 5 : 0 });
+              if (!was || was.mobile !== want.mobile) {
+                const ua = want.mobile ? MOBILE_UA : (await page.evaluate("navigator.userAgent")).replace(/HeadlessChrome/g, "Chrome");
+                await cdp.send("Emulation.setUserAgentOverride", { userAgent: ua });
+              }
+            } catch {
+              await page.setViewportSize({ width: want.width, height: want.height });
+            }
+          } else {
+            await page.setViewportSize({ width: want.width, height: want.height });
+          }
+          const reload = !!was && was.mobile !== want.mobile || (!was && want.mobile);
+          tab.shown = want;
+          // A site picks its phone or computer page when it loads.
+          if (reload && page.url().startsWith("http")) await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => {});
+          break;
+        }
       }
     } catch (error) {
       throw toCommandError(error);
@@ -341,7 +381,9 @@ export class HubBrowser {
           await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
           return done({});
         case "screenshot": {
-          const png: Buffer = await page.screenshot({ fullPage: !!args.fullPage, type: "png" });
+          const png: Buffer = tab.cdp && tab.shown && !args.fullPage
+            ? Buffer.from((await tab.cdp.send("Page.captureScreenshot", { format: "png" })).data, "base64")
+            : await page.screenshot({ fullPage: !!args.fullPage, type: "png" });
           return done({ mimeType: "image/png", dataBase64: png.toString("base64"), width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
         }
         case "select":
@@ -370,6 +412,7 @@ export class HubBrowser {
           await page.mouse.wheel(args.deltaX, args.deltaY);
           return done({ ...(args.ref ? { ref: args.ref } : {}), deltaX: args.deltaX, deltaY: args.deltaY });
         case "resize":
+          tab.shown = undefined;
           await page.setViewportSize({ width: args.width, height: args.height });
           return done({ width: args.width, height: args.height });
         case "close_tab":

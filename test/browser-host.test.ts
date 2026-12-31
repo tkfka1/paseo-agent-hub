@@ -177,6 +177,24 @@ test("an agent's tabs close with it; idle tabs close; a person can click, type a
     const shot = await b.view(a2);
     assert.equal(shot.jpeg.subarray(0, 2).toString("hex"), "ffd8");
     assert.equal(shot.width, 1280);
+    // The page is laid out at the size it is shown at.
+    await b.input(a2, { kind: "resize", width: 390, height: 700 });
+    const small = await b.view(a2);
+    assert.equal(small.width, 390);
+    assert.equal(small.height, 700);
+    assert.equal(JSON.parse((await b.execute({ command: "evaluate", args: { browserId: a2, function: "() => innerWidth" } })).result.resultJson), 390);
+    // Shown on a phone: the phone version of sites, sharp at the screen's pixel density.
+    await b.input(a2, { kind: "resize", width: 390, height: 700, mobile: true, scale: 2 });
+    const phone = await b.view(a2);
+    assert.equal(phone.width, 390, "clicks stay in the page's CSS pixels");
+    assert.equal(phone.jpeg.readUInt16BE(0), 0xffd8);
+    const ua = JSON.parse((await b.execute({ command: "evaluate", args: { browserId: a2, function: "() => [navigator.userAgent, devicePixelRatio, innerWidth]" } })).result.resultJson);
+    assert.match(ua[0], /iPhone/);
+    assert.equal(ua[1], 2);
+    const phone2 = await b.view(a2);
+    assert.equal(phone2.jpeg.readUInt16BE(0), 0xffd8);
+    const after = JSON.parse((await b.execute({ command: "evaluate", args: { browserId: a2, function: "() => devicePixelRatio" } })).result.resultJson);
+    assert.equal(after, 2, "the picture does not undo the phone layout");
     await assert.rejects(b.input(a2, { kind: "navigate", url: "http://169.254.169.254/" }), () => true);
 
     // Archiving agent-1 closes its two tabs and leaves agent-2's.

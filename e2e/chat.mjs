@@ -338,7 +338,7 @@ export default async function ({ p, w, h, label, dark }) {
     const overflow = await v.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     assert(!overflow, "no sideways scroll");
     if (process.env.E2E_SHOTS) await v.screenshot({ path: `${process.env.E2E_SHOTS}/chat-browser-${w}.png` });
-    await v.locator("[data-browser-panel] .browser-view button", { hasText: "탭 닫기" }).click();
+    await v.locator("[data-browser-panel] .browser-view button[aria-label='탭 닫기']").click();
     await v.waitForFunction(() => !document.querySelector("[data-browser-panel] .browser-side-tabs"));
     await v.locator(w > 900 ? ".pane-actions button[aria-label='브라우저']" : ".agent-head button[aria-label='브라우저']").click();
     await v.waitForSelector("[data-browser-panel]", { state: "detached" });
