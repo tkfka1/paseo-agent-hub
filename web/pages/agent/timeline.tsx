@@ -152,6 +152,14 @@ export function TimelineRow({ item }: { item: TimelineItem }) {
       return <div className="tl-error">{item.message}</div>;
     case "notification":
       return <div className={`tl-note ${item.level}`}>{item.message}</div>;
+    case "provider_switch":
+      return (
+        <div className="tl-note info">
+          AI를 바꿨습니다: {item.fromProvider}
+          {item.fromModel ? ` (${item.fromModel})` : ""} → {item.toProvider}
+          {item.toModel ? ` (${item.toModel})` : ""}
+        </div>
+      );
     case "compaction":
       return <div className="tl-note info">컨텍스트 압축 {item.status === "loading" ? "중" : "완료"}</div>;
     default:

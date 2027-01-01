@@ -191,7 +191,7 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, uplo
   });
   app.post("/api/hosts/:hostId/agents/:agentId/send", { bodyLimit: 48 * 1024 * 1024 }, async (request) => {
     const { hostId, agentId } = request.params as Record<string, string>;
-    const { text, images, files: fileIds, thumbs: previews, behavior, oneByOne } = z
+    const { text, images, files: fileIds, thumbs: previews, behavior, oneByOne, switchTo } = z
       .object({
         text: z.string().max(200_000),
         // With "queue": hold it in the hub and hand it over after the agent finishes the turn before.
@@ -202,6 +202,8 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, uplo
         // Files dragged into the chat: the ids from the upload route (see uploads.ts).
         files: z.array(z.string().min(1).max(100)).max(10).optional(),
         thumbs: z.array(z.string().max(120_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(6).optional(),
+        // Send this message with another AI tool (the chat moves over to it).
+        switchTo: z.object({ provider: z.string().min(1).max(100), model: z.string().min(1).max(200).optional(), thinkingOptionId: z.string().min(1).max(100).optional() }).optional(),
       })
       .refine((b) => b.text.trim() || b.images?.length || b.files?.length, "empty message")
       .parse(request.body);
@@ -215,6 +217,14 @@ export async function agentsRoutes(app: FastifyInstance, { manager, thumbs, uplo
       if (messageId && previews?.length) await thumbs.put(messageId, previews).catch(failed("thumbnail"));
       if (messageId && files?.length) await thumbs.putFiles(messageId, files.map((f) => ({ fileName: f.fileName, size: f.size, mimeType: f.mimeType }))).catch(failed("file names"));
     };
+    if (switchTo) {
+      if (view && view.provider === switchTo.provider) throw Object.assign(new Error("이미 그 AI로 돌고 있습니다."), { statusCode: 400 });
+      if (busy) throw Object.assign(new Error("작업이 끝난 뒤에 AI를 바꿀 수 있습니다. 멈추거나 끝날 때까지 기다려 주세요."), { statusCode: 409 });
+      const options: Any = attachmentOptions(messageId ? { images, files, messageId } : undefined);
+      const result = await manager.connection(hostId).switchProvider(agentId, text, switchTo, options);
+      await savePreviews();
+      return { ok: true, messageId: messageId ?? null, queued: result.queued };
+    }
     // One at a time: held in order with the text-only ones, images and all.
     if (behavior === "queue" && oneByOne && busy) {
       manager.connection(hostId).hold(agentId, text, messageId ? { images, files, messageId } : undefined);

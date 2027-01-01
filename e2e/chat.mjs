@@ -296,6 +296,34 @@ export default async function ({ p, w, h, label, dark }) {
       assert((await p.locator(".msg.assistant").count()) >= before, "conversation lost");
     });
   }
+  if (agents.length && !dark) await check(`${label}: the model menu moves the chat to another AI: the next message goes there, 취소 keeps it`, async () => {
+    const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
+    const a = agents[0];
+    const sent = [];
+    await v.route(`**/api/hosts/${a.hostId}/providers`, (r) => r.fulfill({ json: [
+      { provider: "kiro", label: "Kiro", defaultModeId: null, modes: [], models: [{ id: "auto", label: "Auto", isDefault: true, thinkingOptions: [] }] },
+      { provider: "claude", label: "Claude Code", defaultModeId: null, modes: [], models: [{ id: "claude-sonnet", label: "Sonnet", isDefault: true, thinkingOptions: [] }, { id: "claude-haiku", label: "Haiku", isDefault: false, thinkingOptions: [] }] },
+    ] }));
+    await v.route(`**/api/hosts/${a.hostId}/agents/${a.agentId}/send`, (r) => { sent.push(r.request().postDataJSON()); return r.fulfill({ json: { ok: true, messageId: null, queued: false } }); });
+    await v.goto(B + `/#/agent/${a.hostId}/${a.agentId}`); await v.waitForSelector(".composer textarea");
+    const pick = async () => {
+      await v.locator(".model-btn").first().click();
+      await v.waitForSelector(".model-list .agent-menu-label:text('다른 AI로 바꾸기')");
+      assert(!(await v.locator(".model-list button", { hasText: /^Kiro/ }).count()), "its own AI is not offered");
+      await v.locator(".model-list button", { hasText: "Claude Code" }).click();
+      await v.waitForSelector(".switch-line");
+    };
+    await pick();
+    assert(/Claude Code · Sonnet/.test(await v.locator(".switch-line").innerText()), "says where the next message goes");
+    await v.locator(".switch-line button", { hasText: "취소" }).click();
+    await v.waitForSelector(".switch-line", { state: "detached" });
+    await pick();
+    await v.locator(".composer textarea").fill("이어서 해줘");
+    await v.locator(".composer textarea").press("Enter");
+    await v.waitForSelector(".switch-line", { state: "detached" });
+    assert(sent.length === 1 && sent[0].text === "이어서 해줘" && JSON.stringify(sent[0].switchTo) === JSON.stringify({ provider: "claude", model: "claude-sonnet" }), `sent with the switch: ${JSON.stringify(sent)}`);
+    await v.close();
+  });
   if (agents.length && !dark) await check(`${label}: 🌐 in a chat shows the hub browser beside it like the terminal: the agent's tab live, a new tab, closing`, async () => {
     const v = await browser.newPage({ storageState, viewport: { width: w, height: h } });
     const a = agents[0];

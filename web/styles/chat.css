@@ -361,3 +361,14 @@ code.copyable.copied { background: color-mix(in srgb, var(--ok) 22%, transparent
 .side-chips .mode-chip { min-height: 36px; padding-inline: 12px; font-size: 13.5px; }
 .side-action.star-action .pane-icon { width: auto; height: auto; min-width: 0; min-height: 0; padding: 0; }
 .model-warn { color: var(--warn); font-weight: 700; }
+/* The next message goes to another AI tool (picked in the model menu). */
+.switch-line { order: -2; flex: none; align-self: stretch; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text); }
+.switch-line > span { flex: 1; min-width: 0; }
+.switch-line .button { flex: none; }
+.switch-ai-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 6px; }
+.model-list .switch-ai-list .chip { all: unset; box-sizing: border-box; cursor: pointer; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; background: var(--soft); color: var(--text); }
+.model-list .switch-ai-list .chip:hover { background: color-mix(in srgb, var(--accent) 12%, var(--soft)); }
+.model-list .switch-ai-list .chip.on { box-shadow: 0 0 0 2px var(--accent); }
+.agent-page .composer > .switch-line { flex-basis: auto; }
+@media (max-width: 640px) { .app-shell[data-route="agent"] .switch-line { flex-basis: 100%; } }
+.agent-page.pane .composer > .switch-line { flex-basis: 100%; }

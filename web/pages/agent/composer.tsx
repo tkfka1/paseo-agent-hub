@@ -10,6 +10,7 @@ import { MAX_PICTURES, isPicture, skippedText, type Dropped } from "../../attach
 import { onComposeRequest, withAdded } from "../../compose";
 import { useDraftPictures, useFileUploads } from "../../draftHooks";
 import { DropOverlay, FileChips, useFileDrop } from "./attach";
+import { setPendingSwitch, usePendingSwitch } from "../../providerSwitch";
 
 const SEND_MODES: Array<{ id: SendBehavior; label: string; detail: string }> = [
   { id: "queue", label: "끝나면 보내기", detail: "지금 작업이 끝난 뒤 이어서 전달" },
@@ -162,12 +163,15 @@ export function Composer({ hostId, agentId, running, agentQueued, canSteer = tru
     if (box.current && matchMedia("(pointer: coarse)").matches) fitHeight(box.current, 160);
   }, [text, interim]);
 
+  // Picked in the model menu: this message goes to another AI tool, and the chat moves with it.
+  const switchTo = usePendingSwitch(hostId, agentId);
   const send = async () => {
     if (dictation.listening) dictation.stop();
     const value = text.trim();
     if (!value && !images.length && !uploads.ids.length) return;
     if (uploads.busy) return setError("파일을 올리는 중입니다. 끝나면 보낼 수 있습니다.");
     if (uploads.failed) return setError("올리지 못한 파일이 있습니다. 빼거나 다시 시도해 주세요.");
+    if (switchTo && (running || (agentQueued ?? 0) > 0)) return setError("작업이 끝난 뒤에 AI를 바꿀 수 있습니다. 멈추거나 끝날 때까지 기다려 주세요.");
     setBusy(true);
     setError(null);
     try {
@@ -182,7 +186,9 @@ export function Composer({ hostId, agentId, running, agentQueued, canSteer = tru
         running || (agentQueued ?? 0) > 0 ? behavior : undefined,
         prefs.queueOneByOne,
         uploads.ids,
+        switchTo ? { provider: switchTo.provider, ...(switchTo.model ? { model: switchTo.model } : {}) } : undefined,
       );
+      if (switchTo) setPendingSwitch(hostId, agentId, null);
       setText("");
       clearPictures();
       uploads.clear();
@@ -199,7 +205,17 @@ export function Composer({ hostId, agentId, running, agentQueued, canSteer = tru
   return (
     <div className={`composer ${dragging ? "drop-target" : ""}`} ref={(el) => setPage(el?.closest<HTMLElement>(".agent-page") ?? null)}>
       {dragging && page ? <DropOverlay page={page} count={dragging.count} /> : null}
-      {running ? <SendModeLine value={behavior} onChange={setBehavior} canSteer={canSteer} /> : null}
+      {running && !switchTo ? <SendModeLine value={behavior} onChange={setBehavior} canSteer={canSteer} /> : null}
+      {switchTo ? (
+        <div className="switch-line small" role="status">
+          <span>
+            다음 메시지는 <strong>{switchTo.label}</strong>(으)로 보냅니다. 지금까지의 대화가 넘어갑니다.
+          </span>
+          <button type="button" className="button small" onClick={() => setPendingSwitch(hostId, agentId, null)}>
+            취소
+          </button>
+        </div>
+      ) : null}
       {images.length || uploads.items.length ? (
         <div className="composer-images">
           {images.map((img, i) => (

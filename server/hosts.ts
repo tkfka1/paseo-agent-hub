@@ -370,6 +370,27 @@ export class HostConnection {
     return { queued };
   }
 
+  /**
+   * Moves the chat to another AI tool (Claude → Kiro…) and sends this message there. Paseo carries the
+   * conversation so far over to the new tool's session; the agent keeps its id, title and folder.
+   */
+  async switchProvider(agentId: string, text: string, to: { provider: string; model?: string; thinkingOptionId?: string }, options: Any): Promise<{ queued: boolean }> {
+    if (!this.client) throw Object.assign(new Error("Host is not connected"), { statusCode: 503 });
+    if ((this.client as Any).lastServerInfoMessage?.features?.providerSwitching !== true) {
+      throw Object.assign(new Error("이 호스트의 Paseo가 오래돼 AI를 바꿀 수 없습니다. AI 도구에서 Paseo를 올려 주세요."), { statusCode: 409 });
+    }
+    const receipt: Any = await (this.client as Any).switchAgentProvider(agentId, {
+      provider: to.provider,
+      ...(to.model ? { model: to.model } : {}),
+      ...(to.thinkingOptionId ? { thinkingOptionId: to.thinkingOptionId } : {}),
+      text,
+      ...(options ?? {}),
+    });
+    const queued = receipt?.deliveryStatus === "queued";
+    if (queued) this.queue.watch(agentId);
+    return { queued };
+  }
+
   private readonly warmedAt = new Map<string, number>();
   /**
    * Gets an agent's provider session going before the first message. A daemon that unloaded an idle

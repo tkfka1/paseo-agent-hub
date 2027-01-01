@@ -138,6 +138,7 @@ export type TimelineItem =
   | { type: "error"; message: string }
   | { type: "notification"; level: string; message: string }
   | { type: "compaction"; status: string }
+  | { type: "provider_switch"; fromProvider: string; toProvider: string; fromModel?: string | null; toModel?: string | null }
   | { type: "plugin"; kind: string; data: unknown };
 
 export interface TimelineEntry {

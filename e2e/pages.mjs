@@ -209,7 +209,7 @@ export default async function ({ p, w, h, label, dark }) {
       await v.route("**/api/hosts/h_a/plugins", (r) => r.fulfill({ json: { unsupported: false, plugins: [] } }));
       await v.route("**/api/browser-host", (r) => r.fulfill({ json: { enabled: true, problem: null, tabs: tabs.length, hosts: 3, allowPrivate: false, mode: "remote" } }));
       await v.route("**/api/browser/tabs", (r) => r.fulfill({ json: { tabs } }));
-      await v.route(`**/api/browser/tabs/${id}/view*`, (r) => { views++; return r.fulfill({ body: jpeg, contentType: "image/jpeg" }); });
+      await v.route(`**/api/browser/tabs/${id}/view*`, (r) => { views++; return r.fulfill({ body: jpeg, contentType: "image/jpeg", headers: { "x-view-width": "1280", "x-view-height": "800" } }); });
       await v.route(`**/api/browser/tabs/${id}/input`, (r) => { inputs.push(r.request().postDataJSON()); return r.fulfill({ json: { ok: true } }); });
       await v.route(`**/api/browser/tabs/${id}`, (r) => { closed = r.request().method() === "DELETE"; tabs = []; return r.fulfill({ json: { closed: true } }); });
       await v.goto(B + "/#/tools/browser"); await v.waitForSelector(".browser-tab");
@@ -227,7 +227,10 @@ export default async function ({ p, w, h, label, dark }) {
       assert(screenBox.height >= Math.min(h * 0.5, 400), `the page area is big enough to use: ${screenBox.height}`);
       const box = await v.locator(".browser-shot").boundingBox();
       assert(box.width <= w, `picture fits the screen: ${box.width}`);
-      await v.locator(".browser-shot").click({ position: { x: box.width / 2, y: box.height / 4 } });
+      // A picture of another size (from before a resize, or another window's) keeps its shape.
+      assert((await v.locator(".browser-shot").evaluate((e) => getComputedStyle(e).objectFit)) === "contain", "picture keeps its shape");
+      const k = Math.min(box.width / 1280, box.height / 800);
+      await v.locator(".browser-shot").click({ position: { x: (box.width - 1280 * k) / 2 + 640 * k, y: 200 * k } });
       await wait(() => real().length >= 1);
       const c = real().find((i) => i.kind === "click");
       assert(c && Math.abs(c.x - 640) <= 6 && Math.abs(c.y - 200) <= 6, `click mapped to page pixels: ${JSON.stringify(c)}`);
@@ -250,6 +253,7 @@ export default async function ({ p, w, h, label, dark }) {
       const before = inputs.filter((i) => i.kind === "resize").length;
       await v.locator(".browser-view button[aria-label='화면 가득']").click();
       await v.waitForSelector(".browser-view.big");
+      assert(await v.evaluate(() => document.querySelector(".browser-view.big")?.parentElement === document.body), "full screen is drawn over the whole page");
       await wait(() => inputs.filter((i) => i.kind === "resize").length > before);
       const bigBox = await v.locator(".browser-screen").boundingBox();
       assert(bigBox.width >= w - 20 && bigBox.height >= h * 0.7, `fills the window: ${JSON.stringify(bigBox)}`);

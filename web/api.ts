@@ -194,6 +194,8 @@ export const api = {
     oneByOne?: boolean,
     /** Ids of files uploaded with `uploadFile` for this agent. */
     files?: string[],
+    /** Send it with another AI tool; the chat moves over to it. */
+    switchTo?: { provider: string; model?: string },
   ) =>
     request<void>("POST", `${agentPath(hostId, agentId)}/send`, {
       text,
@@ -201,6 +203,7 @@ export const api = {
       ...(files?.length ? { files } : {}),
       ...(behavior ? { behavior } : {}),
       ...(behavior === "queue" && oneByOne ? { oneByOne: true } : {}),
+      ...(switchTo ? { switchTo } : {}),
     }),
   rewind: (hostId: string, agentId: string, messageId: string, mode: "conversation" | "files" | "both") => request<{ ok: boolean }>("POST", `${agentPath(hostId, agentId)}/rewind`, { messageId, mode }),
   reload: (hostId: string, agentId: string) => request<{ ok: boolean }>("POST", `${agentPath(hostId, agentId)}/reload`, {}),

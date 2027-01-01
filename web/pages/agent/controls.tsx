@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
+import { setPendingSwitch, usePendingSwitch } from "../../providerSwitch";
 import { api, providersRefreshed } from "../../api";
 import { InlineCode } from "../../components/Copy";
 import { useDismiss, useMenu, useMenuKeys } from "../../a11y";
@@ -320,6 +321,9 @@ export function StarButton({ hostId, agentId, on }: { hostId: string; agentId: s
 export function ModelPicker({ agent }: { agent: Agent }) {
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<ProviderInfo | null>(null);
+  // The other AI tools this host has, to move the chat to one of them.
+  const [others, setOthers] = useState<ProviderInfo[]>([]);
+  const pendingSwitch = usePendingSwitch(agent.hostId, agent.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
@@ -333,6 +337,7 @@ export function ModelPicker({ agent }: { agent: Agent }) {
       .then((list) => {
         const mine = list.find((p) => p.provider === agent.provider);
         setInfo(mine ?? null);
+        setOthers(list.filter((p) => p.provider !== agent.provider && p.models.length));
         // The host has no model list for it (its program failed to start): say so instead of loading forever.
         setError(mine ? null : `호스트가 ${agent.provider}의 모델 목록을 못 불러왔습니다. AI 도구에서 업데이트하거나 호스트 화면에서 프로바이더 새로고침을 해 보세요.`);
       })
@@ -389,6 +394,35 @@ export function ModelPicker({ agent }: { agent: Agent }) {
           role="menu"
           style={pos ? { position: "fixed", top: pos.top, left: pos.left, right: "auto", maxHeight: `calc(100vh - ${pos.top + 12}px)` } : undefined}
         >
+          {others.length ? (
+            // At the top: a tool's model list can be long.
+            <div className="switch-ai">
+              <div className="agent-menu-label">다른 AI로 바꾸기</div>
+              <div className="switch-ai-list">
+                {others.map((p) => {
+                  const model = p.models.find((m) => m.isDefault) ?? p.models[0];
+                  const on = pendingSwitch?.provider === p.provider;
+                  return (
+                    <button
+                      key={p.provider}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={on}
+                      className={`chip${on ? " on" : ""}`}
+                      title={`다음 메시지를 ${p.label}(${model?.label ?? model?.id ?? "기본 모델"})로 보냅니다. 지금까지의 대화가 넘어갑니다.`}
+                      onClick={() => {
+                        setPendingSwitch(agent.hostId, agent.id, on ? null : { provider: p.provider, model: model?.id, label: `${p.label}${model ? ` · ${model.label ?? model.id}` : ""}` });
+                        setOpen(false);
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="agent-menu-sep" />
+            </div>
+          ) : null}
           <div className="agent-menu-label">모델</div>
           {mismatch ? (
             <div className="agent-menu-error small" role="alert">

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, type BrowserInput, type BrowserTab } from "../api";
 import { href } from "../router";
 
@@ -13,6 +14,8 @@ const KEYS = ["Enter", "Tab", "Backspace", "Escape"] as const;
  */
 export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab; onClosed: () => void; showAgent?: boolean }) {
   const [frame, setFrame] = useState(0);
+  // The latest picture and the page size it was taken at (another viewer may have set a different size).
+  const [shot, setShot] = useState<{ src: string; width: number; height: number } | null>(null);
   const [url, setUrl] = useState(tab.url);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -25,8 +28,8 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
   const typeTimer = useRef<number | null>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean; id: number } | null>(null);
   const sentSize = useRef("");
-  // The page's own size in CSS pixels (the picture can be sharper than that on a phone screen).
-  const pageSize = useRef<{ width: number; height: number } | null>(null);
+  // The size this viewer last asked the page to be.
+  const wanted = useRef<{ width: number; height: number; mobile: boolean; scale: number } | null>(null);
 
   useEffect(() => {
     if (!editingUrl.current) setUrl(tab.url);
@@ -46,6 +49,34 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
       setFrame((f) => f + 1);
     }, ms);
   };
+
+  // Pictures are fetched (not an <img src>) so the page size they were taken at comes with them.
+  useEffect(() => {
+    let gone = false;
+    let made: string | null = null;
+    void fetch(`./api/browser/tabs/${encodeURIComponent(tab.browserId)}/view`, { credentials: "same-origin", cache: "no-store" })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const width = Number(r.headers.get("x-view-width")) || 0;
+        const height = Number(r.headers.get("x-view-height")) || 0;
+        const blob = await r.blob();
+        if (gone) return;
+        made = URL.createObjectURL(blob);
+        const src = made;
+        setShot((old) => {
+          if (old) setTimeout(() => URL.revokeObjectURL(old.src), 1000);
+          return { src, width, height };
+        });
+        made = null;
+      })
+      .catch(() => !gone && scheduleNext(3000));
+    return () => {
+      gone = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab.browserId, frame]);
+  useEffect(() => () => setShot((old) => (old && URL.revokeObjectURL(old.src), null)), [tab.browserId]);
 
   const send = async (action: BrowserInput) => {
     setError(null);
@@ -72,7 +103,7 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
       const key = `${width}x${height}:${mobile}:${scale}`;
       if (key === sentSize.current || r.width < 50 || r.height < 50) return;
       sentSize.current = key;
-      pageSize.current = { width, height };
+      wanted.current = { width, height, mobile, scale };
       void send({ kind: "resize", width, height, mobile, scale });
     };
     const observer = new ResizeObserver(() => {
@@ -87,15 +118,26 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.browserId, big]);
 
-  // Where on the page a point of the picture is.
+  // Where on the page a point of the picture is. The picture keeps its shape inside the area (it may
+  // be a frame from before a resize, or sized by another viewer), so the drawn part is worked out first.
   const pagePoint = (clientX: number, clientY: number) => {
     const el = img.current;
     if (!el || !el.naturalWidth) return null;
+    const pw = shot?.width || el.naturalWidth;
+    const ph = shot?.height || el.naturalHeight;
     const r = el.getBoundingClientRect();
-    // Clicks are in the page's CSS pixels; the picture may have more pixels than that.
-    const pw = pageSize.current && Math.abs(el.naturalWidth / pageSize.current.width - Math.round(el.naturalWidth / pageSize.current.width)) < 0.05 ? pageSize.current.width : el.naturalWidth;
-    const ph = pw === el.naturalWidth ? el.naturalHeight : (pageSize.current?.height ?? el.naturalHeight);
-    return { x: Math.round(((clientX - r.left) / r.width) * pw), y: Math.round(((clientY - r.top) / r.height) * ph), scale: ph / r.height };
+    const k = Math.min(r.width / pw, r.height / ph);
+    const left = r.left + (r.width - pw * k) / 2;
+    const top = r.top; // drawn from the top (object-position: center top)
+    const x = (clientX - left) / k;
+    const y = (clientY - top) / k;
+    if (x < 0 || y < 0 || x > pw || y > ph) return null;
+    return { x: Math.round(x), y: Math.round(y), scale: 1 / k };
+  };
+  // Someone else (another window on this tab) set a different size: using it here takes it back.
+  const claimSize = () => {
+    const w = wanted.current;
+    if (w && shot && (shot.width !== w.width || shot.height !== w.height)) void send({ kind: "resize", ...w });
   };
 
   // Typed characters go out together, a moment after the last one.
@@ -124,7 +166,9 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
       .then(onClosed)
       .catch((e) => setError((e as Error).message));
 
-  return (
+  // Full screen is drawn at the top of the page, so nothing around the chat (a sliding sheet, a pane)
+  // can clip or shift it.
+  const view = (
     <div className={`browser-view${big ? " big" : ""}`} data-tab={tab.browserId}>
       <div className="browser-bar">
         <button type="button" className="button small" title="뒤로" aria-label="뒤로" onClick={() => void send({ kind: "back" })}>
@@ -161,6 +205,7 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
         tabIndex={0}
         aria-label="페이지 화면 (누르고 입력할 수 있습니다)"
         onKeyDown={onKeyDown}
+        onFocus={claimSize}
         onPaste={(e) => {
           const t = e.clipboardData.getData("text");
           if (t) (e.preventDefault(), void send({ kind: "type", text: t.slice(0, 2000) }));
@@ -171,14 +216,14 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
           void send({ kind: "scroll", deltaY: Math.round(e.deltaY * (p?.scale ?? 1)), deltaX: Math.round(e.deltaX * (p?.scale ?? 1)) });
         }}
       >
+        {shot ? null : <div className="browser-wait muted small">화면을 불러오는 중…</div>}
         <img
           ref={img}
           className="browser-shot"
-          src={`./api/browser/tabs/${encodeURIComponent(tab.browserId)}/view?f=${frame}`}
+          src={shot?.src ?? "data:image/gif;base64,R0lGODlhAQABAAAAACw="}
           alt={`${tab.title || tab.url} 화면`}
           draggable={false}
-          onLoad={() => scheduleNext()}
-          onError={() => scheduleNext(3000)}
+          onLoad={() => shot && scheduleNext()}
           // A tap or click presses that point; a drag scrolls the page (fingers on a phone).
           onPointerDown={(e) => {
             screen.current?.focus({ preventScroll: true });
@@ -232,4 +277,5 @@ export function TabViewer({ tab, onClosed, showAgent = true }: { tab: BrowserTab
       </div>
     </div>
   );
+  return big ? createPortal(view, document.body) : view;
 }
